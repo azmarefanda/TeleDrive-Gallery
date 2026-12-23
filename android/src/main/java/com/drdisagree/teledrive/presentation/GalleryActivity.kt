@@ -121,6 +121,18 @@ internal data class RecentlyDeletedItem(
 }
 
 private var recentlyDeletedItems by mutableStateOf<List<RecentlyDeletedItem>>(emptyList())
+private var permanentlyDeletedKeys by mutableStateOf<Set<String>>(emptySet())
+
+private fun loadPermanentlyDeleted(context: Context): Set<String> {
+    val prefs = context.getSharedPreferences("miui_gallery_trash", Context.MODE_PRIVATE)
+    return prefs.getString("permanently_deleted_keys", "").orEmpty()
+        .split("\n").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+}
+
+private fun savePermanentlyDeleted(context: Context, keys: Set<String>) {
+    val prefs = context.getSharedPreferences("miui_gallery_trash", Context.MODE_PRIVATE)
+    prefs.edit().putString("permanently_deleted_keys", keys.joinToString("\n")).apply()
+}
 private var showAddToAlbumDialog by mutableStateOf(false)
 private var onFreeUpSpace: () -> Unit = {}
 
@@ -306,6 +318,7 @@ class GalleryActivity : ComponentActivity() {
         settingOnThisDay = prefs.getBoolean("settingOnThisDay", true)
         settingConvertHeif = prefs.getBoolean("settingConvertHeif", false)
         recentlyDeletedItems = loadRecentlyDeleted(this)
+        permanentlyDeletedKeys = loadPermanentlyDeleted(this)
         onFreeUpSpace = {
             lifecycleScope.launch {
                 val res = runCatching { files.freeUpSpace() }.getOrNull()
@@ -817,8 +830,11 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
         }
     }
 
-    val albums = remember(media, customCreatedAlbums, deletedAlbumKeys) {
-        val grouped = media.filter { it.album !in deletedAlbumKeys }.groupBy { it.album }.toMutableMap()
+    val albums = remember(media, customCreatedAlbums, deletedAlbumKeys, permanentlyDeletedKeys) {
+        val grouped = media.filter { m ->
+            val k = m.cloud?.id?.let { "c:$it" } ?: "l:${m.uri}"
+            m.album !in deletedAlbumKeys && k !in permanentlyDeletedKeys
+        }.groupBy { it.album }.toMutableMap()
         customCreatedAlbums.forEach { name ->
             if (name !in deletedAlbumKeys && name !in grouped) grouped[name] = emptyList()
         }
@@ -839,8 +855,8 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
             customAlbumOrder
         )
     }
-    val trashedKeys = remember(recentlyDeletedItems) {
-        recentlyDeletedItems.map { it.key }.toHashSet()
+    val trashedKeys = remember(recentlyDeletedItems, permanentlyDeletedKeys) {
+        (recentlyDeletedItems.map { it.key } + permanentlyDeletedKeys).toHashSet()
     }
     val visibleMedia = remember(media, moreAlbumKeys, trashedKeys, deletedAlbumKeys, searchQuery, smartSearchFilter) {
         media.filter { m ->
@@ -2467,6 +2483,14 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
                     shape = RoundedCornerShape(14.dp),
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val newPerm = permanentlyDeletedKeys + items.map { it.key }
+                        permanentlyDeletedKeys = newPerm
+                        savePermanentlyDeleted(context, newPerm)
+                        items.forEach { d ->
+                            if (!d.localUri.isNullOrBlank()) {
+                                runCatching { context.contentResolver.delete(Uri.parse(d.localUri), null, null) }
+                            }
+                        }
                         saveRecentlyDeleted(context, emptyList())
                         recentlyDeletedItems = emptyList()
                         confirmEmptyAll = false
@@ -2502,6 +2526,12 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
                     shape = RoundedCornerShape(14.dp),
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val newPerm = permanentlyDeletedKeys + target.key
+                        permanentlyDeletedKeys = newPerm
+                        savePermanentlyDeleted(context, newPerm)
+                        if (!target.localUri.isNullOrBlank()) {
+                            runCatching { context.contentResolver.delete(Uri.parse(target.localUri), null, null) }
+                        }
                         val updated = recentlyDeletedItems.filter { it.key != target.key }
                         saveRecentlyDeleted(context, updated)
                         recentlyDeletedItems = updated
