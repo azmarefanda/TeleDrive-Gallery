@@ -333,7 +333,7 @@ class GalleryActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         val firstOpen = savedInstanceState == null
-        cleanShared(this)
+        lifecycleScope.launch(Dispatchers.IO) { runCatching { cleanShared(this@GalleryActivity) } }
         pickerMode = intent.action == Intent.ACTION_GET_CONTENT ||
             intent.action == Intent.ACTION_PICK ||
             intent.action == "android.provider.action.PICK_IMAGES"
@@ -352,7 +352,7 @@ class GalleryActivity : ComponentActivity() {
                     if (signedIn) {
                         onResync = { lifecycleScope.launch { runSync() } }
                         runSync()
-                        sync.followRemoteChanges()
+                        withContext(Dispatchers.IO) { sync.followRemoteChanges() }
                     }
                 }
             }
@@ -493,8 +493,9 @@ class GalleryActivity : ComponentActivity() {
 
     private suspend fun runSync() {
         cloudStatus = "syncing…"
-        cloudStatus = runCatching { sync.syncOnStart() }
-            .fold({ "" }, { "sync error: ${it.message ?: it::class.simpleName}" })
+        cloudStatus = withContext(Dispatchers.IO) {
+            runCatching { sync.syncOnStart() }
+        }.fold({ "" }, { "sync error: ${it.message ?: it::class.simpleName}" })
     }
 
     private fun openCloud(file: DriveFile, send: Boolean) {
@@ -546,7 +547,7 @@ private var cloudCount by mutableIntStateOf(0)
 private var onResync: () -> Unit = {}
 private var signedIn by mutableStateOf(false)
 private val decoding = Semaphore(4)
-private val thumbs = object : LruCache<Uri, ImageBitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
+private val thumbs = object : LruCache<Uri, ImageBitmap>((Runtime.getRuntime().maxMemory() / 8).coerceIn(4L * 1024L * 1024L, 64L * 1024L * 1024L).toInt()) {
     override fun sizeOf(key: Uri, value: ImageBitmap) = value.width * value.height * 4
 }
 
@@ -1685,8 +1686,15 @@ private fun Tile(item: Media, modifier: Modifier = Modifier, clickable: Boolean 
         if (value == null) value = withContext(Dispatchers.IO) { decoding.withPermit {
             runCatching {
                 val file = item.cloud
-                if (file != null) cloudThumb(file)?.let {
-                    BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap()
+                if (file != null) cloudThumb(file)?.let { bytes ->
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    var sample = 1
+                    while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) {
+                        sample *= 2
+                    }
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
                 } else if (Build.VERSION.SDK_INT < 29) null else context.contentResolver.loadThumbnail(item.uri, Size(200, 200), null).asImageBitmap()
             }.getOrNull()?.also { thumbs.put(item.uri, it) }
         } }
@@ -2315,6 +2323,7 @@ private fun Modifier.pinchColumns() = pointerInput(Unit) {
 private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val items = recentlyDeletedItems
     var confirmEmptyAll by remember { mutableStateOf(false) }
     var itemToDelete by remember { mutableStateOf<RecentlyDeletedItem?>(null) }
@@ -2486,9 +2495,10 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
                         val newPerm = permanentlyDeletedKeys + items.map { it.key }
                         permanentlyDeletedKeys = newPerm
                         savePermanentlyDeleted(context, newPerm)
-                        items.forEach { d ->
-                            if (!d.localUri.isNullOrBlank()) {
-                                runCatching { context.contentResolver.delete(Uri.parse(d.localUri), null, null) }
+                        val toDelete = items.mapNotNull { it.localUri?.takeIf { u -> u.isNotBlank() } }
+                        scope.launch(Dispatchers.IO) {
+                            toDelete.forEach { uriStr ->
+                                runCatching { context.contentResolver.delete(Uri.parse(uriStr), null, null) }
                             }
                         }
                         saveRecentlyDeleted(context, emptyList())
@@ -2529,8 +2539,10 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
                         val newPerm = permanentlyDeletedKeys + target.key
                         permanentlyDeletedKeys = newPerm
                         savePermanentlyDeleted(context, newPerm)
-                        if (!target.localUri.isNullOrBlank()) {
-                            runCatching { context.contentResolver.delete(Uri.parse(target.localUri), null, null) }
+                        target.localUri?.takeIf { it.isNotBlank() }?.let { uriStr ->
+                            scope.launch(Dispatchers.IO) {
+                                runCatching { context.contentResolver.delete(Uri.parse(uriStr), null, null) }
+                            }
                         }
                         val updated = recentlyDeletedItems.filter { it.key != target.key }
                         saveRecentlyDeleted(context, updated)
