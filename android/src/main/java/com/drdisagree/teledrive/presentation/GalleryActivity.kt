@@ -2298,7 +2298,10 @@ private fun Modifier.pinchColumns() = pointerInput(Unit) {
 @Composable
 private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val items = recentlyDeletedItems
+    var confirmEmptyAll by remember { mutableStateOf(false) }
+    var itemToDelete by remember { mutableStateOf<RecentlyDeletedItem?>(null) }
 
     Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding().padding(horizontal = 16.dp)) {
         Row(
@@ -2313,9 +2316,8 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
                 TextButton(
                     shape = RoundedCornerShape(14.dp),
                     onClick = {
-                        saveRecentlyDeleted(context, emptyList())
-                        recentlyDeletedItems = emptyList()
-                        Toast.makeText(context, "Recently deleted emptied", Toast.LENGTH_SHORT).show()
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        confirmEmptyAll = true
                     }
                 ) {
                     Text("Empty", color = Color(0xFFFF453A), fontWeight = FontWeight.SemiBold)
@@ -2430,10 +2432,8 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
                         }
                         IconButton(
                             onClick = {
-                                val updated = recentlyDeletedItems.filter { it.key != item.key }
-                                saveRecentlyDeleted(context, updated)
-                                recentlyDeletedItems = updated
-                                Toast.makeText(context, "Deleted permanently", Toast.LENGTH_SHORT).show()
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                itemToDelete = item
                             }
                         ) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete permanently", tint = Color(0xFFFF453A), modifier = Modifier.size(20.dp))
@@ -2442,6 +2442,77 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (confirmEmptyAll) {
+        AlertDialog(
+            onDismissRequest = { confirmEmptyAll = false },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = Color(0xFF1C1C1E),
+            title = { Text("Empty Recently deleted?", color = Color.White, fontWeight = FontWeight.Medium) },
+            text = {
+                Text(
+                    "Permanently delete all ${items.size} item(s)? This action cannot be undone.",
+                    color = Color(0xFFB0B0B8),
+                    fontSize = 14.sp
+                )
+            },
+            dismissButton = {
+                TextButton(shape = RoundedCornerShape(14.dp), onClick = { confirmEmptyAll = false }) {
+                    Text("Cancel", color = Color.White)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    shape = RoundedCornerShape(14.dp),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        saveRecentlyDeleted(context, emptyList())
+                        recentlyDeletedItems = emptyList()
+                        confirmEmptyAll = false
+                        Toast.makeText(context, "Recently deleted emptied", Toast.LENGTH_SHORT).show()
+                    }
+                ) {
+                    Text("Delete all", color = Color(0xFFFF453A), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
+    }
+
+    itemToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { itemToDelete = null },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = Color(0xFF1C1C1E),
+            title = { Text("Delete permanently?", color = Color.White, fontWeight = FontWeight.Medium) },
+            text = {
+                Text(
+                    "Permanently delete \"${target.name}\"? This action cannot be undone.",
+                    color = Color(0xFFB0B0B8),
+                    fontSize = 14.sp
+                )
+            },
+            dismissButton = {
+                TextButton(shape = RoundedCornerShape(14.dp), onClick = { itemToDelete = null }) {
+                    Text("Cancel", color = Color.White)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    shape = RoundedCornerShape(14.dp),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val updated = recentlyDeletedItems.filter { it.key != target.key }
+                        saveRecentlyDeleted(context, updated)
+                        recentlyDeletedItems = updated
+                        itemToDelete = null
+                        Toast.makeText(context, "Deleted permanently", Toast.LENGTH_SHORT).show()
+                    }
+                ) {
+                    Text("Delete", color = Color(0xFFFF453A), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
     }
 }
 
