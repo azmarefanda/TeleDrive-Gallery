@@ -1226,18 +1226,37 @@ private fun MiuiBottomAction(icon: androidx.compose.ui.graphics.vector.ImageVect
 
 @Composable
 private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = null) {
-    SideEffect { viewerQueue = media.map { Pick(it.uri, it.video, it.cloud, it.backedUp) } }
     val context = LocalContext.current
     var showSortMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
 
-    val days by produceState(emptyMap<String, List<Media>>(), media) {
+    val sortedMedia = remember(media, title, albumInnerSortMode, albumInnerSortAsc) {
+        if (title == null) media
+        else {
+            val base = when (albumInnerSortMode) {
+                "Date added" -> if (albumInnerSortAsc) media.sortedBy { it.dateAdded } else media.sortedByDescending { it.dateAdded }
+                "Filename" -> if (albumInnerSortAsc) media.sortedBy { it.name.lowercase() } else media.sortedByDescending { it.name.lowercase() }
+                "File size" -> if (albumInnerSortAsc) media.sortedBy { it.size } else media.sortedByDescending { it.size }
+                else -> if (albumInnerSortAsc) media.sortedBy { it.time } else media.sortedByDescending { it.time }
+            }
+            base
+        }
+    }
+    SideEffect { viewerQueue = sortedMedia.map { Pick(it.uri, it.video, it.cloud, it.backedUp) } }
+
+    val datesHidden = title != null && title in hideDatesInAlbums
+    val days by produceState(emptyMap<String, List<Media>>(), sortedMedia, datesHidden, albumInnerSortMode, albumInnerSortAsc) {
         value = withContext(Dispatchers.Default) {
-            media.groupBy {
-                when {
-                    DateUtils.isToday(it.time) -> "Today"
-                    DateUtils.isToday(it.time + DateUtils.DAY_IN_MILLIS) -> "Yesterday"
-                    else -> DateUtils.formatDateTime(context, it.time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR)
+            if (datesHidden || (title != null && (albumInnerSortMode == "Filename" || albumInnerSortMode == "File size"))) {
+                mapOf("" to sortedMedia)
+            } else {
+                sortedMedia.groupBy {
+                    val t = if (albumInnerSortMode == "Date added") it.dateAdded else it.time
+                    when {
+                        DateUtils.isToday(t) -> "Today"
+                        DateUtils.isToday(t + DateUtils.DAY_IN_MILLIS) -> "Yesterday"
+                        else -> DateUtils.formatDateTime(context, t, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR)
+                    }
                 }
             }
         }
@@ -1452,15 +1471,27 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            placeholder = { Text("Search photos or albums…", color = Color.Gray) },
+                            placeholder = { Text("Search photos or albums…", color = Color.White.copy(alpha = 0.55f)) },
                             singleLine = true,
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Search, contentDescription = "Search", tint = Color.White)
+                            },
                             trailingIcon = {
                                 if (searchQuery.isNotEmpty()) {
                                     IconButton(onClick = { searchQuery = "" }) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color.Gray)
+                                        Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color.White)
                                     }
                                 }
                             },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                cursorColor = Color.White,
+                                focusedBorderColor = Color.White.copy(alpha = 0.85f),
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.35f),
+                                focusedContainerColor = Color(0xFF1A1A1C),
+                                unfocusedContainerColor = Color(0xFF1A1A1C)
+                            ),
                             shape = RoundedCornerShape(24.dp),
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
                         )

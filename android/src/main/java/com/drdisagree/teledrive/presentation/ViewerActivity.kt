@@ -995,18 +995,78 @@ class ViewerActivity : Activity() {
             } ?: local.toString()
         }.getOrDefault(local.toString())
 
-        val text = buildString {
-            append("Taken on\n$takenOn\n\n")
-            append("File info\n$name\n${Formatter.formatFileSize(this@ViewerActivity, size)}\n\n")
-            append("Path\n$path\n\n")
-            append(when {
-                cloud != null -> "Status: Cloud only (TeleDrive)"
-                viewerQueue.firstOrNull { it.uri == local }?.backedUp == true -> "Status: On device & backed up to TeleDrive"
-                else -> "Status: On device only"
-            })
+        val statusText = when {
+            cloud != null -> "Cloud only (TeleDrive)"
+            viewerQueue.firstOrNull { it.uri == local }?.backedUp == true -> "On device & backed up"
+            else -> "On device only"
         }
-        AlertDialog.Builder(this).setTitle("Details").setMessage(text)
-            .setPositiveButton("OK", null).show()
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.window?.setDimAmount(0.5f)
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(22), dp(22), dp(18))
+            background = GradientDrawable().apply {
+                setColor(0xF51C1C1E.toInt())
+                cornerRadius = dp(28).toFloat()
+                setStroke(dp(1), 0x1AFFFFFF)
+            }
+        }
+        card.addView(TextView(this).apply {
+            text = "Details"
+            setTextColor(Color.WHITE)
+            textSize = 19f
+            setPadding(0, 0, 0, dp(14))
+        })
+
+        fun addDetailItem(label: String, value: String, showDivider: Boolean = true) {
+            card.addView(TextView(this).apply {
+                text = label
+                setTextColor(0xFF8E8E93.toInt())
+                textSize = 12f
+            })
+            card.addView(TextView(this).apply {
+                text = value
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                setPadding(0, dp(2), 0, dp(12))
+            })
+            if (showDivider) {
+                card.addView(View(this).apply { setBackgroundColor(0x14FFFFFF) },
+                    LinearLayout.LayoutParams(-1, 1).apply { bottomMargin = dp(12) })
+            }
+        }
+
+        addDetailItem("Taken on", takenOn)
+        addDetailItem("File info", "$name\n${Formatter.formatFileSize(this, size)}")
+        addDetailItem("Path", path)
+        addDetailItem("Status", statusText, showDivider = false)
+
+        val okBtn = TextView(this).apply {
+            text = "OK"
+            setTextColor(0xFF0A84FF.toInt())
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(12))
+            background = GradientDrawable().apply {
+                setColor(0xFF2A2A2D.toInt())
+                cornerRadius = dp(16).toFloat()
+            }
+            setOnClickListener { haptic(this); dialog.dismiss() }
+        }
+        card.addView(okBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+
+        val wrapper = FrameLayout(this).apply {
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+            setOnClickListener { dialog.dismiss() }
+        }
+        card.setOnClickListener { }
+        dialog.setContentView(wrapper)
+        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        dialog.show()
     }
 
     private fun askAlbum() {
