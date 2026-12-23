@@ -916,7 +916,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                         showAddToAlbumDialog = true
                     }
                     MiuiBottomAction(Icons.Rounded.DeleteOutline, "Delete") {
-                        val toDelete = picks.toList()
+                        val toDelete = picks.values.toList()
                         toDelete.forEach { pick ->
                             val c = pick.cloud
                             addToRecentlyDeleted(
@@ -1931,7 +1931,7 @@ private fun MiuiCreativityScreen(mode: String, cloudFiles: List<DriveFile>, onBa
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (picks.isNotEmpty()) "${picks.size} item dipilih dari galeri" else "Pilih foto/video dari galeri atau gunakan file terbaru",
+                    if (picks.isNotEmpty()) "${picks.size} item(s) selected from gallery" else "Select photos/videos from gallery or use recent files",
                     color = Color.Gray,
                     fontSize = 13.sp
                 )
