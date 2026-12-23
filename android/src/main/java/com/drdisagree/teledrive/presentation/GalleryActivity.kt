@@ -240,6 +240,7 @@ private var albumActionTarget by mutableStateOf<String?>(null)
 private var albumRenameTarget by mutableStateOf<String?>(null)
 private var albumCoverPickerTarget by mutableStateOf<String?>(null)
 private var confirmDeleteAlbumTarget by mutableStateOf<String?>(null)
+private var deletedAlbumKeys by mutableStateOf<Set<String>>(emptySet())
 private var smartSearchFilter by mutableStateOf("All")
 private var albumInnerSortMode by mutableStateOf("Capture date")
 private var albumInnerSortAsc by mutableStateOf(false)
@@ -836,10 +837,10 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
     val trashedKeys = remember(recentlyDeletedItems) {
         recentlyDeletedItems.map { it.key }.toHashSet()
     }
-    val visibleMedia = remember(media, moreAlbumKeys, trashedKeys, searchQuery, smartSearchFilter) {
+    val visibleMedia = remember(media, moreAlbumKeys, trashedKeys, deletedAlbumKeys, searchQuery, smartSearchFilter) {
         media.filter { m ->
             val k = m.cloud?.id?.let { "c:$it" } ?: "l:${m.uri}"
-            m.album !in moreAlbumKeys && k !in trashedKeys
+            m.album !in moreAlbumKeys && m.album !in deletedAlbumKeys && k !in trashedKeys
         }
     }
     Box(
@@ -1082,12 +1083,8 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                         }
                         albumActionTarget = null
                     }
-                    actionRow("Delete album items (${targetItems.size})", tint = Color(0xFFFF453A)) {
-                        if (targetItems.isEmpty()) {
-                            Toast.makeText(context, "This album has no items to delete", Toast.LENGTH_SHORT).show()
-                        } else {
-                            confirmDeleteAlbumTarget = targetKey
-                        }
+                    actionRow("Delete album (${targetItems.size})", tint = Color(0xFFFF453A)) {
+                        confirmDeleteAlbumTarget = targetKey
                         albumActionTarget = null
                     }
                 }
@@ -1112,10 +1109,10 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
             onDismissRequest = { confirmDeleteAlbumTarget = null },
             shape = RoundedCornerShape(28.dp),
             containerColor = Color(0xFF1C1C1E),
-            title = { Text("Delete album items?", color = Color.White, fontWeight = FontWeight.Medium) },
+            title = { Text("Delete album?", color = Color.White, fontWeight = FontWeight.Medium) },
             text = {
                 Text(
-                    "Move ${itemsToDelete.size} item(s) from \"${albumDisplayTitle(targetKey)}\" to Recently deleted? They will be kept for 30 days before permanent deletion.",
+                    "Delete \"${albumDisplayTitle(targetKey)}\" and move its ${itemsToDelete.size} item(s) to Recently deleted? Items will be kept for 30 days before permanent deletion.",
                     color = Color(0xFFB0B0B8),
                     fontSize = 14.sp
                 )
@@ -1139,7 +1136,13 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                                 localUri = if (m.cloud == null) m.uri.toString() else null
                             )
                         }
-                        Toast.makeText(context, "Moved ${itemsToDelete.size} item(s) to Recently deleted", Toast.LENGTH_SHORT).show()
+                        deletedAlbumKeys = deletedAlbumKeys + targetKey
+                        pinnedAlbumKeys = pinnedAlbumKeys - targetKey
+                        featuredAlbumKeys = featuredAlbumKeys - targetKey
+                        moreAlbumsAdded = moreAlbumsAdded - targetKey
+                        moreAlbumsExcluded = moreAlbumsExcluded + targetKey
+                        if (open == targetKey) open = null
+                        Toast.makeText(context, "Deleted album \"${albumDisplayTitle(targetKey)}\" (${itemsToDelete.size} item(s) moved to Recently deleted)", Toast.LENGTH_SHORT).show()
                         confirmDeleteAlbumTarget = null
                     }
                 ) {
@@ -1439,7 +1442,7 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Delete album items", color = Color(0xFFFF453A)) },
+                                text = { Text("Delete album", color = Color(0xFFFF453A)) },
                                 onClick = {
                                     showInnerAlbumMenu = false
                                     confirmDeleteAlbumTarget = title
@@ -2350,15 +2353,53 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .background(Color(0xFF1A1A1A))
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .clickable {
+                                val type = if (item.isVideo) "video/*" else "image/*"
+                                val intent = Intent(context, ViewerActivity::class.java).apply {
+                                    if (!item.cloudId.isNullOrBlank()) {
+                                        putExtra("cloudId", item.cloudId).setType(type)
+                                    } else if (!item.localUri.isNullOrBlank()) {
+                                        setDataAndType(Uri.parse(item.localUri), type)
+                                    }
+                                }
+                                runCatching { context.startActivity(intent) }
+                                    .onFailure {
+                                        Toast.makeText(context, "Unable to open preview", Toast.LENGTH_SHORT).show()
+                                    }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            if (item.isVideo) Icons.Rounded.Videocam else Icons.Rounded.Photo,
-                            contentDescription = null,
-                            tint = Color.Gray,
-                            modifier = Modifier.size(28.dp)
-                        )
+                        val thumbUri = remember(item.key) {
+                            when {
+                                !item.cloudId.isNullOrBlank() -> Uri.parse("cloud:${item.cloudId}")
+                                !item.localUri.isNullOrBlank() -> Uri.parse(item.localUri)
+                                else -> null
+                            }
+                        }
+                        if (thumbUri != null) {
+                            Tile(
+                                item = Media(
+                                    uri = thumbUri,
+                                    video = item.isVideo,
+                                    time = item.deletedAt,
+                                    duration = 0L,
+                                    album = "",
+                                    name = item.name,
+                                    size = item.sizeBytes,
+                                    cloud = viewerQueue.firstOrNull { it.cloud?.id == item.cloudId }?.cloud
+                                ),
+                                modifier = Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)),
+                                clickable = false
+                            )
+                        } else {
+                            Icon(
+                                if (item.isVideo) Icons.Rounded.Videocam else Icons.Rounded.Photo,
+                                contentDescription = null,
+                                tint = Color.Gray,
+                                modifier = Modifier.size(32.dp)
+                            )
+                        }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(item.name, color = Color.White, fontSize = 14.sp, maxLines = 1)
