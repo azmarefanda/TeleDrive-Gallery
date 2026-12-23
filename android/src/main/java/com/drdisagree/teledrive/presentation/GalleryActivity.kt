@@ -772,6 +772,13 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
         }
     }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    LaunchedEffect(pagerState.currentPage) {
+        if (showSearchDialog || searchQuery.isNotEmpty() || smartSearchFilter != "All") {
+            showSearchDialog = false
+            searchQuery = ""
+            smartSearchFilter = "All"
+        }
+    }
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf<String?>(null) }
     val permission = rememberLauncherForActivityResult(
@@ -1075,11 +1082,13 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                         }
                         albumActionTarget = null
                     }
-                    if (targetItems.isNotEmpty()) {
-                        actionRow("Delete album items (${targetItems.size})", tint = Color(0xFFFF453A)) {
+                    actionRow("Delete album items (${targetItems.size})", tint = Color(0xFFFF453A)) {
+                        if (targetItems.isEmpty()) {
+                            Toast.makeText(context, "This album has no items to delete", Toast.LENGTH_SHORT).show()
+                        } else {
                             confirmDeleteAlbumTarget = targetKey
-                            albumActionTarget = null
                         }
+                        albumActionTarget = null
                     }
                 }
             },
@@ -1152,6 +1161,15 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                     value = text,
                     onValueChange = { text = it },
                     singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = Color.White,
+                        focusedBorderColor = Color.White.copy(alpha = 0.85f),
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.35f),
+                        focusedContainerColor = Color(0xFF28282B),
+                        unfocusedContainerColor = Color(0xFF28282B)
+                    ),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1414,10 +1432,17 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Delete / Hide", color = Color(0xFFFF453A)) },
+                                text = { Text("Hide", color = Color.White) },
                                 onClick = {
                                     showInnerAlbumMenu = false
                                     albumActionTarget = title
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete album items", color = Color(0xFFFF453A)) },
+                                onClick = {
+                                    showInnerAlbumMenu = false
+                                    confirmDeleteAlbumTarget = title
                                 }
                             )
                         }
@@ -2878,8 +2903,17 @@ private fun MiuiAllAlbumsScreen(
                 OutlinedTextField(
                     value = newAlbumName,
                     onValueChange = { newAlbumName = it },
-                    placeholder = { Text("Album name", color = Color.Gray) },
+                    placeholder = { Text("Album name", color = Color.White.copy(alpha = 0.55f)) },
                     singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = Color.White,
+                        focusedBorderColor = Color.White.copy(alpha = 0.85f),
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.35f),
+                        focusedContainerColor = Color(0xFF28282B),
+                        unfocusedContainerColor = Color(0xFF28282B)
+                    ),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
