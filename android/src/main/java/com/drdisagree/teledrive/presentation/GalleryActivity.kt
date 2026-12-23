@@ -1138,7 +1138,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                         }
                         deletedAlbumKeys = deletedAlbumKeys + targetKey
                         pinnedAlbumKeys = pinnedAlbumKeys - targetKey
-                        featuredAlbumKeys = featuredAlbumKeys - targetKey
+                        featuredMainAlbumKeys = featuredMainAlbumKeys - targetKey
                         moreAlbumsAdded = moreAlbumsAdded - targetKey
                         moreAlbumsExcluded = moreAlbumsExcluded + targetKey
                         if (open == targetKey) open = null
