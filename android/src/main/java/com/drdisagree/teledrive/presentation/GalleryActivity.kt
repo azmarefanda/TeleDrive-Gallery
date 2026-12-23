@@ -239,6 +239,7 @@ private var customAlbumCovers by mutableStateOf<Map<String, String>>(emptyMap())
 private var albumActionTarget by mutableStateOf<String?>(null)
 private var albumRenameTarget by mutableStateOf<String?>(null)
 private var albumCoverPickerTarget by mutableStateOf<String?>(null)
+private var confirmDeleteAlbumTarget by mutableStateOf<String?>(null)
 private var smartSearchFilter by mutableStateOf("All")
 private var albumInnerSortMode by mutableStateOf("Capture date")
 private var albumInnerSortAsc by mutableStateOf(false)
@@ -850,6 +851,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = picks.isEmpty() && !pickerMode && !showAllAlbumsScreen && !showMoreAlbumsScreen,
+                verticalAlignment = Alignment.Top,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 if (page == 0) Photos(visibleMedia, null)
@@ -1075,17 +1077,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                     }
                     if (targetItems.isNotEmpty()) {
                         actionRow("Delete album items (${targetItems.size})", tint = Color(0xFFFF453A)) {
-                            targetItems.forEach { m ->
-                                addToRecentlyDeleted(
-                                    context = context,
-                                    cloudId = m.cloud?.id,
-                                    name = m.name,
-                                    sizeBytes = m.size,
-                                    isVideo = m.video,
-                                    localUri = if (m.cloud == null) m.uri.toString() else null
-                                )
-                            }
-                            Toast.makeText(context, "Moved ${targetItems.size} item(s) to Recently deleted", Toast.LENGTH_SHORT).show()
+                            confirmDeleteAlbumTarget = targetKey
                             albumActionTarget = null
                         }
                     }
@@ -1094,6 +1086,55 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
             confirmButton = {
                 TextButton(shape = RoundedCornerShape(14.dp), onClick = { albumActionTarget = null }) {
                     Text("Close", color = Color.Gray)
+                }
+            }
+        )
+    }
+
+
+    confirmDeleteAlbumTarget?.let { targetKey ->
+        val itemsToDelete = when (targetKey) {
+            "All photos" -> visibleMedia
+            "Videos" -> visibleMedia.filter { it.video }
+            "Favorites" -> visibleMedia.filter { it.cloud?.isFavorite == true }
+            else -> visibleMedia.filter { it.album == targetKey }
+        }
+        AlertDialog(
+            onDismissRequest = { confirmDeleteAlbumTarget = null },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = Color(0xFF1C1C1E),
+            title = { Text("Delete album items?", color = Color.White, fontWeight = FontWeight.Medium) },
+            text = {
+                Text(
+                    "Move ${itemsToDelete.size} item(s) from \"${albumDisplayTitle(targetKey)}\" to Recently deleted? They will be kept for 30 days before permanent deletion.",
+                    color = Color(0xFFB0B0B8),
+                    fontSize = 14.sp
+                )
+            },
+            dismissButton = {
+                TextButton(shape = RoundedCornerShape(14.dp), onClick = { confirmDeleteAlbumTarget = null }) {
+                    Text("Cancel", color = Color.White)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    shape = RoundedCornerShape(14.dp),
+                    onClick = {
+                        itemsToDelete.forEach { m ->
+                            addToRecentlyDeleted(
+                                context = context,
+                                cloudId = m.cloud?.id,
+                                name = m.name,
+                                sizeBytes = m.size,
+                                isVideo = m.video,
+                                localUri = if (m.cloud == null) m.uri.toString() else null
+                            )
+                        }
+                        Toast.makeText(context, "Moved ${itemsToDelete.size} item(s) to Recently deleted", Toast.LENGTH_SHORT).show()
+                        confirmDeleteAlbumTarget = null
+                    }
+                ) {
+                    Text("Delete", color = Color(0xFFFF453A), fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -1264,7 +1305,7 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
     }
     LazyVerticalGrid(
         GridCells.Fixed(columns),
-        modifier = Modifier.pinchColumns(),
+        modifier = Modifier.fillMaxSize().pinchColumns(),
         contentPadding = PaddingValues(bottom = 96.dp),
         horizontalArrangement = Arrangement.spacedBy(1.5.dp),
         verticalArrangement = Arrangement.spacedBy(1.5.dp)
@@ -1721,15 +1762,27 @@ private fun Albums(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search albums…", color = Color.Gray) },
+                        placeholder = { Text("Search albums…", color = Color.White.copy(alpha = 0.55f)) },
                         singleLine = true,
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Search, contentDescription = "Search", tint = Color.White)
+                        },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
                                 IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color.Gray)
+                                    Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color.White)
                                 }
                             }
                         },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = Color.White,
+                            focusedBorderColor = Color.White.copy(alpha = 0.85f),
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.35f),
+                            focusedContainerColor = Color(0xFF1A1A1C),
+                            unfocusedContainerColor = Color(0xFF1A1A1C)
+                        ),
                         shape = RoundedCornerShape(24.dp),
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                     )
