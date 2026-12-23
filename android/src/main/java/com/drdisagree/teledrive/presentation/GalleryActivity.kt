@@ -1609,9 +1609,6 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
             Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.Gray)
         }
 
-        Spacer(Modifier.height(16.dp))
-        Text("Send", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
-        MiuiSwitchRow("Convert HEIF before sending", "Convert HEIF images to JPEG before sending", convertHeif) { convertHeif = it }
 
         Spacer(Modifier.height(20.dp))
         Text("About", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
