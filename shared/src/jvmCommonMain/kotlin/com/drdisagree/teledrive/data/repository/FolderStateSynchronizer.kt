@@ -176,7 +176,15 @@ class FolderStateSynchronizer(
      */
     private suspend fun applyLocally(chatId: Long, state: RemoteFolderState): Int {
         var changed = 0
-        for (entry in state.folders.sortedBy { depthOf(it, state.folders) }) {
+        val parentById = HashMap<String, String?>(state.folders.size)
+        for (folder in state.folders) {
+            parentById[folder.id] = folder.parentId
+        }
+        val depthCache = HashMap<String, Int>(state.folders.size)
+        val sortedFolders = state.folders.sortedBy { entry ->
+            depthOf(entry, parentById, depthCache)
+        }
+        for (entry in sortedFolders) {
             val existing = folderDao.byId(entry.id)
             if (existing?.chatId != null && existing.chatId != chatId) continue
             if (existing != null && existing.changedAt >= entry.clock &&
@@ -226,10 +234,11 @@ class FolderStateSynchronizer(
         )
         changed += folderMerger.mergeDuplicates(chatId)
         val all = folderDao.allFolders(chatId)
+        val allById = all.associateBy { it.id }
         val survivors = state.deleted.mapNotNull { deletion -> deletion.mergedInto?.let { deletion.id to it } }.toMap()
         val deletedIds = state.deleted.mapTo(mutableSetOf()) { it.id }
         for (deletion in state.deleted) {
-            val folder = all.firstOrNull { it.id == deletion.id } ?: continue
+            val folder = allById[deletion.id] ?: continue
             if (folder.changedAt > deletion.deletedAt ||
                 hasNewerDescendant(folder.id, deletion.deletedAt, all)
             ) {
@@ -237,7 +246,7 @@ class FolderStateSynchronizer(
                 continue
             }
 
-            survivorIn(folder.id, survivors, deletedIds, all)?.let { survivor ->
+            survivorIn(folder.id, survivors, deletedIds, allById)?.let { survivor ->
                 folderMerger.moveContents(folder.id, survivor)
                 SafeLog.d(TAG, "Moved the contents of merged folder ${folder.id} into $survivor")
             }
@@ -251,11 +260,11 @@ class FolderStateSynchronizer(
         folderId: String,
         survivors: Map<String, String>,
         deletedIds: Set<String>,
-        all: List<FolderEntity>
+        allById: Map<String, FolderEntity>
     ): String? {
         var current = survivors[folderId] ?: return null
         repeat(MAX_DEPTH) {
-            if (current !in deletedIds && all.any { it.id == current }) return current
+            if (current !in deletedIds && current in allById) return current
             current = survivors[current] ?: return null
         }
         return null
@@ -296,15 +305,23 @@ class FolderStateSynchronizer(
 
     private fun depthOf(
         entry: RemoteFolderEntry,
-        all: List<RemoteFolderEntry>
+        parentById: Map<String, String?>,
+        cache: MutableMap<String, Int>
     ): Int {
+        cache[entry.id]?.let { return it }
         var depth = 0
         var parentId = entry.parentId
         var guard = 0
         while (parentId != null && guard++ < MAX_DEPTH) {
+            val cachedParentDepth = cache[parentId]
+            if (cachedParentDepth != null) {
+                depth += cachedParentDepth + 1
+                break
+            }
             depth++
-            parentId = all.firstOrNull { it.id == parentId }?.parentId
+            parentId = parentById[parentId]
         }
+        cache[entry.id] = depth
         return depth
     }
 
