@@ -4,35 +4,44 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.ImageDecoder
 import android.graphics.drawable.Animatable
+import android.media.MediaPlayer
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
 import android.text.format.DateFormat
-import android.text.format.Formatter
-import android.content.res.ColorStateList
-import android.media.MediaPlayer
 import android.text.format.DateUtils
+import android.text.format.Formatter
 import android.view.GestureDetector
-import android.view.View
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.View
 import android.widget.*
-import com.drdisagree.teledrive.R
 import androidx.core.content.FileProvider
+import com.drdisagree.teledrive.R
 import com.drdisagree.teledrive.core.media.LocalStreamServer
-import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.media.MediaSourceFactory
+import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
+import java.io.EOFException
 import java.io.File
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import kotlinx.coroutines.*
 import org.koin.android.ext.android.inject
@@ -50,6 +59,44 @@ class ViewerActivity : Activity() {
     private var local: Uri? = null
     private var video = false
     private lateinit var stage: FrameLayout
+    private lateinit var controls: LinearLayout
+    private lateinit var playBtn: ImageButton
+    private lateinit var muteBtn: ImageButton
+    private lateinit var seek: SeekBar
+    private lateinit var clock: TextView
+    private lateinit var heading: TextView
+    private var heart: ImageButton? = null
+    private var isFavorite = false
+    private var toggle: () -> Unit = {}
+
+    private fun isOnline(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    private fun isNetworkError(error: Throwable): Boolean {
+        val msg = error.message.orEmpty().lowercase()
+        return !isOnline() ||
+            error is UnknownHostException ||
+            error is ConnectException ||
+            error is SocketTimeoutException ||
+            error is SocketException ||
+            error is EOFException ||
+            (error is IOException && (
+                msg.contains("unexpected end of stream") ||
+                    msg.contains("connection") ||
+                    msg.contains("network") ||
+                    msg.contains("reset by peer") ||
+                    msg.contains("unreachable") ||
+                    msg.contains("broken pipe")
+                )) ||
+            msg.contains("unexpected end of stream") ||
+            msg.contains("unable to resolve host") ||
+            msg.contains("no internet")
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -103,23 +150,32 @@ class ViewerActivity : Activity() {
             }
         }
         stage.addView(ProgressBar(this), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+
         val bar = LinearLayout(this)
         fun button(icon: Int, label: String, action: () -> Unit) = icon(icon, label, action).also {
             bar.addView(it, LinearLayout.LayoutParams(0, dp(64), 1f))
         }
         button(R.drawable.ic_g_share, "Share") { withUri { uri, type -> share(this, uri, type.startsWith("video")) } }
-        if (id == null) {
-            button(R.drawable.ic_g_edit, "Edit") { startActivity(Intent(this, EditActivity::class.java).setData(local)) }
-            heart = button(R.drawable.ic_g_heart, "Favorite") { favorite() }
-            paintHeart()
-            button(R.drawable.ic_g_trash, "Delete") { confirmTrash() }
-        } else {
+        button(R.drawable.ic_g_edit, "Edit") {
+            if (local != null) {
+                startActivity(Intent(this, EditActivity::class.java).setData(local))
+            } else {
+                withUri { uri, _ ->
+                    startActivity(Intent(this, EditActivity::class.java).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                }
+            }
+        }
+        heart = button(R.drawable.ic_g_heart, "Favorite") { favorite() }
+        button(R.drawable.ic_g_trash, "Delete") { confirmTrash() }
+        if (id != null) {
             button(R.drawable.ic_g_download, "Download") {
+                if (!isOnline()) return@button toast("No internet connection")
                 scope.launch { transfers.enqueueDownload(id) }
                 toast("Download queued")
             }
         }
         button(R.drawable.ic_g_more, "More") { more(bar) }
+        paintHeart()
 
         heading = TextView(this).apply {
             setTextColor(-1)
@@ -159,44 +215,58 @@ class ViewerActivity : Activity() {
         setContentView(root)
         @Suppress("DEPRECATION")
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+
         var shown = true
         toggle = {
             shown = !shown
             listOfNotNull(top, bar, if (video) controls else null).forEach { view ->
-                if (shown) view.visibility = android.view.View.VISIBLE
+                if (shown) view.visibility = View.VISIBLE
                 view.animate().alpha(if (shown) 1f else 0f).setDuration(200)
-                    .withEndAction { if (!shown) view.visibility = android.view.View.INVISIBLE }
+                    .withEndAction { if (!shown) view.visibility = View.INVISIBLE }
             }
         }
 
         scope.launch {
             runCatching {
-                val file = id?.let { files.getFiles(listOf(it)).first() }
+                val file = id?.let { files.getFiles(listOf(it)).firstOrNull() }
                 cloud = file
+                paintHeart()
+                if (file != null && file.localPath == null && !isOnline()) {
+                    throw IOException("No internet connection")
+                }
                 val url = file?.let {
                     server.serve(
                         it.name, it.mimeType,
-                        sources.sourceFor(it) ?: error("not fully synced yet, open TeleDrive once")
+                        sources.sourceFor(it) ?: error("File is not synced yet. Open TeleDrive once.")
                     )
                 }
                 heading.text = info().let { (_, _, time) -> if (time > 0) DateFormat.format("MMMM d, yyyy\nHH:mm", time) else "" }
                 if (video) showVideo(url?.let(Uri::parse) ?: local!!) else showImage(url)
             }.onFailure { error ->
                 if (error is CancellationException) throw error
-                val reason = error.message ?: error::class.simpleName
-                // Streaming failed: show the small preview Telegram keeps, instead of closing
+                val offline = isNetworkError(error)
+                val message = if (offline) "No internet" else (error.message ?: error::class.simpleName ?: "Unknown error")
                 val preview = cloud?.let { f ->
                     val chat = f.chatId
-                    val message = f.messageId
-                    if (chat == null || message == null) null
-                    else runCatching { telegram.fetchThumbnail(chat, message) }.getOrNull()
+                    val messageId = f.messageId
+                    if (chat == null || messageId == null || offline) null
+                    else runCatching { telegram.fetchThumbnail(chat, messageId) }.getOrNull()
                 }?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
-                Toast.makeText(this@ViewerActivity,
-                    (if (preview != null) "Preview only: " else "Couldn't open this file: ") + reason,
-                    Toast.LENGTH_LONG).show()
-                if (preview == null) finish() else {
-                    stage.removeAllViews()
+
+                stage.removeAllViews()
+                if (preview != null) {
                     stage.addView(ImageView(this@ViewerActivity).apply { setImageBitmap(preview) })
+                    Toast.makeText(this@ViewerActivity, if (offline) "No internet" else "Preview only: $message", Toast.LENGTH_LONG).show()
+                } else {
+                    val label = TextView(this@ViewerActivity).apply {
+                        text = if (offline) "No internet connection" else "Couldn't open this file"
+                        setTextColor(0xFFCCCCCC.toInt())
+                        textSize = 16f
+                        gravity = Gravity.CENTER
+                        setPadding(dp(24), dp(24), dp(24), dp(24))
+                    }
+                    stage.addView(label, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+                    Toast.makeText(this@ViewerActivity, if (offline) "No internet" else message, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -209,13 +279,6 @@ class ViewerActivity : Activity() {
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
-    private lateinit var controls: LinearLayout
-    private lateinit var playBtn: ImageButton
-    private lateinit var muteBtn: ImageButton
-    private lateinit var seek: SeekBar
-    private lateinit var clock: TextView
-
-    /** Minimal player: play button and thin progress bar above the action bar. */
     private fun showVideo(uri: Uri) {
         val view = VideoView(this)
         stage.removeAllViews()
@@ -233,7 +296,7 @@ class ViewerActivity : Activity() {
         }
         view.setOnCompletionListener { playBtn.setImageResource(R.drawable.ic_g_play) }
         view.setOnErrorListener { _, what, extra ->
-            toast("This video can't be played here ($what/$extra)")
+            toast(if (!isOnline() && cloud != null) "No internet connection" else "This video can't be played here ($what/$extra)")
             true
         }
         playBtn.setOnClickListener {
@@ -290,10 +353,13 @@ class ViewerActivity : Activity() {
         image.animate().alpha(1f).setDuration(220)
     }
 
-    /** Runs [action] with a shareable uri, fetching a temporary copy for cloud files. */
     private fun withUri(action: (Uri, String) -> Unit) {
         val type = if (video) "video/*" else "image/*"
         val file = cloud ?: return local?.let { action(it, type) } ?: Unit
+        if (file.localPath == null && !isOnline()) {
+            toast("No internet connection")
+            return
+        }
         var job: Job? = null
         val dialog = AlertDialog.Builder(this)
             .setTitle("Preparing…")
@@ -327,7 +393,7 @@ class ViewerActivity : Activity() {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                toast("Couldn't prepare the file")
+                toast(if (isNetworkError(error)) "No internet connection" else "Couldn't prepare the file")
             } finally {
                 dialog.dismiss()
             }
@@ -347,17 +413,43 @@ class ViewerActivity : Activity() {
     }
 
     private fun favorite() {
+        val c = cloud
+        if (c != null) {
+            val nextFav = !isFavorite
+            scope.launch {
+                runCatching { files.setFilesFavorite(listOf(c.id), nextFav) }
+                    .onSuccess {
+                        isFavorite = nextFav
+                        cloud = c.copy(isFavorite = nextFav)
+                        paintHeart()
+                    }
+                    .onFailure { toast("Couldn't update favorite") }
+            }
+            return
+        }
         if (Build.VERSION.SDK_INT < 30) return toast("Needs Android 11")
-        val uri = local!!
+        val uri = local ?: return
         val request = MediaStore.createFavoriteRequest(contentResolver, listOf(uri), !isFavorite)
         startIntentSenderForResult(request.intentSender, 1, null, 0, 0, 0)
     }
 
-    /** Moves to the system trash, so it can still be restored. */
     private fun trash() {
-        if (Build.VERSION.SDK_INT < 30) return toast("Needs Android 11")
-        val request = MediaStore.createTrashRequest(contentResolver, listOf(local!!), true)
-        startIntentSenderForResult(request.intentSender, 2, null, 0, 0, 0)
+        val c = cloud
+        if (c != null) {
+            addToRecentlyDeleted(this, c.id, c.name, c.sizeBytes, video, null)
+            toast("Moved to Recently deleted")
+            finish()
+            return
+        }
+        val uri = local ?: return
+        if (Build.VERSION.SDK_INT >= 30) {
+            val request = MediaStore.createTrashRequest(contentResolver, listOf(uri), true)
+            startIntentSenderForResult(request.intentSender, 2, null, 0, 0, 0)
+        } else {
+            addToRecentlyDeleted(this, null, info().first, info().second, video, uri.toString())
+            toast("Moved to Recently deleted")
+            finish()
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -365,10 +457,6 @@ class ViewerActivity : Activity() {
         if (resultCode != RESULT_OK) return
         if (requestCode == 2) finish() else { isFavorite = !isFavorite; paintHeart() }
     }
-
-    private lateinit var heading: TextView
-    private var heart: ImageButton? = null
-    private var isFavorite = false
 
     private fun zoomView() = if (video) null else stage.getChildAt(0)
 
@@ -388,21 +476,24 @@ class ViewerActivity : Activity() {
     }
 
     private fun paintHeart() {
-        if (Build.VERSION.SDK_INT >= 30 && local != null) isFavorite = runCatching {
-            contentResolver.query(local!!, arrayOf(MediaStore.MediaColumns.IS_FAVORITE), null, null, null)
-                ?.use { it.moveToFirst() && it.getInt(0) == 1 } ?: false
-        }.getOrDefault(false)
+        cloud?.let { c ->
+            isFavorite = c.isFavorite
+        } ?: run {
+            if (Build.VERSION.SDK_INT >= 30 && local != null) isFavorite = runCatching {
+                contentResolver.query(local!!, arrayOf(MediaStore.MediaColumns.IS_FAVORITE), null, null, null)
+                    ?.use { it.moveToFirst() && it.getInt(0) == 1 } ?: false
+            }.getOrDefault(false)
+        }
         heart?.setColorFilter(if (isFavorite) 0xFFFF3B5C.toInt() else -1)
         heart?.setImageResource(if (isFavorite) R.drawable.ic_g_heart_fill else R.drawable.ic_g_heart)
     }
 
     private fun confirmTrash() {
-        AlertDialog.Builder(this).setTitle("Move to trash?")
-            .setMessage("This item will be moved to the trash and can be restored from there.")
+        AlertDialog.Builder(this).setTitle("Move to Recently deleted?")
+            .setMessage("This item will be kept in Recently deleted for 30 days before permanent deletion.")
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Move to trash") { _, _ -> trash() }.show()
+            .setPositiveButton("Delete") { _, _ -> trash() }.show()
     }
-    private var toggle: () -> Unit = {}
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
@@ -424,8 +515,7 @@ class ViewerActivity : Activity() {
         }
     }
 
-    /** Rounded dark menu in the style of the phone gallery. */
-    private fun more(anchor: android.view.View) {
+    private fun more(anchor: View) {
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, dp(8))
@@ -459,7 +549,7 @@ class ViewerActivity : Activity() {
     }
 
     private fun info(): Triple<String, Long, Long> {
-        cloud?.let { return Triple(it.name, it.sizeBytes, it.modifiedAt) }
+        cloud?.let { return Triple(it.name, it.sizeBytes, if (it.modifiedAt > 0L) it.modifiedAt else it.createdAt) }
         var result = Triple("", 0L, 0L)
         runCatching {
             contentResolver.query(local!!, null, null, null, null)?.use {
@@ -488,7 +578,6 @@ class ViewerActivity : Activity() {
             .setPositiveButton("OK", null).show()
     }
 
-    /** Copies the file into Pictures/<album>; the original stays where it is. */
     private fun askAlbum() {
         val input = EditText(this)
         AlertDialog.Builder(this).setTitle("Copy to album").setView(input)

@@ -101,6 +101,94 @@ private data class Media(
     val albumSubtitle: String? = null
 )
 
+internal data class RecentlyDeletedItem(
+    val key: String,
+    val cloudId: String?,
+    val localUri: String?,
+    val name: String,
+    val sizeBytes: Long,
+    val isVideo: Boolean,
+    val deletedAt: Long
+) {
+    fun daysRemaining(now: Long = System.currentTimeMillis()): Int {
+        val thirtyDaysMs = 30L * 24L * 60L * 60L * 1000L
+        val leftMs = (deletedAt + thirtyDaysMs - now).coerceAtLeast(0L)
+        return ((leftMs + 86_400_000L - 1L) / 86_400_000L).toInt().coerceIn(0, 30)
+    }
+}
+
+private var recentlyDeletedItems by mutableStateOf<List<RecentlyDeletedItem>>(emptyList())
+private var showAddToAlbumDialog by mutableStateOf(false)
+private var onFreeUpSpace: () -> Unit = {}
+
+private fun loadRecentlyDeleted(context: Context): List<RecentlyDeletedItem> {
+    val prefs = context.getSharedPreferences("miui_gallery_trash", Context.MODE_PRIVATE)
+    val raw = prefs.getString("items", "").orEmpty()
+    if (raw.isBlank()) return emptyList()
+    val now = System.currentTimeMillis()
+    val thirtyDaysMs = 30L * 24L * 60L * 60L * 1000L
+    val parsed = raw.split("\n").mapNotNull { line ->
+        val parts = line.split("\t")
+        if (parts.size < 7) return@mapNotNull null
+        val deletedAt = parts[6].toLongOrNull() ?: return@mapNotNull null
+        if (now - deletedAt >= thirtyDaysMs) return@mapNotNull null
+        RecentlyDeletedItem(
+            key = parts[0],
+            cloudId = parts[1].takeIf { it.isNotEmpty() },
+            localUri = parts[2].takeIf { it.isNotEmpty() },
+            name = parts[3],
+            sizeBytes = parts[4].toLongOrNull() ?: 0L,
+            isVideo = parts[5] == "1",
+            deletedAt = deletedAt
+        )
+    }
+    if (parsed.size != raw.split("\n").count { it.isNotBlank() }) {
+        saveRecentlyDeleted(context, parsed)
+    }
+    return parsed
+}
+
+private fun saveRecentlyDeleted(context: Context, list: List<RecentlyDeletedItem>) {
+    val prefs = context.getSharedPreferences("miui_gallery_trash", Context.MODE_PRIVATE)
+    val serialized = list.joinToString("\n") { item ->
+        listOf(
+            item.key,
+            item.cloudId.orEmpty(),
+            item.localUri.orEmpty(),
+            item.name.replace("\t", " ").replace("\n", " "),
+            item.sizeBytes.toString(),
+            if (item.isVideo) "1" else "0",
+            item.deletedAt.toString()
+        ).joinToString("\t")
+    }
+    prefs.edit().putString("items", serialized).apply()
+}
+
+internal fun addToRecentlyDeleted(
+    context: Context,
+    cloudId: String?,
+    name: String,
+    sizeBytes: Long,
+    isVideo: Boolean,
+    localUri: String?
+) {
+    val key = cloudId?.let { "c:$it" } ?: "l:${localUri.orEmpty()}"
+    val current = loadRecentlyDeleted(context).filter { it.key != key }
+    val updated = listOf(
+        RecentlyDeletedItem(
+            key = key,
+            cloudId = cloudId,
+            localUri = localUri,
+            name = name.ifBlank { "Untitled" },
+            sizeBytes = sizeBytes,
+            isVideo = isVideo,
+            deletedAt = System.currentTimeMillis()
+        )
+    ) + current
+    saveRecentlyDeleted(context, updated)
+    recentlyDeletedItems = updated
+}
+
 private val MiuiBlue = Color(0xFF0D84FF)
 private var appTheme by mutableStateOf("Dark")
 private val fg get() = if (appTheme == "Light") Color(0xFF111111) else Color.White
@@ -175,6 +263,18 @@ class GalleryActivity : ComponentActivity() {
             .orEmpty().split("\n").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         moreAlbumsExcluded = prefs.getString("moreAlbumsExcluded", "")
             .orEmpty().split("\n").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        recentlyDeletedItems = loadRecentlyDeleted(this)
+        onFreeUpSpace = {
+            lifecycleScope.launch {
+                val res = runCatching { files.freeUpSpace() }.getOrNull()
+                if (res != null) {
+                    Toast.makeText(this@GalleryActivity, "Local backed-up copies cleaned up", Toast.LENGTH_SHORT).show()
+                    refresh++
+                } else {
+                    Toast.makeText(this@GalleryActivity, "Couldn't free up space right now", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
 
         enableEdgeToEdge()
         val firstOpen = savedInstanceState == null
@@ -325,6 +425,15 @@ class GalleryActivity : ComponentActivity() {
     }
 
     private fun openCloud(file: DriveFile, send: Boolean) {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        val net = cm?.activeNetwork
+        val caps = net?.let { cm.getNetworkCapabilities(it) }
+        val online = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        if (!online && file.localPath == null) {
+            Toast.makeText(this@GalleryActivity, "No internet connection", Toast.LENGTH_SHORT).show()
+            return
+        }
         lifecycleScope.launch {
             Toast.makeText(this@GalleryActivity, "Downloading…", Toast.LENGTH_SHORT).show()
             var path = file.localPath?.takeIf { File(it).isFile }
@@ -654,8 +763,14 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
             customAlbumOrder
         )
     }
-    val visibleMedia = remember(media, moreAlbumKeys) {
-        media.filter { it.album !in moreAlbumKeys }
+    val trashedKeys = remember(recentlyDeletedItems) {
+        recentlyDeletedItems.map { it.key }.toHashSet()
+    }
+    val visibleMedia = remember(media, moreAlbumKeys, trashedKeys) {
+        media.filter { m ->
+            val k = m.cloud?.id?.let { "c:$it" } ?: "l:${m.uri}"
+            m.album !in moreAlbumKeys && k !in trashedKeys
+        }
     }
     Box(
         Modifier.fillMaxSize().background(Background).systemBarsPadding()
@@ -704,7 +819,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                     onMoveToMoreAlbums = { keys ->
                         moreAlbumsAdded = moreAlbumsAdded + keys
                         moreAlbumsExcluded = moreAlbumsExcluded - keys.toSet()
-                        Toast.makeText(context, "${keys.size} album dipindah ke More albums", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Moved ${keys.size} album(s) to More albums", Toast.LENGTH_SHORT).show()
                     },
                     onCreateAlbum = { rawName ->
                         val cleaned = rawName.replace("\n", " ").trim()
@@ -715,9 +830,9 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                                 if (cleaned !in customAlbumOrder) {
                                     customAlbumOrder = customAlbumOrder + cleaned
                                 }
-                                Toast.makeText(context, "Album \"$cleaned\" dibuat", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Created album \"$cleaned\"", Toast.LENGTH_SHORT).show()
                             } else {
-                                Toast.makeText(context, "Album \"$cleaned\" sudah ada", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Album \"$cleaned\" already exists", Toast.LENGTH_SHORT).show()
                             }
                         }
                     }
@@ -738,7 +853,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                     onRestoreFromMoreAlbums = { keys ->
                         moreAlbumsExcluded = moreAlbumsExcluded + keys
                         moreAlbumsAdded = moreAlbumsAdded - keys.toSet()
-                        Toast.makeText(context, "${keys.size} album dikeluarkan dari More albums", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Removed ${keys.size} album(s) from More albums", Toast.LENGTH_SHORT).show()
                     }
                 )
             }
@@ -798,11 +913,23 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                         activeCreativity = "Collage"
                     }
                     MiuiBottomAction(Icons.Rounded.AddCircleOutline, "Add to album") {
-                        Toast.makeText(context, "Tambah ke album segera hadir", Toast.LENGTH_SHORT).show()
+                        showAddToAlbumDialog = true
                     }
                     MiuiBottomAction(Icons.Rounded.DeleteOutline, "Delete") {
-                        Toast.makeText(context, "${picks.size} item dipilih untuk dihapus", Toast.LENGTH_SHORT).show()
+                        val toDelete = picks.toList()
+                        toDelete.forEach { pick ->
+                            val c = pick.cloud
+                            addToRecentlyDeleted(
+                                context = context,
+                                cloudId = c?.id,
+                                name = c?.name ?: pick.uri.lastPathSegment.orEmpty(),
+                                sizeBytes = c?.sizeBytes ?: 0L,
+                                isVideo = pick.video,
+                                localUri = if (c == null) pick.uri.toString() else null
+                            )
+                        }
                         picks.clear()
+                        Toast.makeText(context, "Moved ${toDelete.size} item(s) to Recently deleted", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -864,7 +991,7 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     IconButton(onClick = { picks.clear() }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Batal", tint = fg)
+                        Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = fg)
                     }
                     Text(
                         "${picks.size} items selected",
@@ -957,8 +1084,7 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                                     text = { Text("Free up space", color = Color.White) },
                                     onClick = {
                                         showMoreMenu = false
-                                        onResync()
-                                        Toast.makeText(context, "Menyinkronkan TeleDrive…", Toast.LENGTH_SHORT).show()
+                                        onFreeUpSpace()
                                     }
                                 )
                                 DropdownMenuItem(
@@ -1151,8 +1277,7 @@ private fun Albums(
                                 text = { Text("Free up space", color = Color.White) },
                                 onClick = {
                                     showMoreMenu = false
-                                    onResync()
-                                    Toast.makeText(context, "Menyinkronkan TeleDrive…", Toast.LENGTH_SHORT).show()
+                                    onFreeUpSpace()
                                 }
                             )
                             DropdownMenuItem(
@@ -1227,7 +1352,7 @@ private fun Albums(
                     )
                     Icon(
                         imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = "Lihat semua album",
+                        contentDescription = "View all albums",
                         tint = Color.Gray,
                         modifier = Modifier.size(22.dp)
                     )
@@ -1424,10 +1549,7 @@ private fun MiuiCustomAlbumsSheet(onDismiss: () -> Unit) {
 
 @Composable
 private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) {
-    var selectBestPhoto by remember { mutableStateOf(true) }
-    var onThisDay by remember { mutableStateOf(true) }
-    var recognizeText by remember { mutableStateOf(true) }
-    var convertHeif by remember { mutableStateOf(false) }
+    // Only real, wired settings are shown below
     var showAlbumsCountDialog by remember { mutableStateOf(false) }
 
     Column(
@@ -1460,14 +1582,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
         }
 
         Spacer(Modifier.height(20.dp))
-        Text("Gallery's picks", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
-        MiuiSwitchRow("Select best photo", "Analyze similar photos and mark best shots", selectBestPhoto) { selectBestPhoto = it }
-        MiuiSwitchRow("On this day", "Get reminded of moments captured on this day", onThisDay) { onThisDay = it }
-
-        Spacer(Modifier.height(16.dp))
         Text("Browse", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
-        MiuiSwitchRow("Recognize text on images", "Recognize text displayed on images", recognizeText) { recognizeText = it }
-        Spacer(Modifier.height(6.dp))
         Row(
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
@@ -1533,7 +1648,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text(
-                        "Atur jumlah album yang ditampilkan di tab utama sebelum menekan panah >.",
+                        "Choose how many albums appear on the main tab before tapping >.",
                         color = Color.Gray,
                         fontSize = 13.sp
                     )
@@ -1545,7 +1660,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
                         IconButton(onClick = {
                             tempCount = if (tempCount <= 0) 3 else (tempCount - 1).coerceAtLeast(1)
                         }) {
-                            Icon(Icons.Rounded.Remove, contentDescription = "Kurangi", tint = Color.White)
+                            Icon(Icons.Rounded.Remove, contentDescription = "Decrease", tint = Color.White)
                         }
                         Text(
                             if (tempCount <= 0) "All" else "$tempCount",
@@ -1556,7 +1671,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
                         IconButton(onClick = {
                             tempCount = if (tempCount <= 0) 3 else (tempCount + 1).coerceAtMost(30)
                         }) {
-                            Icon(Icons.Rounded.Add, contentDescription = "Tambah", tint = Color.White)
+                            Icon(Icons.Rounded.Add, contentDescription = "Increase", tint = Color.White)
                         }
                     }
                     Row(
@@ -1643,6 +1758,8 @@ private fun Modifier.pinchColumns() = pointerInput(Unit) {
 @Composable
 private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
     val context = LocalContext.current
+    val items = recentlyDeletedItems
+
     Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding().padding(horizontal = 16.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -1652,10 +1769,17 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
             IconButton(onClick = onBack) {
                 Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
             }
-            IconButton(onClick = {
-                Toast.makeText(context, "Semua item di Recently deleted dibersihkan", Toast.LENGTH_SHORT).show()
-            }) {
-                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Hapus Semua", tint = Color.White)
+            if (items.isNotEmpty()) {
+                TextButton(
+                    shape = RoundedCornerShape(14.dp),
+                    onClick = {
+                        saveRecentlyDeleted(context, emptyList())
+                        recentlyDeletedItems = emptyList()
+                        Toast.makeText(context, "Recently deleted emptied", Toast.LENGTH_SHORT).show()
+                    }
+                ) {
+                    Text("Empty", color = Color(0xFFFF453A), fontWeight = FontWeight.SemiBold)
+                }
             }
         }
         Text(
@@ -1666,21 +1790,78 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
             modifier = Modifier.padding(start = 8.dp, bottom = 6.dp)
         )
         Text(
-            "Items will be permanently deleted after 30 days.",
+            "Items are automatically removed permanently after 30 days.",
             color = Color.Gray,
             fontSize = 13.sp,
-            modifier = Modifier.padding(start = 8.dp, bottom = 24.dp)
+            modifier = Modifier.padding(start = 8.dp, bottom = 16.dp)
         )
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(
-                    Icons.Rounded.DeleteOutline,
-                    contentDescription = null,
-                    tint = Color.Gray.copy(alpha = 0.5f),
-                    modifier = Modifier.size(56.dp)
-                )
-                Spacer(Modifier.height(12.dp))
-                Text("No recently deleted items", color = Color.Gray, fontSize = 15.sp)
+        if (items.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(
+                        Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = Color.Gray.copy(alpha = 0.5f),
+                        modifier = Modifier.size(56.dp)
+                    )
+                    Text("No recently deleted items", color = Color.Gray, fontSize = 15.sp)
+                }
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(1),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 28.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(items, key = { it.key }) { item ->
+                    val daysLeft = item.daysRemaining()
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF1A1A1A))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            if (item.isVideo) Icons.Rounded.Videocam else Icons.Rounded.Photo,
+                            contentDescription = null,
+                            tint = Color.Gray,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(item.name, color = Color.White, fontSize = 14.sp, maxLines = 1)
+                            Text(
+                                "$daysLeft day${if (daysLeft == 1) "" else "s"} left",
+                                color = Color.Gray,
+                                fontSize = 12.sp
+                            )
+                        }
+                        TextButton(
+                            shape = RoundedCornerShape(12.dp),
+                            onClick = {
+                                val updated = recentlyDeletedItems.filter { it.key != item.key }
+                                saveRecentlyDeleted(context, updated)
+                                recentlyDeletedItems = updated
+                                Toast.makeText(context, "Restored", Toast.LENGTH_SHORT).show()
+                            }
+                        ) {
+                            Text("Restore", color = MiuiBlue, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        }
+                        IconButton(
+                            onClick = {
+                                val updated = recentlyDeletedItems.filter { it.key != item.key }
+                                saveRecentlyDeleted(context, updated)
+                                recentlyDeletedItems = updated
+                                Toast.makeText(context, "Deleted permanently", Toast.LENGTH_SHORT).show()
+                            }
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete permanently", tint = Color(0xFFFF453A), modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
             }
         }
     }
@@ -1711,8 +1892,7 @@ private fun MiuiCreativityScreen(mode: String, cloudFiles: List<DriveFile>, onBa
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clickable {
-                    Toast.makeText(context, "$mode berhasil disiapkan (${picks.size.coerceAtLeast(1)} item)", Toast.LENGTH_SHORT).show()
-                    onBack()
+                    Toast.makeText(context, "$mode export is not available yet", Toast.LENGTH_SHORT).show()
                 }.padding(horizontal = 12.dp, vertical = 8.dp)
             )
         }
@@ -1832,9 +2012,9 @@ private fun MiuiAllAlbumsScreen(
                         selectionMode = false
                         selectedKeys = emptySet()
                     }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Batal", tint = Color.White)
+                        Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = Color.White)
                     }
-                    Text("${selectedKeys.size} dipilih", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                    Text("${selectedKeys.size} selected", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(
@@ -1845,7 +2025,7 @@ private fun MiuiAllAlbumsScreen(
                         }
                     ) {
                         Text(
-                            if (selectedKeys.size == albums.size) "Kosongkan" else "Semua",
+                            if (selectedKeys.size == albums.size) "Clear" else "All",
                             color = MiuiBlue,
                             fontSize = 13.sp
                         )
@@ -1860,7 +2040,7 @@ private fun MiuiAllAlbumsScreen(
                         }
                     ) {
                         Text(
-                            "Pindahkan",
+                            "Move",
                             color = if (selectedKeys.isNotEmpty()) MiuiBlue else Color.Gray,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp
@@ -1876,7 +2056,7 @@ private fun MiuiAllAlbumsScreen(
                         selectionMode = true
                         selectedKeys = emptySet()
                     }) {
-                        Icon(Icons.Rounded.Checklist, contentDescription = "Pilih album", tint = Color.White)
+                        Icon(Icons.Rounded.Checklist, contentDescription = "Select albums", tint = Color.White)
                     }
                     Box {
                         IconButton(onClick = { showSortMenu = true }) {
@@ -1923,14 +2103,14 @@ private fun MiuiAllAlbumsScreen(
         )
         if (selectionMode) {
             Text(
-                "Pilih album lalu ketuk Pindahkan untuk masuk ke More albums",
+                "Select albums and tap Move to put them in More albums",
                 color = Color.Gray,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(start = 8.dp, bottom = 12.dp)
             )
         } else if (sortMode == "Custom") {
             Text(
-                "Tahan album untuk mengubah urutan atau memindahkan ke More albums",
+                "Long-press an album to reorder or move it to More albums",
                 color = Color.Gray,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(start = 8.dp, bottom = 12.dp)
@@ -2059,7 +2239,7 @@ private fun MiuiAllAlbumsScreen(
                     Column(Modifier.weight(1f)) {
                         Text("More albums", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         Text(
-                            if (moreAlbumsCount == 0) "Belum ada album" else "$moreAlbumsCount album disembunyikan dari All photos",
+                            if (moreAlbumsCount == 0) "No albums yet" else "$moreAlbumsCount album(s) hidden from All photos",
                             color = Color.Gray,
                             fontSize = 12.sp,
                             lineHeight = 16.sp
@@ -2120,7 +2300,7 @@ private fun MiuiAllAlbumsScreen(
             onDismissRequest = { reorderTarget = null },
             shape = RoundedCornerShape(28.dp),
             containerColor = Color(0xFF1C1C1C),
-            title = { Text("Atur \"${albumDisplayTitle(target)}\"", color = Color.White, fontWeight = FontWeight.Medium) },
+            title = { Text("Manage \"${albumDisplayTitle(target)}\"", color = Color.White, fontWeight = FontWeight.Medium) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -2137,7 +2317,7 @@ private fun MiuiAllAlbumsScreen(
                     ) {
                         Icon(Icons.Rounded.KeyboardArrowUp, null, tint = if (index > 0) Color.White else Color.Gray)
                         Spacer(Modifier.width(12.dp))
-                        Text("Geser maju", color = if (index > 0) Color.White else Color.Gray, fontSize = 14.sp)
+                        Text("Move earlier", color = if (index > 0) Color.White else Color.Gray, fontSize = 14.sp)
                     }
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF282828))
@@ -2153,7 +2333,7 @@ private fun MiuiAllAlbumsScreen(
                     ) {
                         Icon(Icons.Rounded.KeyboardArrowDown, null, tint = if (index in 0 until names.lastIndex) Color.White else Color.Gray)
                         Spacer(Modifier.width(12.dp))
-                        Text("Geser mundur", color = if (index in 0 until names.lastIndex) Color.White else Color.Gray, fontSize = 14.sp)
+                        Text("Move later", color = if (index in 0 until names.lastIndex) Color.White else Color.Gray, fontSize = 14.sp)
                     }
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF282828))
@@ -2166,13 +2346,13 @@ private fun MiuiAllAlbumsScreen(
                     ) {
                         Icon(Icons.Rounded.DeleteOutline, null, tint = MiuiBlue)
                         Spacer(Modifier.width(12.dp))
-                        Text("Pindahkan ke More albums", color = MiuiBlue, fontSize = 14.sp)
+                        Text("Move to More albums", color = MiuiBlue, fontSize = 14.sp)
                     }
                 }
             },
             confirmButton = {
                 TextButton(shape = RoundedCornerShape(14.dp), onClick = { reorderTarget = null }) {
-                    Text("Tutup", color = Color.Gray)
+                    Text("Close", color = Color.Gray)
                 }
             }
         )
@@ -2213,9 +2393,9 @@ private fun MiuiMoreAlbumsScreen(
                         selectionMode = false
                         selectedKeys = emptySet()
                     }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Batal", tint = Color.White)
+                        Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = Color.White)
                     }
-                    Text("${selectedKeys.size} dipilih", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                    Text("${selectedKeys.size} selected", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(
@@ -2226,7 +2406,7 @@ private fun MiuiMoreAlbumsScreen(
                         }
                     ) {
                         Text(
-                            if (selectedKeys.size == albums.size) "Kosongkan" else "Semua",
+                            if (selectedKeys.size == albums.size) "Clear" else "All",
                             color = MiuiBlue,
                             fontSize = 13.sp
                         )
@@ -2241,7 +2421,7 @@ private fun MiuiMoreAlbumsScreen(
                         }
                     ) {
                         Text(
-                            "Keluarkan",
+                            "Remove",
                             color = if (selectedKeys.isNotEmpty()) MiuiBlue else Color.Gray,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp
@@ -2257,7 +2437,7 @@ private fun MiuiMoreAlbumsScreen(
                         selectionMode = true
                         selectedKeys = emptySet()
                     }) {
-                        Icon(Icons.Rounded.Checklist, contentDescription = "Pilih album", tint = Color.White)
+                        Icon(Icons.Rounded.Checklist, contentDescription = "Select albums", tint = Color.White)
                     }
                 }
             }
@@ -2270,7 +2450,7 @@ private fun MiuiMoreAlbumsScreen(
             modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)
         )
         Text(
-            "Album di sini disembunyikan dari All photos. Tahan album untuk mengeluarkan.",
+            "Albums here are hidden from All photos. Long-press an album to remove it.",
             color = Color.Gray,
             fontSize = 12.sp,
             lineHeight = 16.sp,
@@ -2278,7 +2458,7 @@ private fun MiuiMoreAlbumsScreen(
         )
         if (albums.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Belum ada album di More albums", color = Color.Gray, fontSize = 14.sp)
+                Text("No albums in More albums", color = Color.Gray, fontSize = 14.sp)
             }
         } else {
             LazyVerticalGrid(
