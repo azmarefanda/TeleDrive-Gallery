@@ -653,7 +653,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
         }
     }
     SideEffect { cloudCount = cloud.size }
-    val media by produceState(emptyList<Media>(), local, cloud, cloudFolderPaths, mediaFilter, sortByCapture, pickerMimeFilter, searchQuery) {
+    val media by produceState(emptyList<Media>(), local, cloud, cloudFolderPaths, mediaFilter, sortByCapture, pickerMimeFilter, searchQuery, smartSearchFilter) {
         value = withContext(Dispatchers.Default) {
             val stored = cloud.filter { it.messageId != null && !it.isHidden && it.trashedAt == null }
             val localSizes = local.map { it.size }.toHashSet()
@@ -753,7 +753,8 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                     "Videos" -> item.video
                     else -> true
                 }
-                val passSearch = searchQuery.isBlank() || item.name.contains(searchQuery, ignoreCase = true) || albumDisplayTitle(item.album).contains(searchQuery, ignoreCase = true) || item.albumSubtitle?.contains(searchQuery, ignoreCase = true) == true
+                val q = searchQuery.trim()
+                val passSearch = q.isEmpty() || item.name.contains(q, ignoreCase = true) || albumDisplayTitle(item.album).contains(q, ignoreCase = true) || item.albumSubtitle?.contains(q, ignoreCase = true) == true
                 val passSmart = when (smartSearchFilter) {
                     "Photos" -> !item.video
                     "Videos" -> item.video
@@ -793,7 +794,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
     ) {
         when {
             showCustomSheet -> showCustomSheet = false
-            showSearchDialog -> { showSearchDialog = false; searchQuery = "" }
+            showSearchDialog -> { showSearchDialog = false; searchQuery = ""; smartSearchFilter = "All" }
             picks.isNotEmpty() -> picks.clear()
             open != null -> open = null
             showMoreAlbumsScreen -> showMoreAlbumsScreen = false
@@ -827,7 +828,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
     val trashedKeys = remember(recentlyDeletedItems) {
         recentlyDeletedItems.map { it.key }.toHashSet()
     }
-    val visibleMedia = remember(media, moreAlbumKeys, trashedKeys) {
+    val visibleMedia = remember(media, moreAlbumKeys, trashedKeys, searchQuery, smartSearchFilter) {
         media.filter { m ->
             val k = m.cloud?.id?.let { "c:$it" } ?: "l:${m.uri}"
             m.album !in moreAlbumKeys && k !in trashedKeys
@@ -1389,7 +1390,7 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = { showSearchDialog = !showSearchDialog }) {
+                        IconButton(onClick = { if (showSearchDialog) { searchQuery = ""; smartSearchFilter = "All" }; showSearchDialog = !showSearchDialog }) {
                             Icon(Icons.Rounded.Search, contentDescription = "Search", tint = fg)
                         }
                         Box {
@@ -1681,7 +1682,7 @@ private fun Albums(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { showSearchDialog = !showSearchDialog }) {
+                    IconButton(onClick = { if (showSearchDialog) { searchQuery = ""; smartSearchFilter = "All" }; showSearchDialog = !showSearchDialog }) {
                         Icon(Icons.Rounded.Search, contentDescription = "Search", tint = fg)
                     }
                     Box {
