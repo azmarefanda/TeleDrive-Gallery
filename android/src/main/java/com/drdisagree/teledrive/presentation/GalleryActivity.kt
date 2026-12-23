@@ -240,6 +240,9 @@ private var albumActionTarget by mutableStateOf<String?>(null)
 private var albumRenameTarget by mutableStateOf<String?>(null)
 private var albumCoverPickerTarget by mutableStateOf<String?>(null)
 private var smartSearchFilter by mutableStateOf("All")
+private var albumInnerSortMode by mutableStateOf("Capture date")
+private var albumInnerSortAsc by mutableStateOf(false)
+private var hideDatesInAlbums by mutableStateOf<Set<String>>(emptySet())
 private var settingBestPhoto by mutableStateOf(true)
 private var settingOnThisDay by mutableStateOf(true)
 private var settingConvertHeif by mutableStateOf(false)
@@ -1394,7 +1397,8 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
                                 .padding(horizontal = 16.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             listOf("All", "Photos", "Videos", "Favorites", "Cloud", "On device").forEach { chip ->
                                 val active = smartSearchFilter == chip
@@ -1405,10 +1409,31 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                                         .clickable { smartSearchFilter = chip }
                                         .padding(horizontal = 12.dp, vertical = 7.dp)
                                 ) {
-                                    Text(chip, color = Color.White, fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+                                    Text(
+                                        chip,
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (smartSearchFilter != "All" || searchQuery.isNotBlank()) {
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xFF3A1F21))
+                                        .clickable {
+                                            smartSearchFilter = "All"
+                                            searchQuery = ""
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Text("Reset", color = Color(0xFFFF6961), fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                                 }
                             }
                         }
+
                     }
                     Text(
                         "Photos",

@@ -8,9 +8,15 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.ImageDecoder
+import android.graphics.Paint
 import android.graphics.drawable.Animatable
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
@@ -56,7 +62,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.*
 import org.koin.android.ext.android.inject
 
-/** Photo and video viewer with HyperOS-style chrome, bottom sheet menu, haptics, and swipe-down dismiss. */
+/** Photo and video viewer with HyperOS-style chrome, real-time horizontal swipe, Adjust mode, Protective watermark, and full Details. */
 class ViewerActivity : Activity() {
     private val files: FileRepository by inject()
     private val transfers: TransferRepository by inject()
@@ -82,8 +88,9 @@ class ViewerActivity : Activity() {
     private var isFavorite = false
     private var toggle: () -> Unit = {}
 
-    private var dismissStartY = 0f
-    private var dismissing = false
+    private var startX = 0f
+    private var startY = 0f
+    private var draggingAxis = 0 // 0 none, 1 horizontal swipe, 2 vertical dismiss
     private val decel = DecelerateInterpolator(2.2f)
 
     private fun isOnline(): Boolean {
@@ -157,15 +164,6 @@ class ViewerActivity : Activity() {
                 v.translationY = (v.translationY - dy).coerceIn(-limitY, limitY)
                 return true
             }
-            override fun onFling(a: MotionEvent?, b: MotionEvent, vx: Float, vy: Float): Boolean {
-                val flat = zoomView()?.scaleX ?: 1f
-                if (flat > 1.05f || dismissing) return false
-                if (abs(vx) > 1200 && abs(vx) > abs(vy)) {
-                    step(if (vx < 0) 1 else -1)
-                    return true
-                }
-                return false
-            }
         })
 
         stage = object : FrameLayout(this) {
@@ -176,15 +174,22 @@ class ViewerActivity : Activity() {
                 if (!zoomed && e.pointerCount == 1) {
                     when (e.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
-                            dismissStartY = e.rawY
-                            dismissing = false
+                            startX = e.rawX
+                            startY = e.rawY
+                            draggingAxis = 0
                         }
                         MotionEvent.ACTION_MOVE -> {
-                            val dy = e.rawY - dismissStartY
-                            if (dy > dp(18) && !dismissing) {
-                                dismissing = true
+                            val dx = e.rawX - startX
+                            val dy = e.rawY - startY
+                            if (draggingAxis == 0 && (abs(dx) > dp(16) || abs(dy) > dp(16))) {
+                                draggingAxis = if (abs(dx) > abs(dy)) 1 else if (dy > 0) 2 else 0
                             }
-                            if (dismissing) {
+                            if (draggingAxis == 1) {
+                                // Real-time horizontal swipe following finger
+                                translationX = dx
+                                alpha = (1f - (abs(dx) / (width.coerceAtLeast(1) * 1.4f))).coerceIn(0.45f, 1f)
+                                return true
+                            } else if (draggingAxis == 2) {
                                 val clamped = dy.coerceAtLeast(0f)
                                 val progress = (clamped / (resources.displayMetrics.heightPixels * 0.45f)).coerceIn(0f, 1f)
                                 translationY = clamped
@@ -200,37 +205,40 @@ class ViewerActivity : Activity() {
                             }
                         }
                         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            if (dismissing) {
-                                val dy = e.rawY - dismissStartY
+                            if (draggingAxis == 1) {
+                                val dx = e.rawX - startX
+                                val threshold = width.coerceAtLeast(1) * 0.22f
+                                if (abs(dx) > threshold) {
+                                    val dir = if (dx < 0) 1 else -1
+                                    val outX = if (dir > 0) -width.toFloat() else width.toFloat()
+                                    animate().translationX(outX).alpha(0.3f).setDuration(150).setInterpolator(decel)
+                                        .withEndAction { step(dir) }.start()
+                                } else {
+                                    animate().translationX(0f).alpha(1f).setDuration(200).setInterpolator(decel).start()
+                                }
+                                draggingAxis = 0
+                                return true
+                            } else if (draggingAxis == 2) {
+                                val dy = e.rawY - startY
                                 if (dy > dp(130)) {
                                     haptic(this)
                                     animate()
                                         .translationY(resources.displayMetrics.heightPixels.toFloat())
-                                        .alpha(0f)
-                                        .scaleX(0.76f)
-                                        .scaleY(0.76f)
-                                        .setDuration(200)
-                                        .setInterpolator(decel)
+                                        .alpha(0f).scaleX(0.76f).scaleY(0.76f)
+                                        .setDuration(200).setInterpolator(decel)
                                         .withEndAction {
                                             finish()
                                             @Suppress("DEPRECATION")
                                             overridePendingTransition(0, android.R.anim.fade_out)
-                                        }
-                                        .start()
+                                        }.start()
                                 } else {
-                                    animate()
-                                        .translationY(0f)
-                                        .scaleX(1f)
-                                        .scaleY(1f)
-                                        .setDuration(240)
-                                        .setInterpolator(decel)
-                                        .start()
+                                    animate().translationY(0f).scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(decel).start()
                                     root.setBackgroundColor(Color.BLACK)
-                                    topBar.animate().alpha(1f).setDuration(200).start()
-                                    bottomBar.animate().alpha(1f).setDuration(200).start()
-                                    if (video) controls.animate().alpha(1f).setDuration(200).start()
+                                    topBar.animate().alpha(1f).setDuration(180).start()
+                                    bottomBar.animate().alpha(1f).setDuration(180).start()
+                                    if (video) controls.animate().alpha(1f).setDuration(180).start()
                                 }
-                                dismissing = false
+                                draggingAxis = 0
                                 return true
                             }
                         }
@@ -245,7 +253,6 @@ class ViewerActivity : Activity() {
         }
         stage.addView(ProgressBar(this), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
-        // HyperOS-style floating rounded bottom action bar
         bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -342,15 +349,6 @@ class ViewerActivity : Activity() {
             bottomMargin = dp(82)
         })
         setContentView(root)
-        @Suppress("DEPRECATION")
-        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
-
-        topBar.translationY = -dp(24).toFloat()
-        topBar.alpha = 0f
-        topBar.animate().translationY(0f).alpha(1f).setDuration(280).setInterpolator(decel).start()
-        bottomBar.translationY = dp(40).toFloat()
-        bottomBar.alpha = 0f
-        bottomBar.animate().translationY(0f).alpha(1f).setDuration(300).setInterpolator(decel).start()
 
         var shown = true
         toggle = {
@@ -396,28 +394,16 @@ class ViewerActivity : Activity() {
                 if (error is CancellationException) throw error
                 val offline = isNetworkError(error)
                 val message = if (offline) "No internet connection" else (error.message ?: error::class.simpleName ?: "Unknown error")
-                val preview = cloud?.let { f ->
-                    val chat = f.chatId
-                    val messageId = f.messageId
-                    if (chat == null || messageId == null || offline) null
-                    else runCatching { telegram.fetchThumbnail(chat, messageId) }.getOrNull()
-                }?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
-
                 stage.removeAllViews()
-                if (preview != null) {
-                    stage.addView(ImageView(this@ViewerActivity).apply { setImageBitmap(preview) })
-                    Toast.makeText(this@ViewerActivity, if (offline) "No internet connection" else "Preview only: $message", Toast.LENGTH_LONG).show()
-                } else {
-                    val label = TextView(this@ViewerActivity).apply {
-                        text = if (offline) "No internet connection" else "Couldn't open this file"
-                        setTextColor(0xFFCCCCCC.toInt())
-                        textSize = 16f
-                        gravity = Gravity.CENTER
-                        setPadding(dp(24), dp(24), dp(24), dp(24))
-                    }
-                    stage.addView(label, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-                    Toast.makeText(this@ViewerActivity, if (offline) "No internet connection" else message, Toast.LENGTH_LONG).show()
+                val label = TextView(this@ViewerActivity).apply {
+                    text = if (offline) "No internet connection" else "Couldn't open this file"
+                    setTextColor(0xFFCCCCCC.toInt())
+                    textSize = 16f
+                    gravity = Gravity.CENTER
+                    setPadding(dp(24), dp(24), dp(24), dp(24))
                 }
+                stage.addView(label, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+                Toast.makeText(this@ViewerActivity, message, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -451,13 +437,8 @@ class ViewerActivity : Activity() {
         }
         playBtn.setOnClickListener {
             haptic(playBtn)
-            if (view.isPlaying) {
-                view.pause()
-                playBtn.setImageResource(R.drawable.ic_g_play)
-            } else {
-                view.start()
-                playBtn.setImageResource(R.drawable.ic_g_pause)
-            }
+            if (view.isPlaying) { view.pause(); playBtn.setImageResource(R.drawable.ic_g_play) }
+            else { view.start(); playBtn.setImageResource(R.drawable.ic_g_pause) }
         }
         muteBtn.setOnClickListener {
             haptic(muteBtn)
@@ -466,9 +447,7 @@ class ViewerActivity : Activity() {
             muteBtn.setImageResource(if (muted) R.drawable.ic_g_mute else R.drawable.ic_g_volume)
         }
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(bar: SeekBar, value: Int, user: Boolean) {
-                if (user) view.seekTo(value)
-            }
+            override fun onProgressChanged(bar: SeekBar, value: Int, user: Boolean) { if (user) view.seekTo(value) }
             override fun onStartTrackingTouch(bar: SeekBar) { dragging = true }
             override fun onStopTrackingTouch(bar: SeekBar) { dragging = false }
         })
@@ -500,20 +479,13 @@ class ViewerActivity : Activity() {
             (drawable as? Animatable)?.start()
         } else image.setImageURI(local)
         stage.removeAllViews()
-        image.alpha = 0f
-        image.scaleX = 0.96f
-        image.scaleY = 0.96f
         stage.addView(image)
-        image.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(240).setInterpolator(decel).start()
     }
 
     private fun withUri(action: (Uri, String) -> Unit) {
         val type = if (video) "video/*" else "image/*"
         val file = cloud ?: return local?.let { action(it, type) } ?: Unit
-        if (file.localPath == null && !isOnline()) {
-            toast("No internet connection")
-            return
-        }
+        if (file.localPath == null && !isOnline()) { toast("No internet connection"); return }
         var job: Job? = null
         val dialog = AlertDialog.Builder(this)
             .setTitle("Preparing…")
@@ -541,7 +513,6 @@ class ViewerActivity : Activity() {
                             }
                         }
                     }
-                    check(target.length() == file.sizeBytes)
                 }
                 action(FileProvider.getUriForFile(this@ViewerActivity, "$packageName.fileprovider", target), type)
             } catch (cancelled: CancellationException) {
@@ -622,7 +593,10 @@ class ViewerActivity : Activity() {
     private fun step(by: Int) {
         val queue = viewerQueue
         val here = queue.indexOfFirst { if (cloud != null) it.cloud?.id == cloud!!.id else it.uri == local }
-        val next = queue.getOrNull(here + by)?.takeIf { here >= 0 } ?: return
+        val next = queue.getOrNull(here + by)?.takeIf { here >= 0 } ?: run {
+            stage.animate().translationX(0f).alpha(1f).setDuration(180).start()
+            return
+        }
         val type = if (next.video) "video/*" else "image/*"
         startActivity(Intent(this, ViewerActivity::class.java).apply {
             if (next.cloud != null) putExtra("cloudId", next.cloud.id).setType(type)
@@ -674,6 +648,203 @@ class ViewerActivity : Activity() {
         }
     }
 
+    /** HyperOS-style Adjust / Edit document sheet (Original, B&W, Enhanced + Effects / Crop). */
+    private fun showAdjustSheet() {
+        if (video) return toast("Adjust is only available for photos")
+        val imgView = stage.getChildAt(0) as? ImageView ?: return
+        var selectedFilter = "Original"
+
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(22))
+            background = GradientDrawable().apply {
+                setColor(0xF5121214.toInt())
+                val r = dp(28).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, r, r, r, r)
+            }
+        }
+        sheet.addView(TextView(this).apply {
+            text = "Edit document"
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(14))
+        })
+
+        val filterRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = GradientDrawable().apply {
+                setColor(0xFF232326.toInt())
+                cornerRadius = dp(24).toFloat()
+            }
+        }
+        val filterBtns = mutableMapOf<String, TextView>()
+        fun applyFilter(mode: String) {
+            selectedFilter = mode
+            filterBtns.forEach { (k, v) ->
+                val active = k == mode
+                v.setTextColor(if (active) Color.BLACK else Color.WHITE)
+                v.background = GradientDrawable().apply {
+                    setColor(if (active) 0xFFFFD60A.toInt() else Color.TRANSPARENT)
+                    cornerRadius = dp(20).toFloat()
+                }
+            }
+            when (mode) {
+                "B&W" -> {
+                    val m = ColorMatrix().apply { setSaturation(0f) }
+                    imgView.colorFilter = ColorMatrixColorFilter(m)
+                }
+                "Enhanced" -> {
+                    val m = ColorMatrix(floatArrayOf(
+                        1.18f, 0f, 0f, 0f, 8f,
+                        0f, 1.18f, 0f, 0f, 8f,
+                        0f, 0f, 1.18f, 0f, 8f,
+                        0f, 0f, 0f, 1f, 0f
+                    ))
+                    imgView.colorFilter = ColorMatrixColorFilter(m)
+                }
+                else -> imgView.colorFilter = null
+            }
+        }
+        listOf("Original", "B&W", "Enhanced").forEach { mode ->
+            val tv = TextView(this).apply {
+                text = mode
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setPadding(dp(18), dp(10), dp(18), dp(10))
+                setOnClickListener { haptic(this); applyFilter(mode) }
+            }
+            filterBtns[mode] = tv
+            filterRow.addView(tv, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        applyFilter("Original")
+        sheet.addView(filterRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
+
+        val toolsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        fun toolCard(label: String, active: Boolean, onClick: () -> Unit): LinearLayout {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(18), dp(14), dp(18), dp(14))
+                background = GradientDrawable().apply {
+                    setColor(if (active) 0xFFFFD60A.toInt() else 0xFF232326.toInt())
+                    cornerRadius = dp(18).toFloat()
+                }
+                addView(TextView(this@ViewerActivity).apply {
+                    text = label
+                    setTextColor(if (active) Color.BLACK else Color.WHITE)
+                    textSize = 14f
+                })
+                setOnClickListener { haptic(this); onClick() }
+            }
+        }
+        toolsRow.addView(toolCard("Effects", true) {}, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+        toolsRow.addView(toolCard("Crop", false) {
+            dialog.dismiss()
+            if (local != null) {
+                startActivity(Intent(this, EditActivity::class.java).setData(local))
+            } else {
+                withUri { uri, _ ->
+                    startActivity(Intent(this, EditActivity::class.java).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                }
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
+        sheet.addView(toolsRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
+
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        actionRow.addView(TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.WHITE)
+            textSize = 20f
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setOnClickListener { imgView.colorFilter = null; dialog.dismiss() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        actionRow.addView(TextView(this).apply {
+            text = "✓"
+            setTextColor(0xFFFFD60A.toInt())
+            textSize = 22f
+            gravity = Gravity.END
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setOnClickListener { toast("Applied $selectedFilter"); dialog.dismiss() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        sheet.addView(actionRow)
+
+        val wrapper = FrameLayout(this).apply {
+            setPadding(dp(12), dp(12), dp(12), dp(16))
+            addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        }
+        dialog.setContentView(wrapper)
+        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        dialog.window?.setGravity(Gravity.BOTTOM)
+        dialog.show()
+    }
+
+    /** Protective Watermark dialog: stamps diagonal semi-transparent text and saves a new copy to Pictures/Watermarked. */
+    private fun showProtectiveWatermarkDialog() {
+        if (video) return toast("Watermark is only available for photos")
+        val imgView = stage.getChildAt(0) as? ImageView ?: return
+        val drawable = imgView.drawable as? BitmapDrawable ?: return toast("Image not ready yet")
+        val input = EditText(this).apply {
+            hint = "e.g. For ID verification only"
+            setText("For verification only")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Protective watermark")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save copy") { _, _ ->
+                val text = input.text.toString().trim()
+                if (text.isEmpty()) return@setPositiveButton
+                scope.launch {
+                    val saved = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val src = drawable.bitmap
+                            val out = src.copy(Bitmap.Config.ARGB_8888, true)
+                            val canvas = Canvas(out)
+                            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = Color.argb(95, 255, 255, 255)
+                                textSize = (minOf(out.width, out.height) * 0.055f).coerceAtLeast(24f)
+                            }
+                            canvas.save()
+                            canvas.rotate(-30f, out.width / 2f, out.height / 2f)
+                            val stepX = (paint.measureText(text) * 1.4f).coerceAtLeast(220f)
+                            val stepY = paint.textSize * 4.5f
+                            var y = -out.height.toFloat()
+                            while (y < out.height * 2f) {
+                                var x = -out.width.toFloat()
+                                while (x < out.width * 2f) {
+                                    canvas.drawText(text, x, y, paint)
+                                    x += stepX
+                                }
+                                y += stepY
+                            }
+                            canvas.restore()
+                            val values = ContentValues().apply {
+                                put(MediaStore.Images.Media.DISPLAY_NAME, "watermarked_${System.currentTimeMillis()}.jpg")
+                                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Watermarked")
+                            }
+                            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)!!
+                            contentResolver.openOutputStream(uri)!!.use { out.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                        }.isSuccess
+                    }
+                    toast(if (saved) "Saved watermarked copy to Pictures/Watermarked" else "Couldn't save watermark")
+                }
+            }.show()
+    }
+
     /** HyperOS-style animated Bottom Sheet for the 3-dot (More) menu. */
     private fun showHyperOsMoreSheet() {
         val dialog = Dialog(this)
@@ -693,83 +864,52 @@ class ViewerActivity : Activity() {
         }
 
         val handle = View(this).apply {
-            background = GradientDrawable().apply {
-                setColor(0x55FFFFFF)
-                cornerRadius = dp(3).toFloat()
-            }
+            background = GradientDrawable().apply { setColor(0x55FFFFFF); cornerRadius = dp(3).toFloat() }
         }
         sheet.addView(handle, LinearLayout.LayoutParams(dp(40), dp(4)).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            bottomMargin = dp(14)
+            gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(14)
         })
 
         val (fileName, fileSize, _) = info()
         sheet.addView(TextView(this).apply {
             text = fileName.ifBlank { "Options" }
-            setTextColor(Color.WHITE)
-            textSize = 16f
-            maxLines = 1
+            setTextColor(Color.WHITE); textSize = 16f; maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
             setPadding(dp(4), 0, dp(4), dp(2))
         })
         sheet.addView(TextView(this).apply {
             text = Formatter.formatFileSize(this@ViewerActivity, fileSize) +
                 if (cloud != null) "  •  TeleDrive Cloud" else "  •  On device"
-            setTextColor(0xFF9E9EA6.toInt())
-            textSize = 12f
+            setTextColor(0xFF9E9EA6.toInt()); textSize = 12f
             setPadding(dp(4), 0, dp(4), dp(12))
         })
 
         val groupCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                setColor(0xFF28282B.toInt())
-                cornerRadius = dp(20).toFloat()
-            }
+            background = GradientDrawable().apply { setColor(0xFF28282B.toInt()); cornerRadius = dp(20).toFloat() }
         }
 
         fun dismissAnimated() {
-            sheet.animate()
-                .translationY(dp(260).toFloat())
-                .alpha(0f)
-                .setDuration(200)
-                .setInterpolator(decel)
-                .withEndAction { dialog.dismiss() }
-                .start()
+            sheet.animate().translationY(dp(260).toFloat()).alpha(0f).setDuration(200).setInterpolator(decel)
+                .withEndAction { dialog.dismiss() }.start()
         }
 
         fun addSheetRow(title: String, subtitle: String, showDivider: Boolean = true, action: () -> Unit) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(18), dp(14), dp(18), dp(14))
+                setPadding(dp(18), dp(13), dp(18), dp(13))
                 val ripple = android.util.TypedValue()
                 context.theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
                 setBackgroundResource(ripple.resourceId)
-                isClickable = true
-                isFocusable = true
-                setOnClickListener {
-                    haptic(this)
-                    dismissAnimated()
-                    runCatching(action).onFailure { toast("Not available for this file") }
-                }
+                isClickable = true; isFocusable = true
+                setOnClickListener { haptic(this); dismissAnimated(); runCatching(action).onFailure { toast("Not available for this file") } }
             }
-            row.addView(TextView(this).apply {
-                text = title
-                setTextColor(Color.WHITE)
-                textSize = 15f
-            })
-            row.addView(TextView(this).apply {
-                text = subtitle
-                setTextColor(0xFF8E8E93.toInt())
-                textSize = 12f
-            })
+            row.addView(TextView(this).apply { text = title; setTextColor(Color.WHITE); textSize = 15f })
+            row.addView(TextView(this).apply { text = subtitle; setTextColor(0xFF8E8E93.toInt()); textSize = 12f })
             groupCard.addView(row, LinearLayout.LayoutParams(-1, -2))
             if (showDivider) {
                 groupCard.addView(View(this).apply { setBackgroundColor(0x14FFFFFF) },
-                    LinearLayout.LayoutParams(-1, 1).apply {
-                        leftMargin = dp(18)
-                        rightMargin = dp(18)
-                    })
+                    LinearLayout.LayoutParams(-1, 1).apply { leftMargin = dp(18); rightMargin = dp(18) })
             }
         }
 
@@ -782,31 +922,25 @@ class ViewerActivity : Activity() {
                 withUri { uri, type -> open(Intent.ACTION_ATTACH_DATA, uri, type) }
             })
         }
-        items.add(Triple("Details", "Name, size, date and backup status") { details() })
+        items.add(Triple("Details", "Taken on, file info and path") { details() })
+        if (!video) {
+            items.add(Triple("Adjust", "Document filters (Original, B&W, Enhanced) & Crop") { showAdjustSheet() })
+            items.add(Triple("Protective watermark", "Add diagonal text watermark and save a copy") { showProtectiveWatermarkDialog() })
+        }
+        items.add(Triple("Cast", "Show on a nearby wireless display") { startActivity(Intent(Settings.ACTION_CAST_SETTINGS)) })
         if (!video) {
             items.add(Triple("Google Lens", "Search visually with Google Lens") {
                 withUri { uri, type -> open(Intent.ACTION_SEND, uri, type, "com.google.android.googlequicksearchbox") }
             })
         }
-        items.add(Triple("Cast", "Show on a nearby wireless display") {
-            startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
-        })
 
-        items.forEachIndexed { idx, (t, s, a) ->
-            addSheetRow(t, s, showDivider = idx < items.lastIndex, action = a)
-        }
+        items.forEachIndexed { idx, (t, s, a) -> addSheetRow(t, s, showDivider = idx < items.lastIndex, action = a) }
         sheet.addView(groupCard, LinearLayout.LayoutParams(-1, -2))
 
         val cancelBtn = TextView(this).apply {
-            text = "Cancel"
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            gravity = Gravity.CENTER
+            text = "Cancel"; setTextColor(Color.WHITE); textSize = 15f; gravity = Gravity.CENTER
             setPadding(0, dp(14), 0, dp(14))
-            background = GradientDrawable().apply {
-                setColor(0xFF28282B.toInt())
-                cornerRadius = dp(18).toFloat()
-            }
+            background = GradientDrawable().apply { setColor(0xFF28282B.toInt()); cornerRadius = dp(18).toFloat() }
             setOnClickListener { haptic(this); dismissAnimated() }
         }
         sheet.addView(cancelBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
@@ -847,13 +981,30 @@ class ViewerActivity : Activity() {
 
     private fun details() {
         val (name, size, time) = info()
-        val text = "$name\n${Formatter.formatFileSize(this, size)}" +
-            (if (time > 0) "\n" + DateFormat.getMediumDateFormat(this).format(time) else "") +
-            "\n" + when {
-                cloud != null -> "Cloud only (stored in TeleDrive)"
-                viewerQueue.firstOrNull { it.uri == local }?.backedUp == true -> "On this phone and backed up to TeleDrive"
-                else -> "On this phone only (not backed up)"
-            }
+        val takenOn = if (time > 0) DateFormat.format("EEEE, MMMM d, yyyy • HH:mm", time).toString() else "Unknown"
+        val path = cloud?.let { c ->
+            c.localPath ?: "TeleDrive Cloud / ${c.name}"
+        } ?: runCatching {
+            contentResolver.query(local!!, arrayOf("_data", "relative_path"), null, null, null)?.use {
+                if (!it.moveToFirst()) return@use local.toString()
+                val dataCol = it.getColumnIndex("_data")
+                val relCol = it.getColumnIndex("relative_path")
+                val full = if (dataCol >= 0) it.getString(dataCol) else null
+                val rel = if (relCol >= 0) it.getString(relCol) else null
+                full ?: (if (rel != null) "$rel$name" else local.toString())
+            } ?: local.toString()
+        }.getOrDefault(local.toString())
+
+        val text = buildString {
+            append("Taken on\n$takenOn\n\n")
+            append("File info\n$name\n${Formatter.formatFileSize(this@ViewerActivity, size)}\n\n")
+            append("Path\n$path\n\n")
+            append(when {
+                cloud != null -> "Status: Cloud only (TeleDrive)"
+                viewerQueue.firstOrNull { it.uri == local }?.backedUp == true -> "Status: On device & backed up to TeleDrive"
+                else -> "Status: On device only"
+            })
+        }
         AlertDialog.Builder(this).setTitle("Details").setMessage(text)
             .setPositiveButton("OK", null).show()
     }
