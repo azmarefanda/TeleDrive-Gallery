@@ -207,14 +207,14 @@ class ViewerActivity : Activity() {
                         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                             if (draggingAxis == 1) {
                                 val dx = e.rawX - startX
-                                val threshold = width.coerceAtLeast(1) * 0.22f
+                                val threshold = width.coerceAtLeast(1) * 0.50f
                                 if (abs(dx) > threshold) {
                                     val dir = if (dx < 0) 1 else -1
                                     val outX = if (dir > 0) -width.toFloat() else width.toFloat()
-                                    animate().translationX(outX).alpha(0.3f).setDuration(150).setInterpolator(decel)
+                                    animate().translationX(outX).alpha(0.25f).setDuration(180).setInterpolator(decel)
                                         .withEndAction { step(dir) }.start()
                                 } else {
-                                    animate().translationX(0f).alpha(1f).setDuration(200).setInterpolator(decel).start()
+                                    animate().translationX(0f).alpha(1f).setDuration(260).setInterpolator(decel).start()
                                 }
                                 draggingAxis = 0
                                 return true

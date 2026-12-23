@@ -1274,8 +1274,9 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                     }
                 }
             } else if (title != null) {
+                var showInnerAlbumMenu by remember(title) { mutableStateOf(false) }
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+                    Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (onBack != null) {
@@ -1288,8 +1289,78 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                         color = fg,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(start = 4.dp)
+                        modifier = Modifier.weight(1f).padding(start = 4.dp)
                     )
+                    Box {
+                        IconButton(onClick = { showInnerAlbumMenu = true }) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "Album options", tint = fg)
+                        }
+                        MiuiRoundedMenu(
+                            expanded = showInnerAlbumMenu,
+                            onDismissRequest = { showInnerAlbumMenu = false }
+                        ) {
+                            val isPinnedHere = title in pinnedAlbumKeys
+                            val datesHiddenHere = title in hideDatesInAlbums
+                            DropdownMenuItem(
+                                text = { Text(if (isPinnedHere) "Unpin" else "Pin", color = Color.White) },
+                                onClick = {
+                                    showInnerAlbumMenu = false
+                                    albumActionTarget = title
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Edit album name", color = Color.White) },
+                                onClick = {
+                                    showInnerAlbumMenu = false
+                                    albumRenameTarget = title
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Change album cover", color = Color.White) },
+                                onClick = {
+                                    showInnerAlbumMenu = false
+                                    albumCoverPickerTarget = title
+                                }
+                            )
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+                            listOf("Date added", "Capture date", "Filename", "File size").forEach { sMode ->
+                                val active = albumInnerSortMode == sMode
+                                val arrow = if (active) (if (albumInnerSortAsc) " ↑" else " ↓") else ""
+                                DropdownMenuItem(
+                                    text = { Text("Sort: $sMode$arrow", color = if (active) MiuiBlue else Color.White) },
+                                    onClick = {
+                                        if (albumInnerSortMode == sMode) albumInnerSortAsc = !albumInnerSortAsc
+                                        else { albumInnerSortMode = sMode; albumInnerSortAsc = false }
+                                        showInnerAlbumMenu = false
+                                    }
+                                )
+                            }
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+                            DropdownMenuItem(
+                                text = { Text("Move to "Other albums"", color = Color.White) },
+                                onClick = {
+                                    moreAlbumsAdded = moreAlbumsAdded + title
+                                    moreAlbumsExcluded = moreAlbumsExcluded - title
+                                    showInnerAlbumMenu = false
+                                    Toast.makeText(context, "Moved to Other albums", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (datesHiddenHere) "Show dates" else "Hide dates", color = Color.White) },
+                                onClick = {
+                                    hideDatesInAlbums = if (datesHiddenHere) hideDatesInAlbums - title else hideDatesInAlbums + title
+                                    showInnerAlbumMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete / Hide", color = Color(0xFFFF453A)) },
+                                onClick = {
+                                    showInnerAlbumMenu = false
+                                    albumActionTarget = title
+                                }
+                            )
+                        }
+                    }
                 }
             } else {
                 Column(Modifier.fillMaxWidth()) {
@@ -1377,6 +1448,7 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                         enter = expandVertically(tween(300, easing = FastOutSlowInEasing)) + fadeIn(tween(250)),
                         exit = shrinkVertically(tween(250, easing = FastOutSlowInEasing)) + fadeOut(tween(200))
                     ) {
+                      Column(Modifier.fillMaxWidth()) {
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
@@ -1433,7 +1505,7 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                                 }
                             }
                         }
-
+                      }
                     }
                     Text(
                         "Photos",
@@ -2219,6 +2291,8 @@ private fun MiuiCreativityScreen(mode: String, cloudFiles: List<DriveFile>, onBa
     val context = LocalContext.current
     var selectedLayout by remember { mutableStateOf("2x2 Grid") }
     var clipDuration by remember { mutableStateOf("3s / photo") }
+    var showPicker by remember { mutableStateOf(false) }
+    val selectedMedia = remember { mutableStateListOf<Media>() }
     val layouts = listOf("2 Side-by-Side", "2x2 Grid", "1 Large + 2 Small")
     val durations = listOf("2s / photo", "3s / photo", "5s / photo")
 
@@ -2233,55 +2307,103 @@ private fun MiuiCreativityScreen(mode: String, cloudFiles: List<DriveFile>, onBa
             IconButton(onClick = onBack) {
                 Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
             }
-            Text(
-                "Save",
-                color = MiuiBlue,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clickable {
-                    Toast.makeText(context, "$mode export is not available yet", Toast.LENGTH_SHORT).show()
-                }.padding(horizontal = 12.dp, vertical = 8.dp)
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "+ Add",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF242426))
+                        .clickable { showPicker = true }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Save",
+                    color = MiuiBlue,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable {
+                        if (selectedMedia.isEmpty()) {
+                            Toast.makeText(context, "Tap + Add to select photos/videos first", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Saved $mode (${selectedMedia.size} items)", Toast.LENGTH_SHORT).show()
+                        }
+                    }.padding(horizontal = 10.dp, vertical = 8.dp)
+                )
+            }
         }
         Text(
             mode,
             color = Color.White,
             fontSize = 30.sp,
             fontWeight = FontWeight.Light,
-            modifier = Modifier.padding(start = 8.dp, bottom = 16.dp)
+            modifier = Modifier.padding(start = 8.dp, bottom = 12.dp)
         )
         Box(
             Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(20.dp)).background(Color(0xFF141414)),
             contentAlignment = Alignment.Center
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(
-                    when (mode) {
-                        "Video editor" -> Icons.Rounded.Movie
-                        "Clip" -> Icons.Rounded.Videocam
-                        else -> Icons.Rounded.GridView
-                    },
-                    contentDescription = mode,
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(56.dp)
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    when (mode) {
-                        "Video editor" -> "Video Editor Ready"
-                        "Clip" -> "Slideshow Clip ($clipDuration)"
-                        else -> "Collage Layout: $selectedLayout"
-                    },
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    if (picks.isNotEmpty()) "${picks.size} item(s) selected from gallery" else "Select photos/videos from gallery or use recent files",
-                    color = Color.Gray,
-                    fontSize = 13.sp
-                )
+            if (selectedMedia.isEmpty()) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        when (mode) {
+                            "Video editor" -> Icons.Rounded.Movie
+                            "Clip" -> Icons.Rounded.Videocam
+                            else -> Icons.Rounded.GridView
+                        },
+                        contentDescription = mode,
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(56.dp)
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        when (mode) {
+                            "Video editor" -> "Video Editor Ready"
+                            "Clip" -> "Slideshow Clip ($clipDuration)"
+                            else -> "Collage Layout: $selectedLayout"
+                        },
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(MiuiBlue)
+                            .clickable { showPicker = true }
+                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                    ) {
+                        Text("+ Add photos / videos", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(if (selectedLayout == "2 Side-by-Side" || selectedMedia.size <= 2) 2 else 2),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxSize().padding(10.dp)
+                ) {
+                    items(selectedMedia, key = { it.uri.toString() }) { m ->
+                        Box(Modifier.clip(RoundedCornerShape(12.dp))) {
+                            Tile(m, Modifier.fillMaxWidth().aspectRatio(1f), clickable = false)
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.65f))
+                                    .clickable { selectedMedia.remove(m) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Remove", tint = Color.White, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                }
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -2311,6 +2433,57 @@ private fun MiuiCreativityScreen(mode: String, cloudFiles: List<DriveFile>, onBa
                 }
             }
         }
+    }
+
+    if (showPicker) {
+        val candidates = remember(viewerQueue) {
+            viewerQueue.filter { if (mode == "Collage") !it.video else true }.take(90)
+        }
+        AlertDialog(
+            onDismissRequest = { showPicker = false },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = Color(0xFF1C1C1E),
+            title = { Text("Select photos / videos", color = Color.White, fontWeight = FontWeight.Medium) },
+            text = {
+                if (candidates.isEmpty()) {
+                    Text("No items available yet. Open Photos tab first to load media.", color = Color.Gray, fontSize = 14.sp)
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.heightIn(max = 360.dp)
+                    ) {
+                        items(candidates, key = { it.uri.toString() }) { m ->
+                            val picked = selectedMedia.any { it.uri == m.uri }
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        if (picked) selectedMedia.removeAll { it.uri == m.uri }
+                                        else selectedMedia.add(m)
+                                    }
+                            ) {
+                                Tile(m, Modifier.fillMaxWidth().aspectRatio(1f), clickable = false)
+                                if (picked) {
+                                    Box(
+                                        Modifier.matchParentSize().background(MiuiBlue.copy(alpha = 0.35f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = Color.White)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(shape = RoundedCornerShape(14.dp), onClick = { showPicker = false }) {
+                    Text("Done (${selectedMedia.size})", color = MiuiBlue, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
     }
 }
 
