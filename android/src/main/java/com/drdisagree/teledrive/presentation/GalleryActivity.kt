@@ -288,6 +288,8 @@ class GalleryActivity : ComponentActivity() {
         } else {
             savedPinned.split("\n").map { it.trim() }.filter { it.isNotEmpty() }.take(4)
         }
+        deletedAlbumKeys = prefs.getString("deletedAlbumKeys", "")
+            ?.split("\n")?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
         featuredMainAlbumKeys = prefs.getString("featuredMainAlbumKeys", "")
             .orEmpty().split("\n").map { it.trim() }.filter { it.isNotEmpty() }
         renamedAlbums = prefs.getString("renamedAlbums", "")
@@ -445,6 +447,9 @@ class GalleryActivity : ComponentActivity() {
             }
             LaunchedEffect(featuredMainAlbumKeys) {
                 prefs.edit().putString("featuredMainAlbumKeys", featuredMainAlbumKeys.joinToString("\n")).apply()
+            }
+            LaunchedEffect(deletedAlbumKeys) {
+                prefs.edit().putString("deletedAlbumKeys", deletedAlbumKeys.joinToString("\n")).apply()
             }
             LaunchedEffect(renamedAlbums) {
                 prefs.edit().putString("renamedAlbums", renamedAlbums.entries.joinToString("\n") { "${it.key}\t${it.value}" }).apply()
@@ -812,10 +817,10 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
         }
     }
 
-    val albums = remember(media, customCreatedAlbums) {
-        val grouped = media.groupBy { it.album }.toMutableMap()
+    val albums = remember(media, customCreatedAlbums, deletedAlbumKeys) {
+        val grouped = media.filter { it.album !in deletedAlbumKeys }.groupBy { it.album }.toMutableMap()
         customCreatedAlbums.forEach { name ->
-            if (name !in grouped) grouped[name] = emptyList()
+            if (name !in deletedAlbumKeys && name !in grouped) grouped[name] = emptyList()
         }
         grouped
     }
@@ -898,6 +903,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                         if (cleaned.isNotEmpty()) {
                             val exists = albums.keys.any { it.equals(cleaned, ignoreCase = true) }
                             if (!exists) {
+                                deletedAlbumKeys = deletedAlbumKeys - cleaned
                                 customCreatedAlbums = customCreatedAlbums + cleaned
                                 if (cleaned !in customAlbumOrder) {
                                     customAlbumOrder = customAlbumOrder + cleaned
@@ -1137,6 +1143,8 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                             )
                         }
                         deletedAlbumKeys = deletedAlbumKeys + targetKey
+                        customCreatedAlbums = customCreatedAlbums.filterNot { it.equals(targetKey, ignoreCase = true) }
+                        customAlbumOrder = customAlbumOrder.filterNot { it.equals(targetKey, ignoreCase = true) }
                         pinnedAlbumKeys = pinnedAlbumKeys - targetKey
                         featuredMainAlbumKeys = featuredMainAlbumKeys - targetKey
                         moreAlbumsAdded = moreAlbumsAdded - targetKey

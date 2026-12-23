@@ -185,9 +185,9 @@ class ViewerActivity : Activity() {
                                 draggingAxis = if (abs(dx) > abs(dy)) 1 else if (dy > 0) 2 else 0
                             }
                             if (draggingAxis == 1) {
-                                // Real-time horizontal swipe following finger smoothly
+                                // HorizontalPager-style 1:1 horizontal drag (keep crisp full opacity)
                                 translationX = dx
-                                alpha = (1f - (abs(dx) / (width.coerceAtLeast(1) * 2.2f))).coerceIn(0.75f, 1f)
+                                alpha = 1f
                                 return true
                             } else if (draggingAxis == 2) {
                                 val clamped = dy.coerceAtLeast(0f)
@@ -207,14 +207,17 @@ class ViewerActivity : Activity() {
                         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                             if (draggingAxis == 1) {
                                 val dx = e.rawX - startX
-                                val threshold = width.coerceAtLeast(1) * 0.25f
-                                if (abs(dx) > threshold) {
+                                val elapsed = (e.eventTime - e.downTime).coerceAtLeast(1L)
+                                val velocityX = (abs(dx) / elapsed.toFloat()) * 1000f
+                                val pageThreshold = width.coerceAtLeast(1) * 0.35f
+                                val isFling = velocityX > 900f && abs(dx) > dp(40)
+                                if (abs(dx) > pageThreshold || isFling) {
                                     val dir = if (dx < 0) 1 else -1
                                     val outX = if (dir > 0) -width.toFloat() else width.toFloat()
-                                    animate().translationX(outX).alpha(0.6f).setDuration(260).setInterpolator(decel)
+                                    animate().translationX(outX).alpha(1f).setDuration(200).setInterpolator(decel)
                                         .withEndAction { step(dir) }.start()
                                 } else {
-                                    animate().translationX(0f).alpha(1f).setDuration(260).setInterpolator(decel).start()
+                                    animate().translationX(0f).alpha(1f).setDuration(220).setInterpolator(decel).start()
                                 }
                                 draggingAxis = 0
                                 return true
