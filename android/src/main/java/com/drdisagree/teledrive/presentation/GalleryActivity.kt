@@ -1389,19 +1389,22 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
                         )
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             listOf("All", "Photos", "Videos", "Favorites", "Cloud", "On device").forEach { chip ->
                                 val active = smartSearchFilter == chip
                                 Box(
                                     Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(if (active) MiuiBlue else Color(0xFF1F1F1F))
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (active) MiuiBlue else Color(0xFF242426))
                                         .clickable { smartSearchFilter = chip }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
                                 ) {
-                                    Text(chip, color = Color.White, fontSize = 11.sp, maxLines = 1)
+                                    Text(chip, color = Color.White, fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
                                 }
                             }
                         }
