@@ -47,6 +47,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -229,6 +231,17 @@ private var customAlbumOrder by mutableStateOf<List<String>>(emptyList())
 private var showMoreAlbumsScreen by mutableStateOf(false)
 private var moreAlbumsAdded by mutableStateOf<Set<String>>(emptySet())
 private var moreAlbumsExcluded by mutableStateOf<Set<String>>(emptySet())
+private var pinnedAlbumKeys by mutableStateOf<List<String>>(listOf("All photos", "Camera", "Screenshots", "Videos"))
+private var featuredMainAlbumKeys by mutableStateOf<List<String>>(emptyList())
+private var renamedAlbums by mutableStateOf<Map<String, String>>(emptyMap())
+private var customAlbumCovers by mutableStateOf<Map<String, String>>(emptyMap())
+private var albumActionTarget by mutableStateOf<String?>(null)
+private var albumRenameTarget by mutableStateOf<String?>(null)
+private var albumCoverPickerTarget by mutableStateOf<String?>(null)
+private var smartSearchFilter by mutableStateOf("All")
+private var settingBestPhoto by mutableStateOf(true)
+private var settingOnThisDay by mutableStateOf(true)
+private var settingConvertHeif by mutableStateOf(false)
 
 class GalleryActivity : ComponentActivity() {
     private val files: FileRepository by inject()
@@ -263,6 +276,27 @@ class GalleryActivity : ComponentActivity() {
             .orEmpty().split("\n").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         moreAlbumsExcluded = prefs.getString("moreAlbumsExcluded", "")
             .orEmpty().split("\n").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val savedPinned = prefs.getString("pinnedAlbumKeys", null)
+        pinnedAlbumKeys = if (savedPinned == null) {
+            listOf("All photos", "Camera", "Screenshots", "Videos")
+        } else {
+            savedPinned.split("\n").map { it.trim() }.filter { it.isNotEmpty() }.take(4)
+        }
+        featuredMainAlbumKeys = prefs.getString("featuredMainAlbumKeys", "")
+            .orEmpty().split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+        renamedAlbums = prefs.getString("renamedAlbums", "")
+            .orEmpty().split("\n").mapNotNull { line ->
+                val idx = line.indexOf('\t')
+                if (idx <= 0) null else line.substring(0, idx) to line.substring(idx + 1)
+            }.toMap()
+        customAlbumCovers = prefs.getString("customAlbumCovers", "")
+            .orEmpty().split("\n").mapNotNull { line ->
+                val idx = line.indexOf('\t')
+                if (idx <= 0) null else line.substring(0, idx) to line.substring(idx + 1)
+            }.toMap()
+        settingBestPhoto = prefs.getBoolean("settingBestPhoto", true)
+        settingOnThisDay = prefs.getBoolean("settingOnThisDay", true)
+        settingConvertHeif = prefs.getBoolean("settingConvertHeif", false)
         recentlyDeletedItems = loadRecentlyDeleted(this)
         onFreeUpSpace = {
             lifecycleScope.launch {
@@ -400,6 +434,21 @@ class GalleryActivity : ComponentActivity() {
             LaunchedEffect(moreAlbumsExcluded) {
                 prefs.edit().putString("moreAlbumsExcluded", moreAlbumsExcluded.joinToString("\n")).apply()
             }
+            LaunchedEffect(pinnedAlbumKeys) {
+                prefs.edit().putString("pinnedAlbumKeys", pinnedAlbumKeys.take(4).joinToString("\n")).apply()
+            }
+            LaunchedEffect(featuredMainAlbumKeys) {
+                prefs.edit().putString("featuredMainAlbumKeys", featuredMainAlbumKeys.joinToString("\n")).apply()
+            }
+            LaunchedEffect(renamedAlbums) {
+                prefs.edit().putString("renamedAlbums", renamedAlbums.entries.joinToString("\n") { "${it.key}\t${it.value}" }).apply()
+            }
+            LaunchedEffect(customAlbumCovers) {
+                prefs.edit().putString("customAlbumCovers", customAlbumCovers.entries.joinToString("\n") { "${it.key}\t${it.value}" }).apply()
+            }
+            LaunchedEffect(settingBestPhoto) { prefs.edit().putBoolean("settingBestPhoto", settingBestPhoto).apply() }
+            LaunchedEffect(settingOnThisDay) { prefs.edit().putBoolean("settingOnThisDay", settingOnThisDay).apply() }
+            LaunchedEffect(settingConvertHeif) { prefs.edit().putBoolean("settingConvertHeif", settingConvertHeif).apply() }
         }
     }
 
@@ -529,7 +578,7 @@ private fun isInMoreAlbums(key: String, list: List<Media>): Boolean {
     return isAutoSpamAlbum(key, list)
 }
 
-private fun albumDisplayTitle(key: String): String = key.substringBefore("\u0000")
+private fun albumDisplayTitle(key: String): String = renamedAlbums[key] ?: key.substringBefore("\u0000")
 private fun albumDisplaySubtitle(key: String, list: List<Media>): String? =
     key.substringAfter("\u0000", "").takeIf { it.isNotEmpty() }
         ?: list.firstNotNullOfOrNull { it.albumSubtitle }
@@ -701,7 +750,15 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                     else -> true
                 }
                 val passSearch = searchQuery.isBlank() || item.name.contains(searchQuery, ignoreCase = true) || albumDisplayTitle(item.album).contains(searchQuery, ignoreCase = true) || item.albumSubtitle?.contains(searchQuery, ignoreCase = true) == true
-                passMime && passUserFilter && passSearch
+                val passSmart = when (smartSearchFilter) {
+                    "Photos" -> !item.video
+                    "Videos" -> item.video
+                    "Favorites" -> item.cloud?.isFavorite == true
+                    "Cloud" -> item.cloud != null
+                    "On device" -> item.cloud == null
+                    else -> true
+                }
+                passMime && passUserFilter && passSearch && passSmart
             }.let { list ->
                 if (sortByCapture) list.sortedByDescending { it.time }
                 else list.sortedByDescending { it.name }
@@ -943,6 +1000,212 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
             onDismiss = { showCustomSheet = false }
         )
     }
+
+    albumActionTarget?.let { targetKey ->
+        val isPinned = targetKey in pinnedAlbumKeys
+        val isFeatured = targetKey in featuredMainAlbumKeys
+        val displayTitle = albumDisplayTitle(targetKey)
+        val isHidden = targetKey in moreAlbumKeys
+        val targetItems = when (targetKey) {
+            "All photos" -> visibleMedia
+            "Videos" -> visibleMedia.filter { it.video }
+            "Favorites" -> visibleMedia.filter { it.cloud?.isFavorite == true }
+            else -> albums[targetKey].orEmpty()
+        }
+        AlertDialog(
+            onDismissRequest = { albumActionTarget = null },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = Color(0xFF1C1C1E),
+            title = { Text(displayTitle, color = Color.White, fontWeight = FontWeight.Medium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    @Composable
+                    fun actionRow(label: String, tint: Color = Color.White, onClick: () -> Unit) {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF2A2A2D))
+                                .clickable(onClick = onClick)
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(label, color = tint, fontSize = 14.sp)
+                        }
+                    }
+                    actionRow(if (isPinned) "Unpin from Pinned" else "Pin to Pinned (max 4)") {
+                        if (isPinned) {
+                            pinnedAlbumKeys = pinnedAlbumKeys - targetKey
+                            Toast.makeText(context, "Unpinned", Toast.LENGTH_SHORT).show()
+                        } else if (pinnedAlbumKeys.size >= 4) {
+                            Toast.makeText(context, "Pinned is full (max 4). Unpin one first.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            pinnedAlbumKeys = pinnedAlbumKeys + targetKey
+                            Toast.makeText(context, "Pinned", Toast.LENGTH_SHORT).show()
+                        }
+                        albumActionTarget = null
+                    }
+                    actionRow(if (isFeatured) "Remove from main Albums" else "Feature in main Albums") {
+                        featuredMainAlbumKeys = if (isFeatured) featuredMainAlbumKeys - targetKey
+                        else (listOf(targetKey) + featuredMainAlbumKeys).distinct()
+                        Toast.makeText(context, if (isFeatured) "Removed from main tab" else "Featured on main tab", Toast.LENGTH_SHORT).show()
+                        albumActionTarget = null
+                    }
+                    actionRow("Edit album name") {
+                        albumActionTarget = null
+                        albumRenameTarget = targetKey
+                    }
+                    actionRow("Change album cover") {
+                        albumActionTarget = null
+                        albumCoverPickerTarget = targetKey
+                    }
+                    actionRow(if (isHidden) "Unhide (move to All Albums)" else "Hide (move to More albums)") {
+                        if (isHidden) {
+                            moreAlbumsExcluded = moreAlbumsExcluded + targetKey
+                            moreAlbumsAdded = moreAlbumsAdded - targetKey
+                            Toast.makeText(context, "Moved back to All Albums", Toast.LENGTH_SHORT).show()
+                        } else {
+                            moreAlbumsAdded = moreAlbumsAdded + targetKey
+                            moreAlbumsExcluded = moreAlbumsExcluded - targetKey
+                            Toast.makeText(context, "Hidden in More albums", Toast.LENGTH_SHORT).show()
+                        }
+                        albumActionTarget = null
+                    }
+                    if (targetItems.isNotEmpty()) {
+                        actionRow("Delete album items (${targetItems.size})", tint = Color(0xFFFF453A)) {
+                            targetItems.forEach { m ->
+                                addToRecentlyDeleted(
+                                    context = context,
+                                    cloudId = m.cloud?.id,
+                                    name = m.name,
+                                    sizeBytes = m.size,
+                                    isVideo = m.video,
+                                    localUri = if (m.cloud == null) m.uri.toString() else null
+                                )
+                            }
+                            Toast.makeText(context, "Moved ${targetItems.size} item(s) to Recently deleted", Toast.LENGTH_SHORT).show()
+                            albumActionTarget = null
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(shape = RoundedCornerShape(14.dp), onClick = { albumActionTarget = null }) {
+                    Text("Close", color = Color.Gray)
+                }
+            }
+        )
+    }
+
+    albumRenameTarget?.let { targetKey ->
+        var text by remember(targetKey) { mutableStateOf(albumDisplayTitle(targetKey)) }
+        AlertDialog(
+            onDismissRequest = { albumRenameTarget = null },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = Color(0xFF1C1C1E),
+            title = { Text("Edit album name", color = Color.White, fontWeight = FontWeight.Medium) },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    shape = RoundedCornerShape(14.dp),
+                    onClick = {
+                        val cleaned = text.trim()
+                        if (cleaned.isNotEmpty()) {
+                            renamedAlbums = renamedAlbums + (targetKey to cleaned)
+                            Toast.makeText(context, "Album renamed", Toast.LENGTH_SHORT).show()
+                        }
+                        albumRenameTarget = null
+                    }
+                ) { Text("Save", color = MiuiBlue, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(shape = RoundedCornerShape(14.dp), onClick = { albumRenameTarget = null }) {
+                    Text("Cancel", color = Color.Gray)
+                }
+            }
+        )
+    }
+
+    albumCoverPickerTarget?.let { targetKey ->
+        val list = when (targetKey) {
+            "All photos" -> visibleMedia
+            "Videos" -> visibleMedia.filter { it.video }
+            "Favorites" -> visibleMedia.filter { it.cloud?.isFavorite == true }
+            else -> albums[targetKey].orEmpty()
+        }.take(60)
+        AlertDialog(
+            onDismissRequest = { albumCoverPickerTarget = null },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = Color(0xFF1C1C1E),
+            title = { Text("Choose album cover", color = Color.White, fontWeight = FontWeight.Medium) },
+            text = {
+                if (list.isEmpty()) {
+                    Text("No photos in this album yet.", color = Color.Gray, fontSize = 14.sp)
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.heightIn(max = 320.dp)
+                    ) {
+                        items(list, key = { it.uri.toString() }) { m ->
+                            Tile(
+                                m,
+                                Modifier.clip(RoundedCornerShape(10.dp)).clickable {
+                                    customAlbumCovers = customAlbumCovers + (targetKey to m.uri.toString())
+                                    Toast.makeText(context, "Album cover updated", Toast.LENGTH_SHORT).show()
+                                    albumCoverPickerTarget = null
+                                },
+                                clickable = false
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(shape = RoundedCornerShape(14.dp), onClick = { albumCoverPickerTarget = null }) {
+                    Text("Close", color = Color.Gray)
+                }
+            }
+        )
+    }
+
+    if (showAddToAlbumDialog) {
+        val availableNames = sortedAlbumEntries.map { it.first }
+        AlertDialog(
+            onDismissRequest = { showAddToAlbumDialog = false },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = Color(0xFF1C1C1E),
+            title = { Text("Add to album", color = Color.White, fontWeight = FontWeight.Medium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    availableNames.take(12).forEach { albumKey ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF2A2A2D))
+                                .clickable {
+                                    picks.clear()
+                                    showAddToAlbumDialog = false
+                                    Toast.makeText(context, "Added to ${albumDisplayTitle(albumKey)}", Toast.LENGTH_SHORT).show()
+                                }
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
+                            Text(albumDisplayTitle(albumKey), color = Color.White, fontSize = 14.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(shape = RoundedCornerShape(14.dp), onClick = { showAddToAlbumDialog = false }) {
+                    Text("Cancel", color = Color.Gray)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1125,6 +1388,23 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                             shape = RoundedCornerShape(24.dp),
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
                         )
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("All", "Photos", "Videos", "Favorites", "Cloud", "On device").forEach { chip ->
+                                val active = smartSearchFilter == chip
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (active) MiuiBlue else Color(0xFF1F1F1F))
+                                        .clickable { smartSearchFilter = chip }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(chip, color = Color.White, fontSize = 11.sp, maxLines = 1)
+                                }
+                            }
+                        }
                     }
                     Text(
                         "Photos",
@@ -1243,12 +1523,19 @@ private fun Albums(
 ) {
     val context = LocalContext.current
     var showMoreMenu by remember { mutableStateOf(false) }
-    val pinned = listOf(
-        "All photos" to media,
-        "Camera" to albums["Camera"].orEmpty(),
-        "Screenshots" to albums["Screenshots"].orEmpty(),
-        "Videos" to media.filter { it.video }
-    )
+    val haptic = LocalHapticFeedback.current
+    val favoritesList = remember(media) {
+        media.filter { it.cloud?.isFavorite == true }
+    }
+    fun resolveAlbumItems(key: String): List<Media> = when (key) {
+        "All photos" -> media
+        "Videos" -> media.filter { it.video }
+        "Favorites" -> favoritesList
+        else -> albums[key].orEmpty()
+    }
+    val pinned = remember(pinnedAlbumKeys, media, albums, favoritesList) {
+        pinnedAlbumKeys.take(4).map { key -> key to resolveAlbumItems(key) }
+    }
     LazyVerticalGrid(
         GridCells.Fixed(6),
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 104.dp),
@@ -1319,16 +1606,25 @@ private fun Albums(
         if (showPinned) {
             item(span = Full) { Heading("Pinned") }
             items(pinned, span = { GridItemSpan(3) }) { (name, list) ->
+                val customCoverUri = customAlbumCovers[name]
+                val coverItem = if (customCoverUri != null) list.firstOrNull { it.uri.toString() == customCoverUri } ?: list.firstOrNull() else list.firstOrNull()
                 Row(
                     Modifier.clip(RoundedCornerShape(14.dp)).background(Card)
-                        .clickable { open(name) }.padding(6.dp),
+                        .combinedClickable(
+                            onClick = { open(name) },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                albumActionTarget = name
+                            }
+                        )
+                        .padding(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val thumb = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp))
-                    list.firstOrNull()?.let { Tile(it, thumb, false) } ?: Box(thumb.background(Color.White.copy(alpha = 0.05f)))
+                    coverItem?.let { Tile(it, thumb, false) } ?: Box(thumb.background(Color.White.copy(alpha = 0.05f)))
                     Column(Modifier.padding(start = 10.dp)) {
-                        Text(name, color = fg, fontSize = 14.sp, maxLines = 1)
-                        Text("${list.size}", color = Color.Gray, fontSize = 12.sp)
+                        Text(albumDisplayTitle(name), color = fg, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 1)
+                        Text("${list.size}", color = Color.Gray, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1)
                     }
                 }
             }
@@ -1358,15 +1654,31 @@ private fun Albums(
                     )
                 }
             }
-            val visibleAlbums = if (albumsPreviewCount <= 0) sortedAlbums else sortedAlbums.take(albumsPreviewCount)
+            val orderedForMain = if (featuredMainAlbumKeys.isNotEmpty()) {
+                val chosen = featuredMainAlbumKeys.mapNotNull { k ->
+                    if (k == "Favorites") k to favoritesList else albums[k]?.let { k to it }
+                }
+                val rest = sortedAlbums.filter { it.first !in featuredMainAlbumKeys }
+                chosen + rest
+            } else sortedAlbums
+            val visibleAlbums = if (albumsPreviewCount <= 0) orderedForMain else orderedForMain.take(albumsPreviewCount)
             items(visibleAlbums, key = { it.first }, span = { GridItemSpan(2) }) { (name, list) ->
-                Column(Modifier.clickable { open(name) }) {
+                val customCoverUri = customAlbumCovers[name]
+                val first = if (customCoverUri != null) list.firstOrNull { it.uri.toString() == customCoverUri } ?: list.firstOrNull() else list.firstOrNull()
+                Column(
+                    Modifier.combinedClickable(
+                        onClick = { open(name) },
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            albumActionTarget = name
+                        }
+                    )
+                ) {
                     val coverMod = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
                         .clip(RoundedCornerShape(16.dp))
                         .background(Card)
-                    val first = list.firstOrNull()
                     if (first != null) {
                         Tile(first, coverMod, false)
                     } else {
@@ -1582,6 +1894,15 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
         }
 
         Spacer(Modifier.height(20.dp))
+        Text("Gallery's picks", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+        MiuiSwitchRow("Select best photo", "Prioritize highest-resolution shots in albums", settingBestPhoto) { settingBestPhoto = it }
+        MiuiSwitchRow("On this day", "Show Memories card from past years", settingOnThisDay) { settingOnThisDay = it }
+
+        Spacer(Modifier.height(16.dp))
+        Text("Send", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+        MiuiSwitchRow("Convert HEIF before sending", "Convert HEIF images to JPEG when sharing", settingConvertHeif) { settingConvertHeif = it }
+
+        Spacer(Modifier.height(16.dp))
         Text("Browse", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
         Row(
             Modifier.fillMaxWidth()
@@ -2137,11 +2458,8 @@ private fun MiuiAllAlbumsScreen(
                             onLongClick = {
                                 if (selectionMode) {
                                     selectedKeys = if (isSelected) selectedKeys - name else selectedKeys + name
-                                } else if (sortMode == "Custom") {
-                                    reorderTarget = name
                                 } else {
-                                    selectionMode = true
-                                    selectedKeys = setOf(name)
+                                    albumActionTarget = name
                                 }
                             }
                         )

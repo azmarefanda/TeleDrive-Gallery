@@ -2,13 +2,17 @@ package com.drdisagree.teledrive.presentation
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.drawable.Animatable
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -22,9 +26,14 @@ import android.text.format.DateUtils
 import android.text.format.Formatter
 import android.view.GestureDetector
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.*
 import androidx.core.content.FileProvider
 import com.drdisagree.teledrive.R
@@ -43,10 +52,11 @@ import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
 import java.nio.ByteBuffer
+import kotlin.math.abs
 import kotlinx.coroutines.*
 import org.koin.android.ext.android.inject
 
-/** Photo and video screen. Cloud files are streamed, never saved unless asked. */
+/** Photo and video viewer with HyperOS-style chrome, bottom sheet menu, haptics, and swipe-down dismiss. */
 class ViewerActivity : Activity() {
     private val files: FileRepository by inject()
     private val transfers: TransferRepository by inject()
@@ -58,7 +68,10 @@ class ViewerActivity : Activity() {
     private var cloud: DriveFile? = null
     private var local: Uri? = null
     private var video = false
+    private lateinit var root: FrameLayout
     private lateinit var stage: FrameLayout
+    private lateinit var topBar: LinearLayout
+    private lateinit var bottomBar: LinearLayout
     private lateinit var controls: LinearLayout
     private lateinit var playBtn: ImageButton
     private lateinit var muteBtn: ImageButton
@@ -68,6 +81,10 @@ class ViewerActivity : Activity() {
     private var heart: ImageButton? = null
     private var isFavorite = false
     private var toggle: () -> Unit = {}
+
+    private var dismissStartY = 0f
+    private var dismissing = false
+    private val decel = DecelerateInterpolator(2.2f)
 
     private fun isOnline(): Boolean {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
@@ -98,6 +115,10 @@ class ViewerActivity : Activity() {
             msg.contains("no internet")
     }
 
+    private fun haptic(view: View? = stage) {
+        view?.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val id = intent.getStringExtra("cloudId")
@@ -119,9 +140,11 @@ class ViewerActivity : Activity() {
             override fun onDown(e: MotionEvent) = true
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean { toggle(); return true }
             override fun onDoubleTap(e: MotionEvent): Boolean {
+                haptic()
                 zoomView()?.let { v ->
                     val target = if (v.scaleX > 1.05f) 1f else 2.5f
-                    v.animate().scaleX(target).scaleY(target).translationX(0f).translationY(0f).setDuration(220)
+                    v.animate().scaleX(target).scaleY(target).translationX(0f).translationY(0f)
+                        .setDuration(260).setInterpolator(decel).start()
                 }
                 return true
             }
@@ -136,13 +159,84 @@ class ViewerActivity : Activity() {
             }
             override fun onFling(a: MotionEvent?, b: MotionEvent, vx: Float, vy: Float): Boolean {
                 val flat = zoomView()?.scaleX ?: 1f
-                if (flat > 1.05f || Math.abs(vx) < 1200 || Math.abs(vx) < Math.abs(vy)) return false
-                step(if (vx < 0) 1 else -1)
-                return true
+                if (flat > 1.05f || dismissing) return false
+                if (abs(vx) > 1200 && abs(vx) > abs(vy)) {
+                    step(if (vx < 0) 1 else -1)
+                    return true
+                }
+                return false
             }
         })
+
         stage = object : FrameLayout(this) {
             override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+                val v = zoomView()
+                val zoomed = v != null && v.scaleX > 1.05f
+
+                if (!zoomed && e.pointerCount == 1) {
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            dismissStartY = e.rawY
+                            dismissing = false
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dy = e.rawY - dismissStartY
+                            if (dy > dp(18) && !dismissing) {
+                                dismissing = true
+                            }
+                            if (dismissing) {
+                                val clamped = dy.coerceAtLeast(0f)
+                                val progress = (clamped / (resources.displayMetrics.heightPixels * 0.45f)).coerceIn(0f, 1f)
+                                translationY = clamped
+                                val s = 1f - (progress * 0.22f)
+                                scaleX = s
+                                scaleY = s
+                                val bgAlpha = ((1f - progress * 0.85f) * 255).toInt().coerceIn(0, 255)
+                                root.setBackgroundColor(Color.argb(bgAlpha, 0, 0, 0))
+                                topBar.alpha = (1f - progress * 2.2f).coerceIn(0f, 1f)
+                                bottomBar.alpha = (1f - progress * 2.2f).coerceIn(0f, 1f)
+                                if (video) controls.alpha = (1f - progress * 2.2f).coerceIn(0f, 1f)
+                                return true
+                            }
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            if (dismissing) {
+                                val dy = e.rawY - dismissStartY
+                                if (dy > dp(130)) {
+                                    haptic(this)
+                                    animate()
+                                        .translationY(resources.displayMetrics.heightPixels.toFloat())
+                                        .alpha(0f)
+                                        .scaleX(0.76f)
+                                        .scaleY(0.76f)
+                                        .setDuration(200)
+                                        .setInterpolator(decel)
+                                        .withEndAction {
+                                            finish()
+                                            @Suppress("DEPRECATION")
+                                            overridePendingTransition(0, android.R.anim.fade_out)
+                                        }
+                                        .start()
+                                } else {
+                                    animate()
+                                        .translationY(0f)
+                                        .scaleX(1f)
+                                        .scaleY(1f)
+                                        .setDuration(240)
+                                        .setInterpolator(decel)
+                                        .start()
+                                    root.setBackgroundColor(Color.BLACK)
+                                    topBar.animate().alpha(1f).setDuration(200).start()
+                                    bottomBar.animate().alpha(1f).setDuration(200).start()
+                                    if (video) controls.animate().alpha(1f).setDuration(200).start()
+                                }
+                                dismissing = false
+                                return true
+                            }
+                        }
+                    }
+                }
+
                 pinch.onTouchEvent(e)
                 taps.onTouchEvent(e)
                 super.dispatchTouchEvent(e)
@@ -151,12 +245,27 @@ class ViewerActivity : Activity() {
         }
         stage.addView(ProgressBar(this), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
-        val bar = LinearLayout(this)
-        fun button(icon: Int, label: String, action: () -> Unit) = icon(icon, label, action).also {
-            bar.addView(it, LinearLayout.LayoutParams(0, dp(64), 1f))
+        // HyperOS-style floating rounded bottom action bar
+        bottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            background = GradientDrawable().apply {
+                setColor(0xD91A1A1C.toInt())
+                cornerRadius = dp(28).toFloat()
+                setStroke(dp(1), 0x1AFFFFFF)
+            }
+            elevation = dp(10).toFloat()
         }
-        button(R.drawable.ic_g_share, "Share") { withUri { uri, type -> share(this, uri, type.startsWith("video")) } }
-        button(R.drawable.ic_g_edit, "Edit") {
+        fun barButton(iconRes: Int, label: String, action: () -> Unit) = icon(iconRes, label) {
+            haptic(bottomBar)
+            action()
+        }.also { btn ->
+            btn.setColorFilter(Color.WHITE)
+            bottomBar.addView(btn, LinearLayout.LayoutParams(0, dp(52), 1f))
+        }
+        barButton(R.drawable.ic_g_share, "Share") { withUri { uri, type -> share(this, uri, type.startsWith("video")) } }
+        barButton(R.drawable.ic_g_edit, "Edit") {
             if (local != null) {
                 startActivity(Intent(this, EditActivity::class.java).setData(local))
             } else {
@@ -165,64 +274,105 @@ class ViewerActivity : Activity() {
                 }
             }
         }
-        heart = button(R.drawable.ic_g_heart, "Favorite") { favorite() }
-        button(R.drawable.ic_g_trash, "Delete") { confirmTrash() }
+        heart = barButton(R.drawable.ic_g_heart, "Favorite") { favorite() }
+        barButton(R.drawable.ic_g_trash, "Delete") { confirmTrash() }
         if (id != null) {
-            button(R.drawable.ic_g_download, "Download") {
-                if (!isOnline()) return@button toast("No internet connection")
+            barButton(R.drawable.ic_g_download, "Download") {
+                if (!isOnline()) return@barButton toast("No internet connection")
                 scope.launch { transfers.enqueueDownload(id) }
                 toast("Download queued")
             }
         }
-        button(R.drawable.ic_g_more, "More") { more(bar) }
+        barButton(R.drawable.ic_g_more, "More") { showHyperOsMoreSheet() }
         paintHeart()
 
         heading = TextView(this).apply {
-            setTextColor(-1)
-            textSize = 18f
+            setTextColor(Color.WHITE)
+            textSize = 17f
             setPadding(dp(8), 0, 0, 0)
         }
-        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        top.addView(icon(R.drawable.ic_g_back, "Back") { finish() }, LinearLayout.LayoutParams(dp(56), dp(64)))
-        top.addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(icon(R.drawable.ic_g_rotate, "Rotate") { rotate() }, LinearLayout.LayoutParams(dp(56), dp(64)))
+        topBar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xAA000000.toInt(), 0x00000000)
+            )
+        }
+        topBar.addView(icon(R.drawable.ic_g_back, "Back") { haptic(); finish() }, LinearLayout.LayoutParams(dp(56), dp(56)))
+        topBar.addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
+        topBar.addView(icon(R.drawable.ic_g_rotate, "Rotate") { haptic(); rotate() }, LinearLayout.LayoutParams(dp(56), dp(56)))
 
         controls = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), 0, dp(12), dp(4))
+            setPadding(dp(12), dp(6), dp(12), dp(6))
             visibility = View.GONE
+            background = GradientDrawable().apply {
+                setColor(0xC01A1A1C.toInt())
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), 0x16FFFFFF)
+            }
         }
         playBtn = icon(R.drawable.ic_g_play, "Play") {}
         muteBtn = icon(R.drawable.ic_g_volume, "Mute") {}
         seek = SeekBar(this).apply {
-            progressTintList = ColorStateList.valueOf(-1)
-            thumbTintList = ColorStateList.valueOf(-1)
+            progressTintList = ColorStateList.valueOf(Color.WHITE)
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
             progressBackgroundTintList = ColorStateList.valueOf(0x55FFFFFF)
         }
-        clock = TextView(this).apply { setTextColor(-1); textSize = 12f; setPadding(dp(4), 0, dp(4), 0) }
-        controls.addView(playBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
+        clock = TextView(this).apply { setTextColor(Color.WHITE); textSize = 12f; setPadding(dp(4), 0, dp(4), 0) }
+        controls.addView(playBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
         controls.addView(seek, LinearLayout.LayoutParams(0, -2, 1f))
         controls.addView(clock)
-        controls.addView(muteBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
+        controls.addView(muteBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
 
-        val root = FrameLayout(this)
-        root.setBackgroundColor(-16777216)
+        root = FrameLayout(this)
+        root.setBackgroundColor(Color.BLACK)
         root.fitsSystemWindows = true
         root.addView(stage, FrameLayout.LayoutParams(-1, -1))
-        root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-        root.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        root.addView(controls, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = dp(64) })
+        root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        root.addView(bottomBar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+            leftMargin = dp(16)
+            rightMargin = dp(16)
+            bottomMargin = dp(14)
+        })
+        root.addView(controls, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+            leftMargin = dp(16)
+            rightMargin = dp(16)
+            bottomMargin = dp(82)
+        })
         setContentView(root)
         @Suppress("DEPRECATION")
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
 
+        topBar.translationY = -dp(24).toFloat()
+        topBar.alpha = 0f
+        topBar.animate().translationY(0f).alpha(1f).setDuration(280).setInterpolator(decel).start()
+        bottomBar.translationY = dp(40).toFloat()
+        bottomBar.alpha = 0f
+        bottomBar.animate().translationY(0f).alpha(1f).setDuration(300).setInterpolator(decel).start()
+
         var shown = true
         toggle = {
             shown = !shown
-            listOfNotNull(top, bar, if (video) controls else null).forEach { view ->
-                if (shown) view.visibility = View.VISIBLE
-                view.animate().alpha(if (shown) 1f else 0f).setDuration(200)
-                    .withEndAction { if (!shown) view.visibility = View.INVISIBLE }
+            if (shown) {
+                topBar.visibility = View.VISIBLE
+                bottomBar.visibility = View.VISIBLE
+                topBar.animate().translationY(0f).alpha(1f).setDuration(240).setInterpolator(decel).start()
+                bottomBar.animate().translationY(0f).alpha(1f).setDuration(260).setInterpolator(decel).start()
+                if (video) {
+                    controls.visibility = View.VISIBLE
+                    controls.animate().translationY(0f).alpha(1f).setDuration(250).setInterpolator(decel).start()
+                }
+            } else {
+                topBar.animate().translationY(-dp(28).toFloat()).alpha(0f).setDuration(220).setInterpolator(decel)
+                    .withEndAction { topBar.visibility = View.INVISIBLE }.start()
+                bottomBar.animate().translationY(dp(48).toFloat()).alpha(0f).setDuration(220).setInterpolator(decel)
+                    .withEndAction { bottomBar.visibility = View.INVISIBLE }.start()
+                if (video) {
+                    controls.animate().translationY(dp(36).toFloat()).alpha(0f).setDuration(200).setInterpolator(decel)
+                        .withEndAction { controls.visibility = View.INVISIBLE }.start()
+                }
             }
         }
 
@@ -245,7 +395,7 @@ class ViewerActivity : Activity() {
             }.onFailure { error ->
                 if (error is CancellationException) throw error
                 val offline = isNetworkError(error)
-                val message = if (offline) "No internet" else (error.message ?: error::class.simpleName ?: "Unknown error")
+                val message = if (offline) "No internet connection" else (error.message ?: error::class.simpleName ?: "Unknown error")
                 val preview = cloud?.let { f ->
                     val chat = f.chatId
                     val messageId = f.messageId
@@ -256,7 +406,7 @@ class ViewerActivity : Activity() {
                 stage.removeAllViews()
                 if (preview != null) {
                     stage.addView(ImageView(this@ViewerActivity).apply { setImageBitmap(preview) })
-                    Toast.makeText(this@ViewerActivity, if (offline) "No internet" else "Preview only: $message", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@ViewerActivity, if (offline) "No internet connection" else "Preview only: $message", Toast.LENGTH_LONG).show()
                 } else {
                     val label = TextView(this@ViewerActivity).apply {
                         text = if (offline) "No internet connection" else "Couldn't open this file"
@@ -266,7 +416,7 @@ class ViewerActivity : Activity() {
                         setPadding(dp(24), dp(24), dp(24), dp(24))
                     }
                     stage.addView(label, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-                    Toast.makeText(this@ViewerActivity, if (offline) "No internet" else message, Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@ViewerActivity, if (offline) "No internet connection" else message, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -300,6 +450,7 @@ class ViewerActivity : Activity() {
             true
         }
         playBtn.setOnClickListener {
+            haptic(playBtn)
             if (view.isPlaying) {
                 view.pause()
                 playBtn.setImageResource(R.drawable.ic_g_play)
@@ -309,6 +460,7 @@ class ViewerActivity : Activity() {
             }
         }
         muteBtn.setOnClickListener {
+            haptic(muteBtn)
             muted = !muted
             player?.setVolume(if (muted) 0f else 1f, if (muted) 0f else 1f)
             muteBtn.setImageResource(if (muted) R.drawable.ic_g_mute else R.drawable.ic_g_volume)
@@ -349,8 +501,10 @@ class ViewerActivity : Activity() {
         } else image.setImageURI(local)
         stage.removeAllViews()
         image.alpha = 0f
+        image.scaleX = 0.96f
+        image.scaleY = 0.96f
         stage.addView(image)
-        image.animate().alpha(1f).setDuration(220)
+        image.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(240).setInterpolator(decel).start()
     }
 
     private fun withUri(action: (Uri, String) -> Unit) {
@@ -413,6 +567,11 @@ class ViewerActivity : Activity() {
     }
 
     private fun favorite() {
+        heart?.animate()?.scaleX(1.25f)?.scaleY(1.25f)?.setDuration(120)?.withEndAction {
+            heart?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(180)
+                ?.setInterpolator(OvershootInterpolator(2.5f))?.start()
+        }?.start()
+
         val c = cloud
         if (c != null) {
             val nextFav = !isFavorite
@@ -484,7 +643,7 @@ class ViewerActivity : Activity() {
                     ?.use { it.moveToFirst() && it.getInt(0) == 1 } ?: false
             }.getOrDefault(false)
         }
-        heart?.setColorFilter(if (isFavorite) 0xFFFF3B5C.toInt() else -1)
+        heart?.setColorFilter(if (isFavorite) 0xFFFF3B5C.toInt() else Color.WHITE)
         heart?.setImageResource(if (isFavorite) R.drawable.ic_g_heart_fill else R.drawable.ic_g_heart)
     }
 
@@ -511,41 +670,162 @@ class ViewerActivity : Activity() {
         stage.getChildAt(0)?.let {
             val angle = it.rotation + 90f
             val scale = if (angle % 180f == 0f) 1f else it.width.toFloat() / it.height
-            it.animate().rotation(angle).scaleX(scale).scaleY(scale).setDuration(250)
+            it.animate().rotation(angle).scaleX(scale).scaleY(scale).setDuration(260).setInterpolator(decel).start()
         }
     }
 
-    private fun more(anchor: View) {
-        val list = LinearLayout(this).apply {
+    /** HyperOS-style animated Bottom Sheet for the 3-dot (More) menu. */
+    private fun showHyperOsMoreSheet() {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.window?.setDimAmount(0.45f)
+
+        val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(8), 0, dp(8))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(0xF22C2C2E.toInt())
+            setPadding(dp(20), dp(12), dp(20), dp(24))
+            background = GradientDrawable().apply {
+                setColor(0xF71C1C1E.toInt())
+                val r = dp(28).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, r, r, r, r)
+                setStroke(dp(1), 0x1AFFFFFF)
+            }
+        }
+
+        val handle = View(this).apply {
+            background = GradientDrawable().apply {
+                setColor(0x55FFFFFF)
+                cornerRadius = dp(3).toFloat()
+            }
+        }
+        sheet.addView(handle, LinearLayout.LayoutParams(dp(40), dp(4)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(14)
+        })
+
+        val (fileName, fileSize, _) = info()
+        sheet.addView(TextView(this).apply {
+            text = fileName.ifBlank { "Options" }
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+            setPadding(dp(4), 0, dp(4), dp(2))
+        })
+        sheet.addView(TextView(this).apply {
+            text = Formatter.formatFileSize(this@ViewerActivity, fileSize) +
+                if (cloud != null) "  •  TeleDrive Cloud" else "  •  On device"
+            setTextColor(0xFF9E9EA6.toInt())
+            textSize = 12f
+            setPadding(dp(4), 0, dp(4), dp(12))
+        })
+
+        val groupCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(0xFF28282B.toInt())
                 cornerRadius = dp(20).toFloat()
             }
         }
-        val menu = PopupWindow(list, dp(240), -2, true)
-        fun item(title: String, action: () -> Unit) = list.addView(TextView(this).apply {
-            text = title
-            textSize = 16f
-            setTextColor(-1)
-            setPadding(dp(24), dp(14), dp(24), dp(14))
-            setOnClickListener {
-                menu.dismiss()
-                runCatching(action).onFailure { toast("Not available for this file") }
+
+        fun dismissAnimated() {
+            sheet.animate()
+                .translationY(dp(260).toFloat())
+                .alpha(0f)
+                .setDuration(200)
+                .setInterpolator(decel)
+                .withEndAction { dialog.dismiss() }
+                .start()
+        }
+
+        fun addSheetRow(title: String, subtitle: String, showDivider: Boolean = true, action: () -> Unit) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(18), dp(14), dp(18), dp(14))
+                val ripple = android.util.TypedValue()
+                context.theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+                setBackgroundResource(ripple.resourceId)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    haptic(this)
+                    dismissAnimated()
+                    runCatching(action).onFailure { toast("Not available for this file") }
+                }
             }
-        }, LinearLayout.LayoutParams(-1, -2))
-        if (local != null && Build.VERSION.SDK_INT >= 29) item("Add to album") { askAlbum() }
-        if (!video) item("Set as wallpaper") {
-            withUri { uri, type -> open(Intent.ACTION_ATTACH_DATA, uri, type) }
+            row.addView(TextView(this).apply {
+                text = title
+                setTextColor(Color.WHITE)
+                textSize = 15f
+            })
+            row.addView(TextView(this).apply {
+                text = subtitle
+                setTextColor(0xFF8E8E93.toInt())
+                textSize = 12f
+            })
+            groupCard.addView(row, LinearLayout.LayoutParams(-1, -2))
+            if (showDivider) {
+                groupCard.addView(View(this).apply { setBackgroundColor(0x14FFFFFF) },
+                    LinearLayout.LayoutParams(-1, 1).apply {
+                        leftMargin = dp(18)
+                        rightMargin = dp(18)
+                    })
+            }
         }
-        item("Details") { details() }
-        if (!video) item("Google Lens") {
-            withUri { uri, type -> open(Intent.ACTION_SEND, uri, type, "com.google.android.googlequicksearchbox") }
+
+        val items = mutableListOf<Triple<String, String, () -> Unit>>()
+        if (local != null && Build.VERSION.SDK_INT >= 29) {
+            items.add(Triple("Add to album", "Copy this item into another album") { askAlbum() })
         }
-        item("Cast") { startActivity(Intent(Settings.ACTION_CAST_SETTINGS)) }
-        menu.animationStyle = android.R.style.Animation_Dialog
-        menu.showAtLocation(anchor, Gravity.BOTTOM or Gravity.END, dp(16), dp(120))
+        if (!video) {
+            items.add(Triple("Set as wallpaper", "Apply to home or lock screen") {
+                withUri { uri, type -> open(Intent.ACTION_ATTACH_DATA, uri, type) }
+            })
+        }
+        items.add(Triple("Details", "Name, size, date and backup status") { details() })
+        if (!video) {
+            items.add(Triple("Google Lens", "Search visually with Google Lens") {
+                withUri { uri, type -> open(Intent.ACTION_SEND, uri, type, "com.google.android.googlequicksearchbox") }
+            })
+        }
+        items.add(Triple("Cast", "Show on a nearby wireless display") {
+            startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
+        })
+
+        items.forEachIndexed { idx, (t, s, a) ->
+            addSheetRow(t, s, showDivider = idx < items.lastIndex, action = a)
+        }
+        sheet.addView(groupCard, LinearLayout.LayoutParams(-1, -2))
+
+        val cancelBtn = TextView(this).apply {
+            text = "Cancel"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, dp(14))
+            background = GradientDrawable().apply {
+                setColor(0xFF28282B.toInt())
+                cornerRadius = dp(18).toFloat()
+            }
+            setOnClickListener { haptic(this); dismissAnimated() }
+        }
+        sheet.addView(cancelBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+
+        val wrapper = FrameLayout(this).apply {
+            setPadding(dp(12), dp(12), dp(12), dp(16))
+            addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            setOnClickListener { dismissAnimated() }
+        }
+        sheet.setOnClickListener { }
+
+        dialog.setContentView(wrapper)
+        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        dialog.window?.setGravity(Gravity.BOTTOM)
+        dialog.show()
+
+        sheet.translationY = dp(260).toFloat()
+        sheet.alpha = 0f
+        sheet.animate().translationY(0f).alpha(1f).setDuration(280).setInterpolator(decel).start()
     }
 
     private fun info(): Triple<String, Long, Long> {
