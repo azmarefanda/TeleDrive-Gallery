@@ -1337,7 +1337,7 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                             }
                             HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
                             DropdownMenuItem(
-                                text = { Text("Move to "Other albums"", color = Color.White) },
+                                text = { Text("Move to \"Other albums\"", color = Color.White) },
                                 onClick = {
                                     moreAlbumsAdded = moreAlbumsAdded + title
                                     moreAlbumsExcluded = moreAlbumsExcluded - title
