@@ -2437,7 +2437,22 @@ private fun MiuiCreativityScreen(mode: String, cloudFiles: List<DriveFile>, onBa
 
     if (showPicker) {
         val candidates = remember(viewerQueue) {
-            viewerQueue.filter { if (mode == "Collage") !it.video else true }.take(90)
+            viewerQueue
+                .filter { if (mode == "Collage") !it.video else true }
+                .take(90)
+                .map { p ->
+                    Media(
+                        uri = p.uri,
+                        video = p.video,
+                        time = p.cloud?.modifiedAt ?: 0L,
+                        duration = 0L,
+                        album = "",
+                        name = p.cloud?.name ?: "",
+                        size = p.cloud?.sizeBytes ?: 0L,
+                        cloud = p.cloud,
+                        backedUp = p.backedUp
+                    )
+                }
         }
         AlertDialog(
             onDismissRequest = { showPicker = false },
