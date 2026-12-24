@@ -2297,9 +2297,14 @@ fun DriveScreen(
                         val trimmed = newName.trim()
                         if (trimmed.isNotEmpty()) {
                             DriveHaptics.confirmAction(context)
-                            persist(entries.map {
+                            val updatedAfterRename = entries.map {
                                 if (it.id == target.id) it.copy(name = trimmed, modifiedAt = System.currentTimeMillis()) else it
-                            })
+                            }
+                            persist(updatedAfterRename)
+                            val chId = target.sharedChatId ?: store.sharedChannelId().takeIf { it != 0L }
+                            if (target.channelType == DriveChannelType.SHARED && chId != null) {
+                                scope.launch { publishSharedManifest(chId, updatedAfterRename) }
+                            }
                             renameTarget = null
                             selectedIds = emptySet()
                         }
