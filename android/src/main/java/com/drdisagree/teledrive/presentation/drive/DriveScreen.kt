@@ -380,7 +380,7 @@ fun DriveScreen(
     fun buildSharedCaption(item: DriveEntry, folderName: String, allEntries: List<DriveEntry>): String {
         val path = folderPathOf(item, allEntries)
         val ext = item.name.substringAfterLast('.', "").uppercase().ifBlank { item.kind.name }
-        val sizeText = formatBytes(item.sizeBytes)
+        val sizeText = formatSize(item.sizeBytes)
         val uploader = item.uploaderName.ifBlank { "User $currentUserId" }
         return buildString {
             appendLine("Shared • $folderName")
@@ -3166,7 +3166,7 @@ fun DriveScreen(
                     Text("Folder: $path", color = DarkTextSecondary, fontSize = 12.sp)
                     Text("Type: ${target.kind.name} ($ext)", color = DarkTextSecondary, fontSize = 12.sp)
                     if (!target.isFolder) {
-                        Text("Size: ${formatBytes(target.sizeBytes)}", color = DarkTextSecondary, fontSize = 12.sp)
+                        Text("Size: ${formatSize(target.sizeBytes)}", color = DarkTextSecondary, fontSize = 12.sp)
                     }
                     Text("Uploaded by: ${target.uploaderName.ifBlank { "Me" }}", color = DarkTextSecondary, fontSize = 12.sp)
                     Text("Date: ${formatWibDate(target.createdAt)}", color = DarkTextSecondary, fontSize = 12.sp)
