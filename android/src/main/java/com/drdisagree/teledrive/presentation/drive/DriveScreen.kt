@@ -710,7 +710,7 @@ fun DriveScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(DarkSurface)
+                                .background(DarkTopBar)
                                 .border(1.dp, DarkBorder, CircleShape)
                                 .clickable {
                                     DriveHaptics.tap(view)
