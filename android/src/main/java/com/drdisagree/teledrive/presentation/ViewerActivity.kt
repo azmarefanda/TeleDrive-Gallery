@@ -75,6 +75,10 @@ class ViewerActivity : Activity() {
     private var local: Uri? = null
     private var video = false
     private var isAudioOnly = false
+    private var audioArtImage: ImageView? = null
+    private var audioArtVideo: VideoView? = null
+    private var audioArtContainer: FrameLayout? = null
+    private var audioCoverKey: String = ""
     private lateinit var root: FrameLayout
     private lateinit var stage: FrameLayout
     private lateinit var topBar: LinearLayout
@@ -603,34 +607,11 @@ class ViewerActivity : Activity() {
             leftMargin = dp(10)
         })
 
-        // Interactive "Change Cover" pill in bottom-right of artwork
-        val coverBtn = TextView(this).apply {
-            text = "Change Cover"
-            setTextColor(android.graphics.Color.parseColor("#F5F5F7"))
-            textSize = 10f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setPadding(dp(10), dp(5), dp(10), dp(5))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(android.graphics.Color.parseColor("#CC141418"))
-                setStroke(dp(1), android.graphics.Color.parseColor("#44FFFFFF"))
-            }
-            setOnClickListener {
-                haptic(it)
-                val pickIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "*/*"
-                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "image/gif", "video/*"))
-                }
-                runCatching { startActivityForResult(pickIntent, 9912) }
-                    .onFailure { toast("Cannot open media picker") }
-            }
-        }
-        artBox.setOnClickListener { coverBtn.performClick() }
-        artBox.addView(coverBtn, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
-            bottomMargin = dp(10)
-            rightMargin = dp(10)
-        })
+        // Store references so cover can be updated from More (⋮) menu without accidental taps
+        audioArtContainer = artBox
+        audioArtImage = artImage
+        audioCoverKey = (cloud?.id ?: local?.toString() ?: displayTitle).hashCode().toString()
+        applySavedAudioCover(artBox, artImage)
         card.addView(artBox, LinearLayout.LayoutParams(dp(220), dp(220)).apply { bottomMargin = dp(18) })
 
         val titleView = TextView(this).apply {
@@ -1025,7 +1006,107 @@ class ViewerActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (resultCode != RESULT_OK) return
+        if (requestCode == 9912) {
+            val pickedUri = data?.data ?: return
+            saveAndApplyAudioCover(pickedUri)
+            return
+        }
         if (requestCode == 2) finish() else { isFavorite = !isFavorite; paintHeart() }
+    }
+
+    private fun audioCoverPrefs() = getSharedPreferences("teledrive_audio_covers", Context.MODE_PRIVATE)
+
+    private fun saveAndApplyAudioCover(pickedUri: Uri) {
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val mime = contentResolver.getType(pickedUri).orEmpty().lowercase()
+                val ext = when {
+                    mime.contains("gif") -> "gif"
+                    mime.startsWith("video/") -> "mp4"
+                    else -> "jpg"
+                }
+                val coversDir = java.io.File(filesDir, "audio_covers").apply { mkdirs() }
+                val dest = java.io.File(coversDir, "cover_${audioCoverKey}.$ext")
+                contentResolver.openInputStream(pickedUri)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                } ?: error("Cannot read selected file")
+                audioCoverPrefs().edit()
+                    .putString("path_$audioCoverKey", dest.absolutePath)
+                    .putString("mime_$audioCoverKey", if (mime.startsWith("video/")) "video" else if (ext == "gif") "gif" else "image")
+                    .apply()
+                withContext(Dispatchers.Main) {
+                    val box = audioArtContainer
+                    val img = audioArtImage
+                    if (box != null && img != null) applySavedAudioCover(box, img)
+                    toast("Cover updated")
+                }
+            }.onFailure { err ->
+                withContext(Dispatchers.Main) {
+                    toast("Failed to set cover: ${err.message ?: "unknown error"}")
+                }
+            }
+        }
+    }
+
+    private fun applySavedAudioCover(box: FrameLayout, img: ImageView) {
+        val prefs = audioCoverPrefs()
+        val path = prefs.getString("path_$audioCoverKey", null) ?: return
+        val kind = prefs.getString("mime_$audioCoverKey", "image") ?: "image"
+        val file = java.io.File(path)
+        if (!file.exists()) return
+        audioArtVideo?.let { oldVv ->
+            runCatching { oldVv.stopPlayback() }
+            box.removeView(oldVv)
+            audioArtVideo = null
+        }
+        if (kind == "video") {
+            img.visibility = View.GONE
+            val vv = VideoView(this).apply {
+                setVideoURI(Uri.fromFile(file))
+                setOnPreparedListener { mp ->
+                    mp.isLooping = true
+                    mp.setVolume(0f, 0f)
+                    start()
+                }
+                setOnErrorListener { _, _, _ -> true }
+            }
+            box.addView(vv, 0, FrameLayout.LayoutParams(-1, -1))
+            audioArtVideo = vv
+        } else {
+            img.visibility = View.VISIBLE
+            img.setPadding(0, 0, 0, 0)
+            img.imageTintList = null
+            if (Build.VERSION.SDK_INT >= 28 && kind == "gif") {
+                runCatching {
+                    val source = android.graphics.ImageDecoder.createSource(file)
+                    val drawable = android.graphics.ImageDecoder.decodeDrawable(source)
+                    img.setImageDrawable(drawable)
+                    if (drawable is android.graphics.drawable.AnimatedImageDrawable) drawable.start()
+                }
+            } else {
+                val bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+                if (bmp != null) img.setImageBitmap(bmp)
+            }
+        }
+    }
+
+    private fun resetAudioCover() {
+        val prefs = audioCoverPrefs()
+        val oldPath = prefs.getString("path_$audioCoverKey", null)
+        if (oldPath != null) runCatching { java.io.File(oldPath).delete() }
+        prefs.edit().remove("path_$audioCoverKey").remove("mime_$audioCoverKey").apply()
+        val box = audioArtContainer ?: return
+        val img = audioArtImage ?: return
+        audioArtVideo?.let { oldVv ->
+            runCatching { oldVv.stopPlayback() }
+            box.removeView(oldVv)
+            audioArtVideo = null
+        }
+        img.visibility = View.VISIBLE
+        img.setPadding(dp(64), dp(64), dp(64), dp(64))
+        img.imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.parseColor("#D4D4DC"))
+        img.setImageResource(R.drawable.ic_g_play)
+        toast("Cover reset")
     }
 
     private fun zoomView() = if (video) null else stage.getChildAt(0)
@@ -1332,6 +1413,33 @@ class ViewerActivity : Activity() {
         fun dismissAnimated() {
             sheet.animate().translationY(dp(260).toFloat()).alpha(0f).setDuration(200).setInterpolator(decel)
                 .withEndAction { dialog.dismiss() }.start()
+        }
+
+        if (isAudioOnly) {
+            fun addAudioOption(title: String, action: () -> Unit) {
+                val row = TextView(this).apply {
+                    text = title
+                    setTextColor(Color.WHITE)
+                    textSize = 15f
+                    setPadding(dp(18), dp(14), dp(18), dp(14))
+                    setOnClickListener {
+                        haptic(it)
+                        dismissAnimated()
+                        action()
+                    }
+                }
+                groupCard.addView(row, LinearLayout.LayoutParams(-1, -2))
+            }
+            addAudioOption("Change cover (Photo / GIF / Video)") {
+                val pickIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "image/gif", "video/*"))
+                }
+                runCatching { startActivityForResult(pickIntent, 9912) }
+                    .onFailure { toast("Cannot open media picker") }
+            }
+            addAudioOption("Reset cover") { resetAudioCover() }
         }
 
         fun addSheetRow(title: String, subtitle: String, showDivider: Boolean = true, action: () -> Unit) {
