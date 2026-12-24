@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,7 +65,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -404,12 +409,13 @@ fun DriveChatDialog(
                 .background(ChatBg)
                 .imePadding()
         ) {
-            // Header bar (Discord channel style)
+            // Header bar (Discord channel style) - respects Android status bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(ChatHeader)
-                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = { DriveHaptics.tap(view); onDismiss() }) {
@@ -621,8 +627,32 @@ fun DriveChatDialog(
                                             Spacer(Modifier.height(2.dp))
                                         }
                                         Row(verticalAlignment = Alignment.Bottom) {
+                                            val formattedText = remember(msg.text) {
+                                                buildAnnotatedString {
+                                                    val regex = Regex("@[\\w.]+")
+                                                    var last = 0
+                                                    for (m in regex.findAll(msg.text)) {
+                                                        if (m.range.first > last) {
+                                                            append(msg.text.substring(last, m.range.first))
+                                                        }
+                                                        withStyle(
+                                                            SpanStyle(
+                                                                color = Color(0xFF93C5FD),
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                background = Color(0x2860A5FA)
+                                                            )
+                                                        ) {
+                                                            append(m.value)
+                                                        }
+                                                        last = m.range.last + 1
+                                                    }
+                                                    if (last < msg.text.length) {
+                                                        append(msg.text.substring(last))
+                                                    }
+                                                }
+                                            }
                                             Text(
-                                                text = msg.text,
+                                                text = formattedText,
                                                 color = ChatTextPrimary.copy(alpha = 0.94f),
                                                 fontSize = 14.sp,
                                                 modifier = Modifier.weight(1f, fill = false)
@@ -709,12 +739,77 @@ fun DriveChatDialog(
                 }
             }
 
+            // @mention autocomplete popup
+            val activeMentionMatch = remember(inputText) {
+                Regex("(?:^|\\s)@([\\w.]*)$").find(inputText)
+            }
+            val mentionQuery = activeMentionMatch?.groupValues?.getOrNull(1)
+            val mentionCandidates = remember(mentionQuery, membersMap, currentUserId, currentUserName) {
+                if (mentionQuery == null || !canSend) emptyList()
+                else {
+                    val q = mentionQuery.lowercase()
+                    val list = membersMap.values.filter { m ->
+                        val handle = m.username.orEmpty().lowercase()
+                        val disp = m.displayName.lowercase()
+                        q.isEmpty() || handle.contains(q) || disp.contains(q)
+                    }
+                    list.take(6)
+                }
+            }
+            if (mentionCandidates.isNotEmpty() && activeMentionMatch != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(ChatSurface)
+                        .border(1.dp, ChatBorder, RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                        .padding(vertical = 4.dp)
+                ) {
+                    mentionCandidates.forEach { member ->
+                        val tagText = if (!member.username.isNullOrBlank()) "@${member.username}" else "@${member.displayName.replace(" ", "")}"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    DriveHaptics.tap(view)
+                                    val matchStart = activeMentionMatch.range.first
+                                    val prefix = inputText.substring(0, matchStart)
+                                    val spacer = if (prefix.isNotEmpty() && !prefix.last().isWhitespace()) " " else ""
+                                    inputText = prefix + spacer + tagText + " "
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ChatAvatar(name = member.displayName, photoPath = member.photoPath)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = member.displayName,
+                                    color = ChatTextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!member.username.isNullOrBlank()) {
+                                    Text(
+                                        text = "@${member.username}",
+                                        color = ChatTextMuted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Input bar
             if (canSend) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(ChatHeader)
+                        .navigationBarsPadding()
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -763,6 +858,7 @@ fun DriveChatDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(ChatHeader)
+                        .navigationBarsPadding()
                         .padding(14.dp),
                     contentAlignment = Alignment.Center
                 ) {

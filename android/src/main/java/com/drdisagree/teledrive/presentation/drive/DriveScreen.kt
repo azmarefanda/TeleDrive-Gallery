@@ -1924,6 +1924,9 @@ fun DriveScreen(
                                         selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
                                     },
                                     onToggleStar = { toggleStar(item) },
+                                    onDetails = { detailsTarget = item },
+                                    onOpenChat = { chatTarget = item },
+                                    onFolderSettings = { folderSettingsTarget = item },
                                     onRename = { renameTarget = item },
                                     onMove = { moveTarget = item },
                                     onShare = { shareTarget = item },
@@ -1998,6 +2001,7 @@ fun DriveScreen(
                                         }
                                     },
                                     onDetails = { detailsTarget = item },
+                                    onOpenChat = { chatTarget = item },
                                     onFolderSettings = { folderSettingsTarget = item },
                                     onRename = { renameTarget = item },
                                     onMove = { moveTarget = item },
@@ -3747,6 +3751,7 @@ private fun DriveListRow(
     onShare: () -> Unit,
     onTogglePin: () -> Unit = {},
     onDetails: () -> Unit = {},
+    onOpenChat: () -> Unit = {},
     onFolderSettings: () -> Unit = {},
     onDownload: () -> Unit,
     onDelete: () -> Unit,
@@ -3867,8 +3872,13 @@ private fun DriveListRow(
                     showingTrash = showingTrash,
                     isFolder = item.isFolder,
                     isStarred = item.isStarred,
+                    isPinned = item.isPinned,
                     onDismiss = { menuExpanded = false },
                     onToggleStar = onToggleStar,
+                    onTogglePin = onTogglePin,
+                    onDetails = onDetails,
+                    onOpenChat = onOpenChat,
+                    onFolderSettings = onFolderSettings,
                     onDownload = onDownload,
                     onRename = onRename,
                     onMove = onMove,
@@ -3893,6 +3903,7 @@ private fun DriveGridCard(
     onToggleStar: () -> Unit,
     onTogglePin: () -> Unit = {},
     onDetails: () -> Unit = {},
+    onOpenChat: () -> Unit = {},
     onFolderSettings: () -> Unit = {},
     onRename: () -> Unit,
     onMove: () -> Unit,
@@ -4030,6 +4041,7 @@ private fun DriveGridCard(
                         onToggleStar = onToggleStar,
                         onTogglePin = onTogglePin,
                         onDetails = onDetails,
+                        onOpenChat = onOpenChat,
                         onFolderSettings = onFolderSettings,
                         onDownload = onDownload,
                         onRename = onRename,
@@ -4085,6 +4097,7 @@ private fun ItemDropdownMenu(
     onToggleStar: () -> Unit,
     onTogglePin: () -> Unit = {},
     onDetails: () -> Unit = {},
+    onOpenChat: () -> Unit = {},
     onFolderSettings: () -> Unit = {},
     onDownload: () -> Unit,
     onRename: () -> Unit,
@@ -4120,6 +4133,12 @@ private fun ItemDropdownMenu(
                     onClick = { onDismiss(); onDownload() }
                 )
             }
+            DropdownMenuItem(
+                text = { Text(if (isFolder) "Folder Chat" else "File Chat") },
+                leadingIcon = { Icon(Icons.Rounded.Forum, contentDescription = null) },
+                colors = darkMenuItemColors(),
+                onClick = { onDismiss(); onOpenChat() }
+            )
             DropdownMenuItem(
                 text = { Text("File Details") },
                 leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
