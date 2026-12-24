@@ -361,10 +361,14 @@ class GalleryActivity : ComponentActivity() {
             }
         }
         setContent {
-            val cloud by remember {
+            val allCloud by remember {
                 files.observeFiles(FileQuerySpec(categories = listOf(FileCategory.IMAGE, FileCategory.VIDEO)))
                     .conflate().transform { emit(it); delay(1500) }
             }.collectAsState(emptyList())
+            // Keep Gallery mode completely separate from files uploaded inside Drive mode
+            val cloud = remember(allCloud) {
+                allCloud.filter { it.localPath?.contains("drive_uploads") != true }
+            }
             LaunchedEffect(appTheme) {
                 prefs.edit().putString("appTheme", appTheme).apply()
                 WindowCompat.getInsetsController(window, window.decorView)
@@ -695,22 +699,38 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
             val stored = cloud.filter { it.messageId != null && !it.isHidden && it.trashedAt == null }
             val localSizes = local.map { it.size }.toHashSet()
             val localPaths = local.map { it.path }.filter { it.isNotEmpty() }.toHashSet()
+            val localNames = local.map { it.name.trim().lowercase() }.filter { it.isNotEmpty() }.toHashSet()
+            val localNameSizes = local.map { it.name.trim().lowercase() to it.size }.toHashSet()
             val localShapes = local.filter { it.w > 0 }.groupBy({ it.w to it.h }, { it.time })
             val cloudSizes = stored.map { it.sizeBytes }.toHashSet()
             val cloudPaths = stored.mapNotNull { it.localPath }.toHashSet()
+            val cloudNameSizes = stored.map { it.name.trim().lowercase() to it.sizeBytes }.toHashSet()
             val cloudShapes = stored.filter { (it.width ?: 0) > 0 }
                 .groupBy({ it.width!! to it.height!! }, { it.modifiedAt })
-            fun onPhone(c: DriveFile) = c.sizeBytes in localSizes || c.localPath in localPaths ||
-                localShapes[(c.width ?: 0) to (c.height ?: 0)]?.any { kotlin.math.abs(it - c.modifiedAt) < 3000 } == true
-            fun backedUp(m: Media) = m.size in cloudSizes || m.path in cloudPaths ||
-                cloudShapes[m.w to m.h]?.any { kotlin.math.abs(it - m.time) < 3000 } == true
+            fun onPhone(c: DriveFile): Boolean {
+                val lowerName = c.name.trim().lowercase()
+                return c.sizeBytes in localSizes ||
+                    c.localPath in localPaths ||
+                    (c.sizeBytes > 0 && (lowerName to c.sizeBytes) in localNameSizes) ||
+                    (lowerName.isNotEmpty() && c.localPath?.contains("drive_uploads") == true && lowerName in localNames) ||
+                    localShapes[(c.width ?: 0) to (c.height ?: 0)]?.any { kotlin.math.abs(it - c.modifiedAt) < 3000 } == true
+            }
+            fun backedUp(m: Media): Boolean {
+                val lowerName = m.name.trim().lowercase()
+                return m.size in cloudSizes ||
+                    m.path in cloudPaths ||
+                    (m.size > 0 && (lowerName to m.size) in cloudNameSizes) ||
+                    cloudShapes[m.w to m.h]?.any { kotlin.math.abs(it - m.time) < 3000 } == true
+            }
             val distinctLocal = local.groupBy { Triple(it.size, it.w, it.h) }.flatMap { (key, copies) ->
                 if (key.first > 0 && key.second > 0) copies.sortedBy { if (it.album == "Camera") 0 else 1 }.take(1)
                 else copies
             }
             val phone = distinctLocal.map { it.copy(backedUp = backedUp(it)) }
             val uuidRegex = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
-            val cloudOnly = stored.filter { !onPhone(it) }.distinctBy { it.id }
+            val cloudOnly = stored
+                .filter { !onPhone(it) }
+                .distinctBy { it.contentHash?.takeIf(String::isNotBlank) ?: "${it.name.trim().lowercase()}_${it.sizeBytes}" }
 
             // Canonical album name map from local phone albums so e.g. "camera" merges into "Camera"
             val canonicalAlbumNames = HashMap<String, String>()
