@@ -1758,7 +1758,7 @@ fun DriveScreen(
                                         val created = createdResult.getOrNull()
                                         if (created != null) {
                                             store.setSharedChannelId(created.chatId)
-                                            Toast.makeText(context, "Channel "TeleDrive Shared" created", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Channel 'TeleDrive Shared' created", Toast.LENGTH_SHORT).show()
                                             created.chatId
                                         } else {
                                             val msg = createdResult.exceptionOrNull()?.message ?: "Unknown error"
