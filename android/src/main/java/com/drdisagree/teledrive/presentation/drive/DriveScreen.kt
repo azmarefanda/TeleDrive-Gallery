@@ -248,7 +248,7 @@ fun DriveScreen(
     var showMembersDialog by remember { mutableStateOf(false) }
     var showDriveSettingsDialog by remember { mutableStateOf(false) }
     var showStorageInfoDialog by remember { mutableStateOf(false) }
-    val mirroringIds = remember { mutableStateListOf<String>() }
+    var mirroringIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var showCreateFolderDialog by remember { mutableStateOf(false) }
@@ -315,7 +315,7 @@ fun DriveScreen(
 
         if (toMirror.isNotEmpty() && telegramClient != null) {
             toMirror.forEach { (item, targetChatId, remoteId) ->
-                mirroringIds.add(item.id)
+                mirroringIds = mirroringIds + item.id
                 scope.launch {
                     val copied = runCatching {
                         val folderName = entries.firstOrNull { it.id == item.parentId }?.name ?: "Shared"
@@ -337,7 +337,7 @@ fun DriveScreen(
                             } else it
                         })
                     }
-                    mirroringIds.remove(item.id)
+                    mirroringIds = mirroringIds - item.id
                 }
             }
         }
@@ -1958,7 +1958,7 @@ fun DriveScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Files: ${activeFiles.size} ($syncedCount synced to cloud)", color = DarkTextPrimary, fontSize = 14.sp)
                     Text("Folders: ${activeFolders.size} ($sharedCount shared)", color = DarkTextPrimary, fontSize = 14.sp)
-                    Text("Total size: ${formatFileSize(totalBytes)}", color = DarkTextPrimary, fontSize = 14.sp)
+                    Text("Total size: ${android.text.format.Formatter.formatFileSize(context, totalBytes)}", color = DarkTextPrimary, fontSize = 14.sp)
                     val sharedCh = store.sharedChannelId()
                     Text(
                         "Shared Channel: ${if (sharedCh != 0L) "Connected" else "Not created yet"}",
@@ -1994,9 +1994,7 @@ fun DriveScreen(
                             .clip(RoundedCornerShape(14.dp))
                             .background(DarkSurfaceElevated)
                             .clickable {
-                                val next = !isGridView
-                                isGridView = next
-                                store.setGridView(next)
+                                viewMode = if (viewMode == DriveViewMode.GRID) DriveViewMode.LIST else DriveViewMode.GRID
                             }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -2004,10 +2002,10 @@ fun DriveScreen(
                     ) {
                         Column {
                             Text("Default Layout", color = DarkTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text(if (isGridView) "Grid View" else "List View", color = DarkTextSecondary, fontSize = 12.sp)
+                            Text(if (viewMode == DriveViewMode.GRID) "Grid View" else "List View", color = DarkTextSecondary, fontSize = 12.sp)
                         }
                         Icon(
-                            imageVector = if (isGridView) Icons.Rounded.GridView else Icons.Rounded.ViewList,
+                            imageVector = if (viewMode == DriveViewMode.GRID) Icons.Rounded.GridView else Icons.Rounded.ViewList,
                             contentDescription = null,
                             tint = DarkAccent
                         )
