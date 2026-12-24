@@ -400,47 +400,8 @@ fun DriveScreen(
                     continue
                 }
 
-                val targetSharedChatId = parent?.sharedChatId
-                if (channelType == DriveChannelType.SHARED && targetSharedChatId != null && telegramClient != null) {
-                    // Upload directly to this Shared folder's real Telegram channel
-                    val uploadResult = runCatching {
-                        var uploadedMsgId: Long? = null
-                        telegramClient.uploadDocument(
-                            chatId = targetSharedChatId,
-                            localPath = tempFile.absolutePath,
-                            fileName = item.name,
-                            mimeType = item.mimeType,
-                            caption = item.name
-                        ).collect { event ->
-                            if (event is TelegramUploadEvent.Completed) {
-                                uploadedMsgId = event.document.messageId
-                            }
-                        }
-                        uploadedMsgId
-                    }
-                    val msgId = uploadResult.getOrNull()
-                    if (msgId != null) {
-                        queuedCount++
-                        persist(
-                            entries.map {
-                                if (it.id == item.id) {
-                                    it.copy(
-                                        sharedChatId = targetSharedChatId,
-                                        telegramMessageId = msgId,
-                                        isUploading = false,
-                                        isCloudSynced = true
-                                    )
-                                } else it
-                            }
-                        )
-                    } else {
-                        failCount++
-                        persist(entries.map { if (it.id == item.id) it.copy(isUploading = false, isCloudSynced = false) else it })
-                    }
-                    continue
-                }
-
-                // Step 1: Register local file into TeleDrive's real FileRepository / DB (Private channel)
+                // Step 1: Register EVERY file (Private & Shared) into TeleDrive's real FileRepository / DB
+                // so it appears in Uploads & Transfers, gets a real cloudFileId & green cloud badge, and streams in-app.
                 val importResult = fileRepo.importLocalFile(
                     localPath = tempFile.absolutePath,
                     folderId = null,
@@ -1569,22 +1530,33 @@ fun DriveScreen(
                             val info = if (finalShared) "Shared folder \"$trimmed\" created" else "Folder \"$trimmed\" created"
                             Toast.makeText(context, info, Toast.LENGTH_SHORT).show()
 
-                            // Create a real dedicated Telegram channel & invite link for new root Shared folders
+                            // Reuse ONE single Telegram Shared channel across all Shared folders
                             if (finalShared && inheritedChatId == null && telegramClient != null) {
                                 scope.launch {
-                                    val ch = runCatching { telegramClient.createStorageChannel(trimmed) }.getOrNull()
-                                    if (ch != null) {
+                                    val savedId = store.sharedChannelId()
+                                    val chatId = if (savedId != 0L) {
+                                        savedId
+                                    } else {
+                                        val created = runCatching { telegramClient.createStorageChannel("Shared") }.getOrNull()
+                                        if (created != null) {
+                                            store.setSharedChannelId(created.chatId)
+                                            created.chatId
+                                        } else {
+                                            0L
+                                        }
+                                    }
+                                    if (chatId != 0L) {
                                         val realLink = runCatching {
-                                            telegramClient.createChatInviteLink(ch.chatId, trimmed)
+                                            telegramClient.createChatInviteLink(chatId, trimmed)
                                         }.getOrNull()
                                         persist(entries.map {
                                             if (it.id == newFolder.id) {
-                                                it.copy(sharedChatId = ch.chatId, inviteLink = realLink)
+                                                it.copy(sharedChatId = chatId, inviteLink = realLink)
                                             } else it
                                         })
-                                        Toast.makeText(context, "Shared channel ready for \"$trimmed\"", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Shared folder \"$trimmed\" linked to TeleDrive Shared", Toast.LENGTH_SHORT).show()
                                     } else {
-                                        Toast.makeText(context, "Could not create Telegram channel for \"$trimmed\"", Toast.LENGTH_LONG).show()
+                                        Toast.makeText(context, "Could not prepare TeleDrive Shared channel", Toast.LENGTH_LONG).show()
                                     }
                                 }
                             }
@@ -1731,9 +1703,14 @@ fun DriveScreen(
             if (telegramClient == null) return@LaunchedEffect
             if (activeChatId == null || realLink.isNullOrBlank() || realLink!!.contains("teledrive-")) {
                 isWorking = true
-                val chatId = activeChatId ?: runCatching {
-                    telegramClient.createStorageChannel(latestTarget.name).chatId
-                }.getOrNull()
+                val savedId = store.sharedChannelId()
+                val chatId = when {
+                    activeChatId != null -> activeChatId
+                    savedId != 0L -> savedId
+                    else -> runCatching {
+                        telegramClient.createStorageChannel("Shared").chatId
+                    }.getOrNull()?.also { store.setSharedChannelId(it) }
+                }
                 if (chatId != null) {
                     activeChatId = chatId
                     val generated = runCatching {
@@ -1783,9 +1760,14 @@ fun DriveScreen(
                             if (uname.isNotEmpty() && telegramClient != null) {
                                 isWorking = true
                                 scope.launch {
-                                    val chatId = activeChatId ?: runCatching {
-                                        telegramClient.createStorageChannel(latestTarget.name).chatId
-                                    }.getOrNull()
+                                    val savedId = store.sharedChannelId()
+                                    val chatId = when {
+                                        activeChatId != null -> activeChatId
+                                        savedId != 0L -> savedId
+                                        else -> runCatching {
+                                            telegramClient.createStorageChannel("Shared").chatId
+                                        }.getOrNull()?.also { store.setSharedChannelId(it) }
+                                    }
                                     if (chatId == null) {
                                         isWorking = false
                                         Toast.makeText(context, "Failed to prepare Telegram shared channel", Toast.LENGTH_LONG).show()
@@ -2590,10 +2572,21 @@ private fun openEntry(context: Context, item: DriveEntry) {
         }
     }
 
-    // 2. Fallback to local URI if file hasn't synced to cloud yet
+    // 2. Keep preview in-app via ViewerActivity even before cloud upload finishes (no external Gallery redirect)
     val uriStr = item.localUri ?: run {
         Toast.makeText(context, "Waiting for cloud upload to finish...", Toast.LENGTH_SHORT).show()
         return
+    }
+    val isMedia = item.kind == DriveItemKind.IMAGE || item.kind == DriveItemKind.VIDEO || item.kind == DriveItemKind.AUDIO
+    if (isMedia) {
+        val viewerIntent = Intent(context, ViewerActivity::class.java).apply {
+            setDataAndType(Uri.parse(uriStr), item.mimeType)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            context.startActivity(viewerIntent)
+            return
+        }
     }
     val intent = Intent(Intent.ACTION_VIEW).apply {
         setDataAndType(Uri.parse(uriStr), item.mimeType)
