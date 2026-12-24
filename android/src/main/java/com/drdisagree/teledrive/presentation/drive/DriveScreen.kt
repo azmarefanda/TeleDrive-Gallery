@@ -275,6 +275,13 @@ fun DriveScreen(
 
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var showFabMenu by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<DriveEntry?>(null) }
+    var moveTarget by remember { mutableStateOf<DriveEntry?>(null) }
+    var shareTarget by remember { mutableStateOf<DriveEntry?>(null) }
+    var activeTypeFilter by remember { mutableStateOf(DriveTypeFilter.ALL) }
+    var detailsTarget by remember { mutableStateOf<DriveEntry?>(null) }
+    var folderSettingsTarget by remember { mutableStateOf<DriveEntry?>(null) }
+    var coverCropTarget by remember { mutableStateOf<Pair<DriveEntry, Uri>?>(null) }
     val coverPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
@@ -283,13 +290,6 @@ fun DriveScreen(
             coverCropTarget = targetFolder to uri
         }
     }
-    var renameTarget by remember { mutableStateOf<DriveEntry?>(null) }
-    var moveTarget by remember { mutableStateOf<DriveEntry?>(null) }
-    var shareTarget by remember { mutableStateOf<DriveEntry?>(null) }
-    var activeTypeFilter by remember { mutableStateOf(DriveTypeFilter.ALL) }
-    var detailsTarget by remember { mutableStateOf<DriveEntry?>(null) }
-    var folderSettingsTarget by remember { mutableStateOf<DriveEntry?>(null) }
-    var coverCropTarget by remember { mutableStateOf<Pair<DriveEntry, Uri>?>(null) }
     var deleteConfirmTargets by remember { mutableStateOf<List<DriveEntry>>(emptyList()) }
     var permanentDeleteTargets by remember { mutableStateOf<List<DriveEntry>>(emptyList()) }
 
