@@ -2945,6 +2945,7 @@ fun DriveScreen(
                     Button(
                         enabled = !isWorking && usernameInput.isNotBlank(),
                         onClick = {
+                            DriveHaptics.tap(view)
                             val uname = usernameInput.trim()
                             if (uname.isNotEmpty() && telegramClient != null) {
                                 isWorking = true
