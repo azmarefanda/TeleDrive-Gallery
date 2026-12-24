@@ -162,6 +162,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.material3.Slider
+import androidx.compose.material3.OutlinedButton
+import com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
