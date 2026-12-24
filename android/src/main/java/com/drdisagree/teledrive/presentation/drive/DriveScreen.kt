@@ -734,7 +734,7 @@ fun DriveScreen(
                             if (currentFolder?.isShared == true && !showingTrash) {
                                 DropdownMenuItem(
                                     text = { Text("Members") },
-                                    leadingIcon = { Icon(Icons.Rounded.People, contentDescription = null) },
+                                    leadingIcon = { Icon(Icons.Rounded.FolderShared, contentDescription = null) },
                                     colors = darkMenuItemColors(),
                                     onClick = {
                                         DriveHaptics.tap(view)
@@ -777,7 +777,7 @@ fun DriveScreen(
                             )
                             DropdownMenuItem(
                                 text = { Text("Settings") },
-                                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
                                 colors = darkMenuItemColors(),
                                 onClick = {
                                     DriveHaptics.tap(view)
@@ -2028,7 +2028,7 @@ fun DriveScreen(
                             Text("Clear Temp Cache", color = DarkTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                             Text("Free up local temporary upload files", color = DarkTextSecondary, fontSize = 12.sp)
                         }
-                        Icon(Icons.Rounded.Delete, contentDescription = null, tint = DarkDanger)
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = DarkDanger)
                     }
                 }
             },
