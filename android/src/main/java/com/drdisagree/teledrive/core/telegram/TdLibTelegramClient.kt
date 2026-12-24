@@ -538,7 +538,7 @@ class TdLibTelegramClient(
         val privateType = targetChat.type as? TdApi.ChatTypePrivate
             ?: error("@$clean is not a personal Telegram user account")
         val userId = privateType.userId
-        send<TdApi.Ok>(TdApi.AddChatMember(chatId, userId, 0))
+        send(TdApi.AddChatMember(chatId, userId, 0))
         userId
     }
 
