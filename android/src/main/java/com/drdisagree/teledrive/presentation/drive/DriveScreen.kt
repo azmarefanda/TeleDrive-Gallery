@@ -1188,7 +1188,7 @@ fun DriveScreen(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Add / Manage People") },
+                                    text = { Text("Add People") },
                                     leadingIcon = { Icon(Icons.Rounded.PersonAdd, contentDescription = null) },
                                     colors = darkMenuItemColors(),
                                     onClick = {
@@ -2309,7 +2309,7 @@ fun DriveScreen(
                         }
                         membersList.isEmpty() -> {
                             Text(
-                                "No members found yet. Invite someone via Add / Manage People.",
+                                "No members found yet. Invite someone via Add People.",
                                 color = DarkTextSecondary,
                                 fontSize = 13.sp
                             )
@@ -2930,7 +2930,7 @@ fun DriveScreen(
             titleContentColor = DarkTextPrimary,
             textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(26.dp),
-            title = { Text("Manage Members \"${latestTarget.name}\"", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text("Add People • ${latestTarget.name}", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
@@ -3012,41 +3012,6 @@ fun DriveScreen(
                         }
                         Spacer(Modifier.width(8.dp))
                         Text(if (isWorking) "Working..." else "Add Member")
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = DarkSurfaceElevated,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = when {
-                                    isWorking && realLink.isNullOrBlank() -> "Generating Telegram invite link..."
-                                    !realLink.isNullOrBlank() -> realLink!!
-                                    else -> "No invite link available yet"
-                                },
-                                color = DarkTextPrimary,
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                enabled = !realLink.isNullOrBlank(),
-                                onClick = {
-                                    val copyUrl = realLink ?: return@IconButton
-                                    DriveHaptics.tap(view)
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("Invite Link", copyUrl))
-                                    Toast.makeText(context, "Invite link copied", Toast.LENGTH_SHORT).show()
-                                }
-                            ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy link", tint = DarkAccent)
-                            }
-                        }
                     }
                 }
             },
