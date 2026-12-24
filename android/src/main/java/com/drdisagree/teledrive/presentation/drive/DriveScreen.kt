@@ -389,6 +389,7 @@ fun DriveScreen(
         if (telegramClient == null || isSyncingShared) return
         isSyncingShared = true
         runCatching {
+            var foundManifest = false
             val savedChatId = store.sharedChannelId()
             val candidateChats = buildList {
                 if (savedChatId != 0L) add(savedChatId)
@@ -473,7 +474,14 @@ fun DriveScreen(
                     currentLocal[id] = remoteEntry
                 }
                 persist(currentLocal.values.toList())
+                foundManifest = true
                 break
+            }
+            if (!foundManifest && savedChatId != 0L) {
+                val localShared = store.loadEntries()
+                if (localShared.any { it.channelType == DriveChannelType.SHARED && !it.isTrashed }) {
+                    publishSharedManifest(savedChatId, localShared)
+                }
             }
         }
         isSyncingShared = false
@@ -781,7 +789,7 @@ fun DriveScreen(
                     }
                     if (uploadResult.isSuccess && uploadedMsgId != null) {
                         queuedCount++
-                        persist(store.loadEntries().map {
+                        val updatedAfterUpload = store.loadEntries().map {
                             when (it.id) {
                                 item.id -> it.copy(
                                     channelType = DriveChannelType.SHARED,
@@ -796,7 +804,9 @@ fun DriveScreen(
                                 parent?.id -> it.copy(sharedChatId = targetChatId)
                                 else -> it
                             }
-                        })
+                        }
+                        persist(updatedAfterUpload)
+                        publishSharedManifest(targetChatId, updatedAfterUpload)
                     } else {
                         failCount++
                         val errMsg = uploadResult.exceptionOrNull()?.message ?: "Upload did not complete"
@@ -2056,11 +2066,13 @@ fun DriveScreen(
                                         val realLink = runCatching {
                                             telegramClient.createChatInviteLink(chatId, trimmed)
                                         }.getOrNull()
-                                        persist(entries.map {
+                                        val updatedAfterCreate = store.loadEntries().map {
                                             if (it.id == newFolder.id) {
                                                 it.copy(sharedChatId = chatId, inviteLink = realLink)
                                             } else it
-                                        })
+                                        }
+                                        persist(updatedAfterCreate)
+                                        publishSharedManifest(chatId, updatedAfterCreate)
                                         Toast.makeText(context, "Shared folder \"$trimmed\" linked to TeleDrive Shared", Toast.LENGTH_SHORT).show()
                                     } else {
                                         Toast.makeText(context, "Could not prepare TeleDrive Shared channel", Toast.LENGTH_LONG).show()
@@ -2258,15 +2270,20 @@ fun DriveScreen(
                         }
                         else -> {
                             val latestFolder = entries.firstOrNull { it.id == folder.id } ?: folder
+                            val folderMembers = membersList.filter { m ->
+                                m.isCreator ||
+                                    m.userId == latestFolder.uploaderUserId ||
+                                    m.userId in latestFolder.sharedMemberIds ||
+                                    latestFolder.memberRoles.containsKey(m.userId)
+                            }
                             fun roleOf(m: SharedMemberInfo): String = when {
-                                m.isCreator -> "OWNER"
+                                m.isCreator || m.userId == latestFolder.uploaderUserId -> "OWNER"
                                 latestFolder.memberRoles[m.userId] != null -> latestFolder.memberRoles[m.userId]!!
-                                m.isAdmin -> "ADMIN"
                                 else -> "EDITOR"
                             }
-                            val owners = membersList.filter { roleOf(it) == "OWNER" }
-                            val admins = membersList.filter { roleOf(it) == "ADMIN" }
-                            val regularMembers = membersList.filter { roleOf(it) != "OWNER" && roleOf(it) != "ADMIN" }
+                            val owners = folderMembers.filter { roleOf(it) == "OWNER" }
+                            val admins = folderMembers.filter { roleOf(it) == "ADMIN" }
+                            val regularMembers = folderMembers.filter { roleOf(it) != "OWNER" && roleOf(it) != "ADMIN" }
 
                             val sections = buildList {
                                 if (owners.isNotEmpty()) add("OWNER — ${owners.size}" to owners)
@@ -2630,14 +2647,17 @@ fun DriveScreen(
                                 }
                                 if (banned.isSuccess) {
                                     membersList = membersList.filterNot { it.userId == target.userId }
-                                    persist(entries.map {
+                                    val updatedAfterBan = store.loadEntries().map {
                                         if (it.id == folder.id) {
                                             it.copy(
                                                 sharedMemberIds = it.sharedMemberIds - target.userId,
-                                                memberRoles = it.memberRoles - target.userId
+                                                memberRoles = it.memberRoles - target.userId,
+                                                memberRenameRights = it.memberRenameRights - target.userId
                                             )
                                         } else it
-                                    })
+                                    }
+                                    persist(updatedAfterBan)
+                                    if (chId != null) publishSharedManifest(chId, updatedAfterBan)
                                     Toast.makeText(context, "Banned $targetLabel", Toast.LENGTH_SHORT).show()
                                 } else {
                                     val msg = banned.exceptionOrNull()?.message ?: "Permission denied by Telegram"
@@ -2686,14 +2706,17 @@ fun DriveScreen(
                                 } else true
                                 if (kicked) {
                                     membersList = membersList.filterNot { it.userId == target.userId }
-                                    persist(entries.map {
+                                    val updatedAfterKick = store.loadEntries().map {
                                         if (it.id == folder.id) {
                                             it.copy(
                                                 sharedMemberIds = it.sharedMemberIds - target.userId,
-                                                memberRoles = it.memberRoles - target.userId
+                                                memberRoles = it.memberRoles - target.userId,
+                                                memberRenameRights = it.memberRenameRights - target.userId
                                             )
                                         } else it
-                                    })
+                                    }
+                                    persist(updatedAfterKick)
+                                    if (chId != null) publishSharedManifest(chId, updatedAfterKick)
                                     Toast.makeText(context, "Removed $targetLabel", Toast.LENGTH_SHORT).show()
                                 } else {
                                     Toast.makeText(context, "Could not remove member from Telegram channel", Toast.LENGTH_LONG).show()
@@ -2894,11 +2917,19 @@ fun DriveScreen(
                                         return@launch
                                     }
                                     activeChatId = chatId
-                                    val result = telegramClient.addMemberByUsername(chatId, uname)
-                                    isWorking = false
-                                    result.onSuccess { userId ->
+                                    val rawResult = telegramClient.addMemberByUsername(chatId, uname)
+                                    val resolvedUserId: Long? = rawResult.getOrNull() ?: run {
+                                        val msg = rawResult.exceptionOrNull()?.message.orEmpty().lowercase()
+                                        if (msg.contains("already") || msg.contains("participant")) {
+                                            runCatching { telegramClient.getChannelMembers(chatId) }
+                                                .getOrDefault(emptyList())
+                                                .firstOrNull { it.username.equals(uname, ignoreCase = true) }
+                                                ?.userId
+                                        } else null
+                                    }
+                                    if (resolvedUserId != null) {
                                         DriveHaptics.confirmAction(context)
-                                        persist(entries.map {
+                                        val updatedAfterAdd = store.loadEntries().map {
                                             if (it.id == target.id) {
                                                 it.copy(
                                                     isShared = true,
@@ -2906,14 +2937,20 @@ fun DriveScreen(
                                                     channelCode = DriveEntry.CODE_SHARED,
                                                     sharedChatId = chatId,
                                                     inviteLink = realLink ?: it.inviteLink,
-                                                    sharedMemberIds = it.sharedMemberIds + userId
+                                                    sharedMemberIds = it.sharedMemberIds + resolvedUserId,
+                                                    memberRoles = if (it.memberRoles.containsKey(resolvedUserId)) it.memberRoles else it.memberRoles + (resolvedUserId to "EDITOR")
                                                 )
                                             } else it
-                                        })
-                                        Toast.makeText(context, "Added @$uname to shared channel", Toast.LENGTH_SHORT).show()
+                                        }
+                                        persist(updatedAfterAdd)
+                                        publishSharedManifest(chatId, updatedAfterAdd)
+                                        isWorking = false
+                                        Toast.makeText(context, "Added @$uname to folder", Toast.LENGTH_SHORT).show()
                                         usernameInput = ""
-                                    }.onFailure { err ->
-                                        Toast.makeText(context, err.message ?: "Failed to add @$uname", Toast.LENGTH_LONG).show()
+                                    } else {
+                                        isWorking = false
+                                        val err = rawResult.exceptionOrNull()
+                                        Toast.makeText(context, err?.message ?: "Failed to add @$uname", Toast.LENGTH_LONG).show()
                                     }
                                 }
                             }
