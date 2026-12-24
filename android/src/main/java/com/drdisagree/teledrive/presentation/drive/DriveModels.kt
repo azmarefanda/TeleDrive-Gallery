@@ -1,0 +1,124 @@
+package com.drdisagree.teledrive.presentation.drive
+
+import java.util.UUID
+
+enum class DriveChannelType {
+    PRIVATE,
+    SHARED
+}
+
+enum class DriveViewMode {
+    LIST,
+    GRID
+}
+
+enum class DriveSortField {
+    NAME,
+    DATE_MODIFIED,
+    SIZE,
+    TYPE
+}
+
+enum class DriveItemKind {
+    FOLDER,
+    IMAGE,
+    VIDEO,
+    AUDIO,
+    DOCUMENT,
+    ARCHIVE,
+    APK,
+    OTHER
+}
+
+data class DriveMember(
+    val userId: Long,
+    val displayName: String,
+    val username: String? = null,
+    val isAdmin: Boolean = false
+)
+
+data class DriveEntry(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val parentId: String? = null,
+    val channelType: DriveChannelType = DriveChannelType.PRIVATE,
+    val channelCode: String = "p",
+    val kind: DriveItemKind = DriveItemKind.DOCUMENT,
+    val mimeType: String = "application/octet-stream",
+    val sizeBytes: Long = 0L,
+    val localUri: String? = null,
+    val telegramMessageId: Long? = null,
+    val uploaderUserId: Long = 0L,
+    val uploaderName: String = "Saya",
+    val createdAt: Long = System.currentTimeMillis(),
+    val modifiedAt: Long = System.currentTimeMillis(),
+    val isShared: Boolean = false,
+    val sharedMemberIds: Set<Long> = emptySet(),
+    val inviteLink: String? = null,
+    val trashedAt: Long? = null,
+    val originalParentId: String? = null
+) {
+    val isFolder: Boolean get() = kind == DriveItemKind.FOLDER
+    val isTrashed: Boolean get() = trashedAt != null
+
+    fun daysLeftInTrash(now: Long = System.currentTimeMillis()): Int {
+        val trashed = trashedAt ?: return 0
+        val elapsedMs = (now - trashed).coerceAtLeast(0L)
+        val thirtyDaysMs = TRASH_RETENTION_DAYS * 24L * 60L * 60L * 1000L
+        val remainingMs = (thirtyDaysMs - elapsedMs).coerceAtLeast(0L)
+        return ((remainingMs + 86_399_999L) / 86_400_000L).toInt()
+    }
+
+    fun canDelete(currentUserId: Long, isCurrentUserAdmin: Boolean): Boolean {
+        if (channelType == DriveChannelType.PRIVATE) return true
+        return isCurrentUserAdmin || uploaderUserId == currentUserId
+    }
+
+    fun canRename(): Boolean = true
+
+    fun canMoveInto(targetParentId: String?, targetFolder: DriveEntry?): Boolean {
+        if (channelType == DriveChannelType.SHARED) {
+            if (targetParentId == null) return false
+            return targetFolder != null && targetFolder.channelType == DriveChannelType.SHARED
+        }
+        return true
+    }
+
+    companion object {
+        const val TRASH_RETENTION_DAYS = 30L
+        const val CODE_PRIVATE = "p"
+        const val CODE_SHARED = "s"
+
+        fun inferKind(name: String, mimeType: String?): DriveItemKind {
+            val lower = name.lowercase()
+            val mime = mimeType.orEmpty().lowercase()
+            return when {
+                mime.startsWith("image/") || lower.endsWithAny(".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic") -> DriveItemKind.IMAGE
+                mime.startsWith("video/") || lower.endsWithAny(".mp4", ".mkv", ".mov", ".webm", ".avi") -> DriveItemKind.VIDEO
+                mime.startsWith("audio/") || lower.endsWithAny(".mp3", ".m4a", ".wav", ".ogg", ".flac") -> DriveItemKind.AUDIO
+                lower.endsWithAny(".zip", ".rar", ".7z", ".tar", ".gz") -> DriveItemKind.ARCHIVE
+                lower.endsWith(".apk") || mime == "application/vnd.android.package-archive" -> DriveItemKind.APK
+                mime.startsWith("text/") || lower.endsWithAny(".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".md", ".csv", ".json") -> DriveItemKind.DOCUMENT
+                else -> DriveItemKind.OTHER
+            }
+        }
+
+        private fun String.endsWithAny(vararg suffixes: String): Boolean =
+            suffixes.any { this.endsWith(it) }
+    }
+}
+
+data class DriveUiState(
+    val entries: List<DriveEntry> = emptyList(),
+    val currentFolderId: String? = null,
+    val showingTrash: Boolean = false,
+    val filterChannel: DriveChannelType? = null,
+    val searchQuery: String = "",
+    val viewMode: DriveViewMode = DriveViewMode.LIST,
+    val sortField: DriveSortField = DriveSortField.NAME,
+    val sortAscending: Boolean = true,
+    val selectedIds: Set<String> = emptySet(),
+    val currentUserId: Long = 1001L,
+    val isCurrentUserAdmin: Boolean = true,
+    val knownFriends: List<DriveMember> = emptyList()
+)

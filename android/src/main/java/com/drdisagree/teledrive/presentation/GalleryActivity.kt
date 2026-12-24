@@ -1,6 +1,8 @@
 package com.drdisagree.teledrive.presentation
 
 import android.Manifest
+import com.drdisagree.teledrive.presentation.drive.DriveModeSwitcherButton
+import com.drdisagree.teledrive.presentation.drive.DriveScreen
 import android.content.ClipData
 import android.content.ContentUris
 import android.content.Context
@@ -227,6 +229,7 @@ private var mediaFilter by mutableStateOf("All") // All, Photos, Videos
 private var showCustomSheet by mutableStateOf(false)
 private var showSettingsScreen by mutableStateOf(false)
 private var showRecentlyDeleted by mutableStateOf(false)
+private var showDriveMode by mutableStateOf(false)
 private var activeCreativity by mutableStateOf<String?>(null) // "Collage", "Video editor", "Clip" 
 private var showSearchDialog by mutableStateOf(false)
 private var searchQuery by mutableStateOf("")
@@ -413,6 +416,19 @@ class GalleryActivity : ComponentActivity() {
                         BackHandler { showRecentlyDeleted = false }
                         MiuiRecentlyDeletedScreen(
                             onBack = { showRecentlyDeleted = false }
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = showDriveMode,
+                        enter = slideInHorizontally(tween(380, easing = FastOutSlowInEasing)) { it } +
+                            fadeIn(tween(320, easing = FastOutSlowInEasing)),
+                        exit = slideOutHorizontally(tween(350, easing = FastOutSlowInEasing)) { it } +
+                            fadeOut(tween(280, easing = FastOutSlowInEasing))
+                    ) {
+                        BackHandler { showDriveMode = false }
+                        DriveScreen(
+                            onBackToGallery = { showDriveMode = false }
                         )
                     }
 
@@ -1478,12 +1494,17 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                 }
             } else {
                 Column(Modifier.fillMaxWidth()) {
-                    // Top action bar (Search, Sort/Filter, More 3-dots)
+                    // Top action bar (Drive switcher on left, Search/Sort/More on right)
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        DriveModeSwitcherButton(
+                            onOpenDrive = { showDriveMode = true },
+                            containerColor = fg.copy(alpha = 0.12f),
+                            contentColor = fg
+                        )
+                        Spacer(Modifier.weight(1f))
                         IconButton(onClick = { if (showSearchDialog) { searchQuery = ""; smartSearchFilter = "All" }; showSearchDialog = !showSearchDialog }) {
                             Icon(Icons.Rounded.Search, contentDescription = "Search", tint = fg)
                         }
@@ -1780,9 +1801,14 @@ private fun Albums(
             Column(Modifier.fillMaxWidth()) {
                 Row(
                     Modifier.fillMaxWidth().padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    DriveModeSwitcherButton(
+                        onOpenDrive = { showDriveMode = true },
+                        containerColor = fg.copy(alpha = 0.12f),
+                        contentColor = fg
+                    )
+                    Spacer(Modifier.weight(1f))
                     IconButton(onClick = { if (showSearchDialog) { searchQuery = ""; smartSearchFilter = "All" }; showSearchDialog = !showSearchDialog }) {
                         Icon(Icons.Rounded.Search, contentDescription = "Search", tint = fg)
                     }

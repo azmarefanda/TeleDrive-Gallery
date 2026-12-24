@@ -1,0 +1,107 @@
+package com.drdisagree.teledrive.presentation.drive
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+class DriveStore(context: Context) {
+
+    private val prefs = context.getSharedPreferences("teledrive_drive_mode_v1", Context.MODE_PRIVATE)
+
+    fun loadEntries(): List<DriveEntry> {
+        val raw = prefs.getString(KEY_ENTRIES, null) ?: return emptyList()
+        val result = mutableListOf<DriveEntry>()
+        val now = System.currentTimeMillis()
+        val retentionMs = DriveEntry.TRASH_RETENTION_DAYS * 24L * 60L * 60L * 1000L
+        var purgedAny = false
+
+        runCatching {
+            val array = JSONArray(raw)
+            for (i in 0 until array.length()) {
+                val obj = array.getJSONObject(i)
+                val trashedAt = if (obj.isNull("trashedAt")) null else obj.getLong("trashedAt")
+                if (trashedAt != null && now - trashedAt >= retentionMs) {
+                    purgedAny = true
+                    continue
+                }
+                val membersArr = obj.optJSONArray("sharedMemberIds") ?: JSONArray()
+                val members = buildSet {
+                    for (m in 0 until membersArr.length()) {
+                        add(membersArr.getLong(m))
+                    }
+                }
+                result.add(
+                    DriveEntry(
+                        id = obj.getString("id"),
+                        name = obj.getString("name"),
+                        parentId = if (obj.isNull("parentId")) null else obj.optString("parentId"),
+                        channelType = DriveChannelType.valueOf(obj.optString("channelType", DriveChannelType.PRIVATE.name)),
+                        channelCode = obj.optString("channelCode", DriveEntry.CODE_PRIVATE),
+                        kind = DriveItemKind.valueOf(obj.optString("kind", DriveItemKind.OTHER.name)),
+                        mimeType = obj.optString("mimeType", "application/octet-stream"),
+                        sizeBytes = obj.optLong("sizeBytes", 0L),
+                        localUri = if (obj.isNull("localUri")) null else obj.optString("localUri"),
+                        telegramMessageId = if (obj.isNull("telegramMessageId")) null else obj.optLong("telegramMessageId"),
+                        uploaderUserId = obj.optLong("uploaderUserId", 0L),
+                        uploaderName = obj.optString("uploaderName", "Saya"),
+                        createdAt = obj.optLong("createdAt", now),
+                        modifiedAt = obj.optLong("modifiedAt", now),
+                        isShared = obj.optBoolean("isShared", false),
+                        sharedMemberIds = members,
+                        inviteLink = if (obj.isNull("inviteLink")) null else obj.optString("inviteLink"),
+                        trashedAt = trashedAt,
+                        originalParentId = if (obj.isNull("originalParentId")) null else obj.optString("originalParentId")
+                    )
+                )
+            }
+        }
+        if (purgedAny) {
+            saveEntries(result)
+        }
+        return result
+    }
+
+    fun saveEntries(entries: List<DriveEntry>) {
+        val array = JSONArray()
+        for (entry in entries) {
+            val members = JSONArray().apply {
+                entry.sharedMemberIds.forEach { put(it) }
+            }
+            val obj = JSONObject().apply {
+                put("id", entry.id)
+                put("name", entry.name)
+                put("parentId", entry.parentId ?: JSONObject.NULL)
+                put("channelType", entry.channelType.name)
+                put("channelCode", entry.channelCode)
+                put("kind", entry.kind.name)
+                put("mimeType", entry.mimeType)
+                put("sizeBytes", entry.sizeBytes)
+                put("localUri", entry.localUri ?: JSONObject.NULL)
+                put("telegramMessageId", entry.telegramMessageId ?: JSONObject.NULL)
+                put("uploaderUserId", entry.uploaderUserId)
+                put("uploaderName", entry.uploaderName)
+                put("createdAt", entry.createdAt)
+                put("modifiedAt", entry.modifiedAt)
+                put("isShared", entry.isShared)
+                put("sharedMemberIds", members)
+                put("inviteLink", entry.inviteLink ?: JSONObject.NULL)
+                put("trashedAt", entry.trashedAt ?: JSONObject.NULL)
+                put("originalParentId", entry.originalParentId ?: JSONObject.NULL)
+            }
+            array.put(obj)
+        }
+        prefs.edit().putString(KEY_ENTRIES, array.toString()).apply()
+    }
+
+    fun privateChannelId(): Long = prefs.getLong(KEY_PRIVATE_CHAT_ID, 0L)
+    fun setPrivateChannelId(chatId: Long) = prefs.edit().putLong(KEY_PRIVATE_CHAT_ID, chatId).apply()
+
+    fun sharedChannelId(): Long = prefs.getLong(KEY_SHARED_CHAT_ID, 0L)
+    fun setSharedChannelId(chatId: Long) = prefs.edit().putLong(KEY_SHARED_CHAT_ID, chatId).apply()
+
+    companion object {
+        private const val KEY_ENTRIES = "drive_entries_json"
+        private const val KEY_PRIVATE_CHAT_ID = "drive_private_chat_id"
+        private const val KEY_SHARED_CHAT_ID = "drive_shared_chat_id"
+    }
+}
