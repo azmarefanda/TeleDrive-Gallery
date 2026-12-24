@@ -78,7 +78,8 @@ data class DriveEntry(
     val mirroredToShared: Boolean = false,
     val inviteLink: String? = null,
     val trashedAt: Long? = null,
-    val originalParentId: String? = null
+    val originalParentId: String? = null,
+    val chatMode: String = "ACTIVE"
 ) {
     val isFolder: Boolean get() = kind == DriveItemKind.FOLDER
     val isTrashed: Boolean get() = trashedAt != null
@@ -173,4 +174,19 @@ data class DriveUiState(
     val currentUserId: Long = 1001L,
     val isCurrentUserAdmin: Boolean = true,
     val knownFriends: List<DriveMember> = emptyList()
+)
+
+data class DriveChatMessage(
+    val id: String = UUID.randomUUID().toString(),
+    val roomId: String,
+    val senderId: Long,
+    val senderName: String,
+    val text: String,
+    val timestamp: Long = System.currentTimeMillis(),
+    val edited: Boolean = false,
+    val replyToId: String? = null,
+    val replyToSender: String? = null,
+    val replyToText: String? = null,
+    val pinned: Boolean = false,
+    val reactions: Map<String, List<Long>> = emptyMap()
 )

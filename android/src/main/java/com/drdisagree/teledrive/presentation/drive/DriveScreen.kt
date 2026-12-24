@@ -84,6 +84,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Refresh
@@ -287,6 +288,7 @@ fun DriveScreen(
     var shareTarget by remember { mutableStateOf<DriveEntry?>(null) }
     var activeTypeFilter by remember { mutableStateOf(DriveTypeFilter.ALL) }
     var detailsTarget by remember { mutableStateOf<DriveEntry?>(null) }
+    var chatTarget by remember { mutableStateOf<DriveEntry?>(null) }
     var folderSettingsTarget by remember { mutableStateOf<DriveEntry?>(null) }
     var coverCropTarget by remember { mutableStateOf<Pair<DriveEntry, Uri>?>(null) }
     val coverPickerLauncher = rememberLauncherForActivityResult(
@@ -1169,6 +1171,49 @@ fun DriveScreen(
                                     modifier = Modifier
                                         .padding(end = 10.dp)
                                         .size(20.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Discord-style Folder Chat button with unread badge
+                    val activeFolderForChat = currentFolder
+                    val canShowFolderChat = activeFolderForChat != null && (
+                        activeFolderForChat.chatMode != "HIDDEN" ||
+                            isCurrentUserAdmin ||
+                            activeFolderForChat.uploaderUserId == currentUserId ||
+                            activeFolderForChat.memberRoles[currentUserId] in setOf("OWNER", "ADMIN")
+                    )
+                    if (canShowFolderChat && activeFolderForChat != null) {
+                        val unreadChat = remember(activeFolderForChat.id, chatTarget) {
+                            DriveChatStorage.unreadCount(context, activeFolderForChat, currentUserId)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(DarkTopBar)
+                                .border(1.dp, DarkBorder.copy(alpha = 0.6f), CircleShape)
+                                .clickable {
+                                    DriveHaptics.tap(view)
+                                    chatTarget = activeFolderForChat
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Forum,
+                                contentDescription = "Folder chat",
+                                tint = DarkTextPrimary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            if (unreadChat > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 6.dp, end = 6.dp)
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFFF453A))
                                 )
                             }
                         }
@@ -2283,6 +2328,31 @@ fun DriveScreen(
     }
 
     // Dialog: Rename
+    chatTarget?.let { target ->
+        val chId = target.sharedChatId ?: store.sharedChannelId().takeIf { it != 0L }
+        val isAdminForChat = isCurrentUserAdmin ||
+            target.uploaderUserId == currentUserId ||
+            target.memberRoles[currentUserId] in setOf("OWNER", "ADMIN")
+        DriveChatDialog(
+            target = target,
+            sharedChatId = chId,
+            telegramClient = telegramClient,
+            currentUserId = currentUserId,
+            currentUserName = "Me",
+            isAdminOrOwner = isAdminForChat,
+            onUpdateChatMode = { newMode ->
+                val updated = entries.map {
+                    if (it.id == target.id) it.copy(chatMode = newMode) else it
+                }
+                persist(updated)
+                if (target.channelType == DriveChannelType.SHARED && chId != null) {
+                    scope.launch { publishSharedManifest(chId, updated) }
+                }
+            },
+            onDismiss = { chatTarget = null }
+        )
+    }
+
     renameTarget?.let { target ->
         var newName by remember(target.id) { mutableStateOf(target.name) }
         AlertDialog(
