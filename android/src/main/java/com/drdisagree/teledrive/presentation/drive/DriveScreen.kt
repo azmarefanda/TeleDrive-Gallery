@@ -4,6 +4,14 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.util.LruCache
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.runtime.produceState
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
@@ -1990,6 +1998,10 @@ private fun DriveListRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val (icon, tint) = iconForEntry(item)
+            val listCtx = LocalContext.current
+            val listThumb by produceState<Bitmap?>(initialValue = null, item.id, item.localUri) {
+                value = loadDriveThumbnail(listCtx, item)
+            }
             Box(
                 modifier = Modifier
                     .size(40.dp)
@@ -1997,12 +2009,21 @@ private fun DriveListRow(
                     .background(tint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = if (isSelected) Icons.Rounded.CheckCircle else icon,
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(21.dp)
-                )
+                if (!isSelected && listThumb != null && (item.kind == DriveItemKind.IMAGE || item.kind == DriveItemKind.VIDEO)) {
+                    Image(
+                        bitmap = listThumb!!.asImageBitmap(),
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else icon,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
             }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -2120,7 +2141,77 @@ private fun DriveGridCard(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
-            Row(
+            val ctx = LocalContext.current
+            val thumbBitmap by produceState<Bitmap?>(initialValue = null, item.id, item.localUri) {
+                value = loadDriveThumbnail(ctx, item)
+            }
+            if (!isSelected && thumbBitmap != null && (item.kind == DriveItemKind.IMAGE || item.kind == DriveItemKind.VIDEO)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(104.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(DarkSurfaceElevated)
+                ) {
+                    Image(
+                        bitmap = thumbBitmap!!.asImageBitmap(),
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (item.kind == DriveItemKind.VIDEO) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VideoFile,
+                                contentDescription = "Video",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                    ) {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.45f))
+                        ) {
+                            Icon(
+                                Icons.Rounded.MoreVert,
+                                contentDescription = "Options",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        ItemDropdownMenu(
+                            expanded = menuExpanded,
+                            showingTrash = showingTrash,
+                            isFolder = item.isFolder,
+                            isStarred = item.isStarred,
+                            onDismiss = { menuExpanded = false },
+                            onToggleStar = onToggleStar,
+                            onDownload = onDownload,
+                            onRename = onRename,
+                            onMove = onMove,
+                            onShare = onShare,
+                            onDelete = onDelete,
+                            onRestore = onRestore
+                        )
+                    }
+                }
+            } else Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -2306,12 +2397,59 @@ private fun iconForEntry(item: DriveEntry): Pair<ImageVector, Color> = when {
     else -> Icons.Rounded.InsertDriveFile to Color(0xFF90A4AE)
 }
 
+
+private object DriveThumbCache {
+    private val cache = LruCache<String, Bitmap>(64)
+    fun get(key: String): Bitmap? = cache.get(key)
+    fun put(key: String, bmp: Bitmap) { cache.put(key, bmp) }
+}
+
+private suspend fun loadDriveThumbnail(context: Context, item: DriveEntry): Bitmap? =
+    withContext(Dispatchers.IO) {
+        if (item.kind != DriveItemKind.IMAGE && item.kind != DriveItemKind.VIDEO) return@withContext null
+        val key = "${item.id}_${item.localUri.orEmpty()}"
+        DriveThumbCache.get(key)?.let { return@withContext it }
+        val uriStr = item.localUri ?: return@withContext null
+        val uri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return@withContext null
+        val bmp = runCatching {
+            when (item.kind) {
+                DriveItemKind.IMAGE -> {
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    context.contentResolver.openInputStream(uri)?.use {
+                        BitmapFactory.decodeStream(it, null, opts)
+                    }
+                    var sample = 1
+                    while (opts.outWidth / sample > 480 || opts.outHeight / sample > 480) {
+                        sample *= 2
+                    }
+                    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    context.contentResolver.openInputStream(uri)?.use {
+                        BitmapFactory.decodeStream(it, null, decodeOpts)
+                    }
+                }
+                DriveItemKind.VIDEO -> {
+                    val retriever = MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(context, uri)
+                        retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    } finally {
+                        runCatching { retriever.release() }
+                    }
+                }
+                else -> null
+            }
+        }.getOrNull()
+        if (bmp != null) DriveThumbCache.put(key, bmp)
+        bmp
+    }
+
 private fun openEntry(context: Context, item: DriveEntry) {
     // 1. Prefer direct in-app streaming via TeleDrive's ViewerActivity whenever cloudFileId is available
     val cloudId = item.cloudFileId
     if (!cloudId.isNullOrBlank()) {
         val intent = Intent(context, ViewerActivity::class.java).apply {
             putExtra("cloudId", cloudId)
+            setType(item.mimeType)
         }
         runCatching {
             context.startActivity(intent)
