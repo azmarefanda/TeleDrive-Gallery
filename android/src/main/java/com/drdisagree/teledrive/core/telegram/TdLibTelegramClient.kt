@@ -575,14 +575,21 @@ class TdLibTelegramClient(
                 }
             }
             val isCreator = member.status is TdApi.ChatMemberStatusCreator
-            val isAdmin = isCreator || member.status is TdApi.ChatMemberStatusAdministrator
+            val adminStatus = member.status as? TdApi.ChatMemberStatusAdministrator
+            val isAdmin = isCreator || adminStatus != null
+            val rights = adminStatus?.rights
             SharedMemberInfo(
                 userId = userId,
                 username = username,
                 displayName = displayName,
                 photoPath = photoPath,
                 isCreator = isCreator,
-                isAdmin = isAdmin
+                isAdmin = isAdmin,
+                canPostMessages = isCreator || (rights?.canPostMessages == true),
+                canEditMessages = isCreator || (rights?.canEditMessages == true),
+                canDeleteMessages = isCreator || (rights?.canDeleteMessages == true),
+                canInviteUsers = isCreator || (rights?.canInviteUsers == true),
+                canPromoteMembers = isCreator || (rights?.canPromoteMembers == true)
             )
         }
     }.getOrDefault(emptyList())
@@ -594,6 +601,55 @@ class TdLibTelegramClient(
                 chatId,
                 TdApi.MessageSenderUser(userId),
                 TdApi.ChatMemberStatusLeft()
+            )
+        )
+        Unit
+    }
+
+    override suspend fun banMember(chatId: Long, userId: Long): Result<Unit> = runCatching {
+        awaitAuthorized()
+        send(
+            TdApi.SetChatMemberStatus(
+                chatId,
+                TdApi.MessageSenderUser(userId),
+                TdApi.ChatMemberStatusBanned(0)
+            )
+        )
+        Unit
+    }
+
+    override suspend fun updateMemberRights(
+        chatId: Long,
+        userId: Long,
+        canPost: Boolean,
+        canEdit: Boolean,
+        canDelete: Boolean,
+        canInvite: Boolean,
+        canPromote: Boolean
+    ): Result<Unit> = runCatching {
+        awaitAuthorized()
+        val anyAdminRight = canPost || canEdit || canDelete || canInvite || canPromote
+        val newStatus: TdApi.ChatMemberStatus = if (anyAdminRight) {
+            val rights = TdApi.ChatAdministratorRights().apply {
+                canManageChat = true
+                canChangeInfo = canPromote
+                canPostMessages = canPost
+                canEditMessages = canEdit
+                canDeleteMessages = canDelete
+                canInviteUsers = canInvite
+                canRestrictMembers = canPromote
+                canPinMessages = canEdit
+                canPromoteMembers = canPromote
+            }
+            TdApi.ChatMemberStatusAdministrator("", true, rights)
+        } else {
+            TdApi.ChatMemberStatusMember()
+        }
+        send(
+            TdApi.SetChatMemberStatus(
+                chatId,
+                TdApi.MessageSenderUser(userId),
+                newStatus
             )
         )
         Unit

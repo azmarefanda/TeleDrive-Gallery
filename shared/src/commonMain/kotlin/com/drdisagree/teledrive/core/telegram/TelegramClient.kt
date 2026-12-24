@@ -168,6 +168,22 @@ interface TelegramClient {
     /** Removes (kicks) a member from a shared channel. */
     suspend fun removeMember(chatId: Long, userId: Long): Result<Unit> =
         Result.failure(UnsupportedOperationException("Removing members is not supported on this platform"))
+
+    /** Bans a member from a shared channel so they cannot rejoin even with an invite link. */
+    suspend fun banMember(chatId: Long, userId: Long): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Banning members is not supported on this platform"))
+
+    /** Updates a member's real Telegram channel rights (upload/edit/delete/invite/promote). */
+    suspend fun updateMemberRights(
+        chatId: Long,
+        userId: Long,
+        canPost: Boolean,
+        canEdit: Boolean,
+        canDelete: Boolean,
+        canInvite: Boolean,
+        canPromote: Boolean
+    ): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Updating member rights is not supported on this platform"))
 }
 
 data class SharedMemberInfo(
@@ -176,5 +192,10 @@ data class SharedMemberInfo(
     val displayName: String,
     val photoPath: String? = null,
     val isCreator: Boolean = false,
-    val isAdmin: Boolean = false
+    val isAdmin: Boolean = false,
+    val canPostMessages: Boolean = false,
+    val canEditMessages: Boolean = false,
+    val canDeleteMessages: Boolean = false,
+    val canInviteUsers: Boolean = false,
+    val canPromoteMembers: Boolean = false
 )

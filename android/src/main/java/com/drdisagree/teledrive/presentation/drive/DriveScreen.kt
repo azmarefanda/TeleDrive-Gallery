@@ -1975,6 +1975,8 @@ fun DriveScreen(
         var membersList by remember(folder.id, targetChatId) { mutableStateOf<List<SharedMemberInfo>>(emptyList()) }
         var isLoadingMembers by remember(folder.id, targetChatId) { mutableStateOf(true) }
         var kickConfirmTarget by remember(folder.id) { mutableStateOf<SharedMemberInfo?>(null) }
+        var banConfirmTarget by remember(folder.id) { mutableStateOf<SharedMemberInfo?>(null) }
+        var editRightsTarget by remember(folder.id) { mutableStateOf<SharedMemberInfo?>(null) }
 
         LaunchedEffect(folder.id, targetChatId) {
             isLoadingMembers = true
@@ -2163,46 +2165,15 @@ fun DriveScreen(
                                                     modifier = Modifier.border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
                                                 ) {
                                                     DropdownMenuItem(
-                                                        text = { Text("Can Edit") },
+                                                        text = { Text("Edit admin rights") },
                                                         colors = darkMenuItemColors(),
                                                         onClick = {
                                                             roleMenuOpen = false
-                                                            persist(entries.map {
-                                                                if (it.id == folder.id) {
-                                                                    it.copy(memberRoles = it.memberRoles + (member.userId to "EDITOR"))
-                                                                } else it
-                                                            })
-                                                            Toast.makeText(context, "Set to Can Edit", Toast.LENGTH_SHORT).show()
+                                                            editRightsTarget = member
                                                         }
                                                     )
                                                     DropdownMenuItem(
-                                                        text = { Text("View Only") },
-                                                        colors = darkMenuItemColors(),
-                                                        onClick = {
-                                                            roleMenuOpen = false
-                                                            persist(entries.map {
-                                                                if (it.id == folder.id) {
-                                                                    it.copy(memberRoles = it.memberRoles + (member.userId to "VIEWER"))
-                                                                } else it
-                                                            })
-                                                            Toast.makeText(context, "Set to View Only", Toast.LENGTH_SHORT).show()
-                                                        }
-                                                    )
-                                                    DropdownMenuItem(
-                                                        text = { Text("Make Admin") },
-                                                        colors = darkMenuItemColors(),
-                                                        onClick = {
-                                                            roleMenuOpen = false
-                                                            persist(entries.map {
-                                                                if (it.id == folder.id) {
-                                                                    it.copy(memberRoles = it.memberRoles + (member.userId to "ADMIN"))
-                                                                } else it
-                                                            })
-                                                            Toast.makeText(context, "Promoted to Admin", Toast.LENGTH_SHORT).show()
-                                                        }
-                                                    )
-                                                    DropdownMenuItem(
-                                                        text = { Text("Kick / Remove", color = DarkDanger) },
+                                                        text = { Text("Remove from folder", color = DarkDanger) },
                                                         colors = darkMenuItemColors(),
                                                         onClick = {
                                                             roleMenuOpen = false
@@ -2233,6 +2204,195 @@ fun DriveScreen(
                 }
             }
         )
+        editRightsTarget?.let { target ->
+            val targetLabel = if (!target.username.isNullOrBlank()) "@${target.username}" else target.displayName
+            var canPost by remember(target.userId) { mutableStateOf(target.canPostMessages) }
+            var canEdit by remember(target.userId) { mutableStateOf(target.canEditMessages) }
+            var canDelete by remember(target.userId) { mutableStateOf(target.canDeleteMessages) }
+            var canInvite by remember(target.userId) { mutableStateOf(target.canInviteUsers) }
+            var canPromote by remember(target.userId) { mutableStateOf(target.canPromoteMembers) }
+            var isSaving by remember(target.userId) { mutableStateOf(false) }
+
+            AlertDialog(
+                onDismissRequest = { if (!isSaving) editRightsTarget = null },
+                containerColor = DarkDialog,
+                titleContentColor = DarkTextPrimary,
+                textContentColor = DarkTextSecondary,
+                shape = RoundedCornerShape(24.dp),
+                title = {
+                    Text(
+                        "Edit admin rights",
+                        color = DarkTextPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(targetLabel, color = DarkAccent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            TextButton(onClick = {
+                                canPost = false; canEdit = false; canDelete = false; canInvite = false; canPromote = false
+                            }) { Text("View only", fontSize = 11.sp, color = DarkTextSecondary) }
+                            TextButton(onClick = {
+                                canPost = true; canEdit = true; canDelete = false; canInvite = false; canPromote = false
+                            }) { Text("Can edit", fontSize = 11.sp, color = DarkSuccess) }
+                            TextButton(onClick = {
+                                canPost = true; canEdit = true; canDelete = true; canInvite = true; canPromote = false
+                            }) { Text("Admin", fontSize = 11.sp, color = DarkSharedTint) }
+                        }
+                        @Composable
+                        fun RightRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(label, color = DarkTextPrimary, fontSize = 13.sp)
+                                Switch(checked = checked, onCheckedChange = onChange)
+                            }
+                        }
+                        RightRow("Upload / Post files", canPost) { canPost = it }
+                        RightRow("Edit files", canEdit) { canEdit = it }
+                        RightRow("Delete files", canDelete) { canDelete = it }
+                        RightRow("Invite people", canInvite) { canInvite = it }
+                        RightRow("Manage admins", canPromote) { canPromote = it }
+                        Spacer(Modifier.height(4.dp))
+                        TextButton(
+                            onClick = {
+                                editRightsTarget = null
+                                banConfirmTarget = target
+                            }
+                        ) {
+                            Text("Ban from folder", color = DarkDanger, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(enabled = !isSaving, onClick = { editRightsTarget = null }) {
+                        Text("Cancel", color = DarkTextSecondary)
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !isSaving,
+                        shape = RoundedCornerShape(14.dp),
+                        onClick = {
+                            isSaving = true
+                            scope.launch {
+                                val chId = targetChatId
+                                val res = if (chId != null && telegramClient != null) {
+                                    telegramClient.updateMemberRights(
+                                        chatId = chId,
+                                        userId = target.userId,
+                                        canPost = canPost,
+                                        canEdit = canEdit,
+                                        canDelete = canDelete,
+                                        canInvite = canInvite,
+                                        canPromote = canPromote
+                                    )
+                                } else {
+                                    Result.failure(IllegalStateException("Shared channel not available"))
+                                }
+                                isSaving = false
+                                if (res.isSuccess) {
+                                    val newRole = when {
+                                        canInvite || canPromote -> "ADMIN"
+                                        canPost || canEdit || canDelete -> "EDITOR"
+                                        else -> "VIEWER"
+                                    }
+                                    membersList = membersList.map {
+                                        if (it.userId == target.userId) {
+                                            it.copy(
+                                                isAdmin = (canPost || canEdit || canDelete || canInvite || canPromote),
+                                                canPostMessages = canPost,
+                                                canEditMessages = canEdit,
+                                                canDeleteMessages = canDelete,
+                                                canInviteUsers = canInvite,
+                                                canPromoteMembers = canPromote
+                                            )
+                                        } else it
+                                    }
+                                    persist(entries.map {
+                                        if (it.id == folder.id) {
+                                            it.copy(memberRoles = it.memberRoles + (target.userId to newRole))
+                                        } else it
+                                    })
+                                    editRightsTarget = null
+                                    Toast.makeText(context, "Updated rights for $targetLabel", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val msg = res.exceptionOrNull()?.message ?: "Permission denied by Telegram"
+                                    Toast.makeText(context, "Failed: $msg", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    ) {
+                        Text(if (isSaving) "Saving..." else "Save")
+                    }
+                }
+            )
+        }
+
+        banConfirmTarget?.let { target ->
+            val targetLabel = if (!target.username.isNullOrBlank()) "@${target.username}" else target.displayName
+            AlertDialog(
+                onDismissRequest = { banConfirmTarget = null },
+                containerColor = DarkDialog,
+                titleContentColor = DarkTextPrimary,
+                textContentColor = DarkTextSecondary,
+                shape = RoundedCornerShape(24.dp),
+                title = { Text("Ban member?", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+                text = {
+                    Text(
+                        "$targetLabel will be banned from \"${folder.name}\" and cannot rejoin even with an invite link unless re-added by an admin or owner.",
+                        color = DarkTextSecondary,
+                        fontSize = 13.sp
+                    )
+                },
+                dismissButton = {
+                    TextButton(onClick = { banConfirmTarget = null }) {
+                        Text("Cancel", color = DarkTextSecondary)
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkDanger, contentColor = Color.White),
+                        shape = RoundedCornerShape(14.dp),
+                        onClick = {
+                            banConfirmTarget = null
+                            scope.launch {
+                                val chId = targetChatId
+                                val banned = if (chId != null && telegramClient != null) {
+                                    telegramClient.banMember(chId, target.userId)
+                                } else {
+                                    Result.failure(IllegalStateException("Shared channel not available"))
+                                }
+                                if (banned.isSuccess) {
+                                    membersList = membersList.filterNot { it.userId == target.userId }
+                                    persist(entries.map {
+                                        if (it.id == folder.id) {
+                                            it.copy(
+                                                sharedMemberIds = it.sharedMemberIds - target.userId,
+                                                memberRoles = it.memberRoles - target.userId
+                                            )
+                                        } else it
+                                    })
+                                    Toast.makeText(context, "Banned $targetLabel", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val msg = banned.exceptionOrNull()?.message ?: "Permission denied by Telegram"
+                                    Toast.makeText(context, "Could not ban: $msg", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    ) {
+                        Text("Ban")
+                    }
+                }
+            )
+        }
+
         kickConfirmTarget?.let { target ->
             val targetLabel = if (!target.username.isNullOrBlank()) "@${target.username}" else target.displayName
             AlertDialog(
