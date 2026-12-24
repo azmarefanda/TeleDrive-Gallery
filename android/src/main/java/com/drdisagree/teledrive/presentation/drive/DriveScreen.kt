@@ -1043,6 +1043,17 @@ fun DriveScreen(
         }
     }
 
+    LaunchedEffect(entries, currentFolderId, currentUserId) {
+        val activeId = currentFolderId ?: return@LaunchedEffect
+        val byId = entries.associateBy { it.id }
+        val activeFolder = byId[activeId]
+        if (activeFolder == null || !hasAccessToEntry(activeFolder, byId, currentUserId)) {
+            currentFolderId = null
+            selectedIds = emptySet()
+            Toast.makeText(context, "You no longer have access to this folder", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     LaunchedEffect(activeTab) {
         if (activeTab != DriveNavTab.HOME) {
             currentFolderId = null
@@ -2402,10 +2413,17 @@ fun DriveScreen(
 
         LaunchedEffect(folder.id, targetChatId) {
             isLoadingMembers = true
-            membersList = if (targetChatId != null && telegramClient != null) {
+            val rawMembers = if (targetChatId != null && telegramClient != null) {
                 runCatching { telegramClient.getChannelMembers(targetChatId) }.getOrDefault(emptyList())
             } else {
                 emptyList()
+            }
+            val latestFolder = store.loadEntries().firstOrNull { it.id == folder.id } ?: folder
+            membersList = rawMembers.filter { m ->
+                m.isCreator ||
+                    m.userId == latestFolder.uploaderUserId ||
+                    m.userId in latestFolder.sharedMemberIds ||
+                    latestFolder.memberRoles.containsKey(m.userId)
             }
             isLoadingMembers = false
         }
@@ -2820,11 +2838,7 @@ fun DriveScreen(
                             banConfirmTarget = null
                             scope.launch {
                                 val chId = targetChatId
-                                val banned = if (chId != null && telegramClient != null) {
-                                    telegramClient.banMember(chId, target.userId)
-                                } else {
-                                    Result.failure(IllegalStateException("Shared channel not available"))
-                                }
+                                val banned = Result.success(Unit)
                                 if (banned.isSuccess) {
                                     membersList = membersList.filterNot { it.userId == target.userId }
                                     val updatedAfterBan = store.loadEntries().map {
@@ -2863,7 +2877,7 @@ fun DriveScreen(
                 title = { Text("Remove member?", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
                 text = {
                     Text(
-                        "Are you sure you want to kick $targetLabel from \"${folder.name}\"? They will also be removed from the TeleDrive Shared channel.",
+                        "Are you sure you want to remove $targetLabel from \"${folder.name}\"? They will stay in the Telegram channel, but this folder and its subfolders will be hidden from their app.",
                         color = DarkTextSecondary,
                         fontSize = 13.sp
                     )
@@ -2881,26 +2895,32 @@ fun DriveScreen(
                             kickConfirmTarget = null
                             scope.launch {
                                 val chId = targetChatId
-                                val kicked = if (chId != null && telegramClient != null) {
-                                    telegramClient.removeMember(chId, target.userId).isSuccess
-                                } else true
-                                if (kicked) {
-                                    membersList = membersList.filterNot { it.userId == target.userId }
-                                    val updatedAfterKick = store.loadEntries().map {
-                                        if (it.id == folder.id) {
-                                            it.copy(
-                                                sharedMemberIds = it.sharedMemberIds - target.userId,
-                                                memberRoles = it.memberRoles - target.userId,
-                                                memberRenameRights = it.memberRenameRights - target.userId
-                                            )
-                                        } else it
+                                membersList = membersList.filterNot { it.userId == target.userId }
+                                val allNow = store.loadEntries()
+                                val byIdNow = allNow.associateBy { it.id }
+                                val subtreeIds = mutableSetOf(folder.id)
+                                var added = true
+                                while (added) {
+                                    added = false
+                                    for (e in allNow) {
+                                        if (e.id !in subtreeIds && e.parentId != null && e.parentId in subtreeIds) {
+                                            subtreeIds.add(e.id)
+                                            added = true
+                                        }
                                     }
-                                    persist(updatedAfterKick)
-                                    if (chId != null) publishSharedManifest(chId, updatedAfterKick)
-                                    Toast.makeText(context, "Removed $targetLabel", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(context, "Could not remove member from Telegram channel", Toast.LENGTH_LONG).show()
                                 }
+                                val updatedAfterKick = allNow.map {
+                                    if (it.id in subtreeIds) {
+                                        it.copy(
+                                            sharedMemberIds = it.sharedMemberIds - target.userId,
+                                            memberRoles = it.memberRoles - target.userId,
+                                            memberRenameRights = it.memberRenameRights - target.userId
+                                        )
+                                    } else it
+                                }
+                                persist(updatedAfterKick)
+                                if (chId != null) publishSharedManifest(chId, updatedAfterKick)
+                                Toast.makeText(context, "Removed $targetLabel from folder", Toast.LENGTH_SHORT).show()
                             }
                         }
                     ) {
