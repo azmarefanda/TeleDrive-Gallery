@@ -222,21 +222,32 @@ fun DriveScreen(
         runCatching { GlobalContext.getOrNull()?.get<TelegramClient>() }.getOrNull()
     }
 
-    // Observe real TeleDrive transfer progress
-    val activeTransferCount by remember(transferRepo) {
-        transferRepo?.observeActiveCount() ?: emptyFlow()
-    }.collectAsState(initial = 0)
-    val activeTransfers by remember(transferRepo) {
-        transferRepo?.observeSection(TransferSection.ACTIVE, 30) ?: emptyFlow()
+    var entries by remember { mutableStateOf(store.loadEntries()) }
+    val driveCloudFileIds = remember(entries) {
+        entries.mapNotNull { it.cloudFileId }.toHashSet()
+    }
+
+    // Observe real TeleDrive transfer progress, filtered to Drive mode uploads ONLY
+    val rawActiveTransfers by remember(transferRepo) {
+        transferRepo?.observeSection(TransferSection.ACTIVE, 100) ?: emptyFlow()
     }.collectAsState(initial = emptyList())
-    val failedTransfers by remember(transferRepo) {
-        transferRepo?.observeSection(TransferSection.FAILED, 20) ?: emptyFlow()
+    val rawFailedTransfers by remember(transferRepo) {
+        transferRepo?.observeSection(TransferSection.FAILED, 100) ?: emptyFlow()
     }.collectAsState(initial = emptyList())
-    val completedTransfers by remember(transferRepo) {
-        transferRepo?.observeSection(TransferSection.COMPLETED, 20) ?: emptyFlow()
+    val rawCompletedTransfers by remember(transferRepo) {
+        transferRepo?.observeSection(TransferSection.COMPLETED, 100) ?: emptyFlow()
     }.collectAsState(initial = emptyList())
 
-    var entries by remember { mutableStateOf(store.loadEntries()) }
+    val activeTransfers = remember(rawActiveTransfers, driveCloudFileIds) {
+        rawActiveTransfers.filter { it.fileId != null && it.fileId in driveCloudFileIds }
+    }
+    val failedTransfers = remember(rawFailedTransfers, driveCloudFileIds) {
+        rawFailedTransfers.filter { it.fileId != null && it.fileId in driveCloudFileIds }
+    }
+    val completedTransfers = remember(rawCompletedTransfers, driveCloudFileIds) {
+        rawCompletedTransfers.filter { it.fileId != null && it.fileId in driveCloudFileIds }
+    }
+    val activeTransferCount = activeTransfers.size
     var currentFolderId by remember { mutableStateOf<String?>(null) }
     var activeTab by remember { mutableStateOf(DriveNavTab.HOME) }
     var searchQuery by remember { mutableStateOf("") }
@@ -2829,8 +2840,13 @@ private fun TransferProgressRow(
                 modifier = Modifier.weight(1f)
             )
             if (isFailed) {
-                IconButton(onClick = onRetry, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Retry", tint = DarkAccent, modifier = Modifier.size(18.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onRetry, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Retry", tint = DarkAccent, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onCancel, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Remove", tint = DarkTextSecondary, modifier = Modifier.size(16.dp))
+                    }
                 }
             } else if (!isDone) {
                 IconButton(onClick = onCancel, modifier = Modifier.size(28.dp)) {
