@@ -367,13 +367,13 @@ fun DriveScreen(
                         // Step 2: Enqueue real cloud upload to Telegram via TransferRepository
                         val enqueueResult = transferRepo.enqueueUpload(cloudFile.id)
                         val isQueued = enqueueResult is AppResult.Success
-                        val alreadyBackedUp = cloudFile.telegramMessageId != null
+                        val alreadyBackedUp = cloudFile.hasRemoteCopy
                         persist(
                             entries.map {
                                 if (it.id == item.id) {
                                     it.copy(
                                         cloudFileId = cloudFile.id,
-                                        telegramMessageId = cloudFile.telegramMessageId,
+                                        telegramMessageId = cloudFile.messageId,
                                         isUploading = isQueued && !alreadyBackedUp,
                                         isCloudSynced = alreadyBackedUp
                                     )
