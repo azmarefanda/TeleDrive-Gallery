@@ -288,12 +288,20 @@ class ViewerActivity : Activity() {
             bottomBar.addView(btn, LinearLayout.LayoutParams(0, dp(52), 1f))
         }
         barButton(R.drawable.ic_g_share, "Share") { withUri { uri, type -> share(this, uri, type.startsWith("video")) } }
-        barButton(R.drawable.ic_g_edit, "Edit") {
-            if (local != null) {
-                startActivity(Intent(this, EditActivity::class.java).setData(local))
-            } else {
-                withUri { uri, _ ->
-                    startActivity(Intent(this, EditActivity::class.java).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        if (!isAudioOnly) {
+            val mimeLower = (intent.type ?: local?.let(contentResolver::getType)).orEmpty().lowercase()
+            val nameLower = (intent.getStringExtra("fileName") ?: local?.lastPathSegment.orEmpty()).lowercase()
+            val isEditableMedia = mimeLower.startsWith("image/") || mimeLower.startsWith("video/") ||
+                listOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp4", ".mov", ".mkv", ".webm", ".avi").any { nameLower.endsWith(it) }
+            if (isEditableMedia) {
+                barButton(R.drawable.ic_g_edit, "Edit") {
+                    if (local != null) {
+                        startActivity(Intent(this, EditActivity::class.java).setData(local))
+                    } else {
+                        withUri { uri, _ ->
+                            startActivity(Intent(this, EditActivity::class.java).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                        }
+                    }
                 }
             }
         }
@@ -577,22 +585,53 @@ class ViewerActivity : Activity() {
         }
         artBox.addView(artImage, FrameLayout.LayoutParams(-1, -1))
 
-        // Subtle "Cover" badge in top-right to hint it's customizable
-        val coverBadge = TextView(this).apply {
-            text = "1:1"
-            setTextColor(android.graphics.Color.parseColor("#A1A1AA"))
+        // Format badge (MP3 / M4A / FLAC / etc.) in top-left
+        val extBadge = displayTitle.substringAfterLast('.', "AUDIO").uppercase().take(5)
+        val formatChip = TextView(this).apply {
+            text = extBadge
+            setTextColor(android.graphics.Color.parseColor("#E5E5EA"))
             textSize = 10f
+            setTypeface(null, android.graphics.Typeface.BOLD)
             setPadding(dp(8), dp(3), dp(8), dp(3))
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = dp(10).toFloat()
-                setColor(android.graphics.Color.parseColor("#99000000"))
+                setColor(android.graphics.Color.parseColor("#AA09090B"))
             }
         }
-        artBox.addView(coverBadge, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
-            topMargin = dp(8)
-            rightMargin = dp(8)
+        artBox.addView(formatChip, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+            topMargin = dp(10)
+            leftMargin = dp(10)
         })
-        card.addView(artBox, LinearLayout.LayoutParams(dp(208), dp(208)).apply { bottomMargin = dp(20) })
+
+        // Interactive "Change Cover" pill in bottom-right of artwork
+        val coverBtn = TextView(this).apply {
+            text = "Change Cover"
+            setTextColor(android.graphics.Color.parseColor("#F5F5F7"))
+            textSize = 10f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(android.graphics.Color.parseColor("#CC141418"))
+                setStroke(dp(1), android.graphics.Color.parseColor("#44FFFFFF"))
+            }
+            setOnClickListener {
+                haptic(it)
+                val pickIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "image/gif", "video/*"))
+                }
+                runCatching { startActivityForResult(pickIntent, 9912) }
+                    .onFailure { toast("Cannot open media picker") }
+            }
+        }
+        artBox.setOnClickListener { coverBtn.performClick() }
+        artBox.addView(coverBtn, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
+            bottomMargin = dp(10)
+            rightMargin = dp(10)
+        })
+        card.addView(artBox, LinearLayout.LayoutParams(dp(220), dp(220)).apply { bottomMargin = dp(18) })
 
         val titleView = TextView(this).apply {
             text = displayTitle
@@ -606,12 +645,33 @@ class ViewerActivity : Activity() {
         card.addView(titleView, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
 
         val subView = TextView(this).apply {
-            text = "TeleDrive Audio"
+            text = "TeleDrive Audio · $extBadge"
             setTextColor(android.graphics.Color.parseColor("#8E8E98"))
             textSize = 12f
             gravity = Gravity.CENTER
         }
-        card.addView(subView, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) })
+        card.addView(subView, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+
+        // Subtle monochrome waveform bar row
+        val waveRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val waveHeights = listOf(8, 14, 22, 12, 26, 18, 30, 16, 24, 10, 20, 28, 14, 18, 10, 22, 16, 8)
+        val waveBars = waveHeights.map { hDp ->
+            View(this).apply {
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(2).toFloat()
+                    setColor(android.graphics.Color.parseColor("#3A3A44"))
+                }
+            }.also { bar ->
+                waveRow.addView(bar, LinearLayout.LayoutParams(dp(3), dp(hDp)).apply {
+                    leftMargin = dp(3)
+                    rightMargin = dp(3)
+                })
+            }
+        }
+        card.addView(waveRow, LinearLayout.LayoutParams(-1, dp(32)).apply { bottomMargin = dp(12) })
 
         // Monochrome SeekBar
         val audioSeek = SeekBar(this).apply {
@@ -830,6 +890,13 @@ class ViewerActivity : Activity() {
                     totTime.text = time(videoView.duration)
                     if (!draggingAudio) audioSeek.progress = videoView.currentPosition
                     curTime.text = time(videoView.currentPosition)
+                    val progressRatio = videoView.currentPosition.toFloat() / videoView.duration.coerceAtLeast(1).toFloat()
+                    val activeCount = (progressRatio * waveBars.size).toInt()
+                    waveBars.forEachIndexed { idx, bar ->
+                        (bar.background as? android.graphics.drawable.GradientDrawable)?.setColor(
+                            android.graphics.Color.parseColor(if (idx <= activeCount) "#E5E5EA" else "#2E2E36")
+                        )
+                    }
                 }
                 delay(250)
             }
