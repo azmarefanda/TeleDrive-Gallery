@@ -138,6 +138,7 @@ import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.domain.model.TransferSection
 import com.drdisagree.teledrive.domain.model.TransferTask
 import com.drdisagree.teledrive.domain.repository.FileRepository
+import com.drdisagree.teledrive.core.telegram.SharedMemberInfo
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramUploadEvent
 import com.drdisagree.teledrive.domain.repository.TransferRepository
@@ -243,6 +244,11 @@ fun DriveScreen(
     var sortAscending by remember { mutableStateOf(true) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showTransfersDialog by remember { mutableStateOf(false) }
+    var showHeaderMenu by remember { mutableStateOf(false) }
+    var showMembersDialog by remember { mutableStateOf(false) }
+    var showDriveSettingsDialog by remember { mutableStateOf(false) }
+    var showStorageInfoDialog by remember { mutableStateOf(false) }
+    val mirroringIds = remember { mutableStateListOf<String>() }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var showCreateFolderDialog by remember { mutableStateOf(false) }
@@ -282,9 +288,18 @@ fun DriveScreen(
         if (trackedCloudFiles.isEmpty()) return@LaunchedEffect
         val byId = trackedCloudFiles.associateBy { it.id }
         var changed = false
+        val toMirror = mutableListOf<Triple<DriveEntry, Long, String>>()
+        val sharedChId = store.sharedChannelId()
         val updated = entries.map { item ->
             val cf = item.cloudFileId?.let { byId[it] } ?: return@map item
             val synced = cf.hasRemoteCopy
+            val remoteFileId = cf.remoteFileId
+            if (synced && !item.mirroredToShared && item.channelType == DriveChannelType.SHARED && remoteFileId != null && item.id !in mirroringIds) {
+                val targetChat = item.sharedChatId ?: sharedChId.takeIf { it != 0L }
+                if (targetChat != null && targetChat != cf.chatId) {
+                    toMirror.add(Triple(item, targetChat, remoteFileId))
+                }
+            }
             if (synced != item.isCloudSynced || cf.messageId != item.telegramMessageId || (synced && item.isUploading)) {
                 changed = true
                 item.copy(
@@ -297,6 +312,35 @@ fun DriveScreen(
             }
         }
         if (changed) persist(updated)
+
+        if (toMirror.isNotEmpty() && telegramClient != null) {
+            toMirror.forEach { (item, targetChatId, remoteId) ->
+                mirroringIds.add(item.id)
+                scope.launch {
+                    val copied = runCatching {
+                        val folderName = entries.firstOrNull { it.id == item.parentId }?.name ?: "Shared"
+                        telegramClient.copyDocument(
+                            chatId = targetChatId,
+                            remoteFileId = remoteId,
+                            fileName = item.name,
+                            mimeType = item.mimeType,
+                            caption = "Shared • $folderName\n${item.name}"
+                        )
+                    }.getOrNull()
+                    if (copied != null) {
+                        persist(entries.map {
+                            if (it.id == item.id) {
+                                it.copy(
+                                    sharedChatId = targetChatId,
+                                    mirroredToShared = true
+                                )
+                            } else it
+                        })
+                    }
+                    mirroringIds.remove(item.id)
+                }
+            }
+        }
     }
 
     // Keep cloud sync icon accurate based on real completedTransfers from TransferRepository
@@ -659,6 +703,90 @@ fun DriveScreen(
                             }
                         }
                     }
+
+                    // Top-right 3-dot menu button
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(DarkSurface)
+                                .border(1.dp, DarkBorder, CircleShape)
+                                .clickable {
+                                    DriveHaptics.tap(view)
+                                    showHeaderMenu = true
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "More options",
+                                tint = DarkTextPrimary,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showHeaderMenu,
+                            onDismissRequest = { showHeaderMenu = false },
+                            containerColor = DarkDialog,
+                            modifier = Modifier.border(1.dp, DarkBorder, RoundedCornerShape(16.dp))
+                        ) {
+                            if (currentFolder?.isShared == true && !showingTrash) {
+                                DropdownMenuItem(
+                                    text = { Text("Members") },
+                                    leadingIcon = { Icon(Icons.Rounded.People, contentDescription = null) },
+                                    colors = darkMenuItemColors(),
+                                    onClick = {
+                                        DriveHaptics.tap(view)
+                                        showHeaderMenu = false
+                                        showMembersDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Add / Manage People") },
+                                    leadingIcon = { Icon(Icons.Rounded.PersonAdd, contentDescription = null) },
+                                    colors = darkMenuItemColors(),
+                                    onClick = {
+                                        DriveHaptics.tap(view)
+                                        showHeaderMenu = false
+                                        shareTarget = currentFolder
+                                    }
+                                )
+                            }
+                            if (visibleItems.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text("Select All") },
+                                    leadingIcon = { Icon(Icons.Rounded.CheckCircle, contentDescription = null) },
+                                    colors = darkMenuItemColors(),
+                                    onClick = {
+                                        DriveHaptics.tap(view)
+                                        showHeaderMenu = false
+                                        selectedIds = visibleItems.map { it.id }.toSet()
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Storage Info") },
+                                leadingIcon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
+                                colors = darkMenuItemColors(),
+                                onClick = {
+                                    DriveHaptics.tap(view)
+                                    showHeaderMenu = false
+                                    showStorageInfoDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Settings") },
+                                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                colors = darkMenuItemColors(),
+                                onClick = {
+                                    DriveHaptics.tap(view)
+                                    showHeaderMenu = false
+                                    showDriveSettingsDialog = true
+                                }
+                            )
+                        }
+                    }
                 }
 
                 // Breadcrumb path when inside a folder
@@ -927,21 +1055,7 @@ fun DriveScreen(
                                 uploadLauncher.launch(arrayOf("*/*"))
                             }
                         )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (activeTransferCount > 0) "Uploads ($activeTransferCount active)"
-                                    else "Uploads"
-                                )
-                            },
-                            leadingIcon = { Icon(Icons.Rounded.CloudUpload, contentDescription = null) },
-                            colors = darkMenuItemColors(),
-                            onClick = {
-                                DriveHaptics.tap(view)
-                                showFabMenu = false
-                                showTransfersDialog = true
-                            }
-                        )
+
                     }
                 }
             }
@@ -1687,6 +1801,245 @@ fun DriveScreen(
                     onClick = { moveTarget = null },
                     colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
                 ) { Text("Close") }
+            }
+        )
+    }
+
+    // Dialog: Joined Members (Circular PP + @username)
+    if (showMembersDialog && currentFolder != null) {
+        val folder = currentFolder
+        val targetChatId = folder.sharedChatId ?: store.sharedChannelId().takeIf { it != 0L }
+        var membersList by remember(folder.id, targetChatId) { mutableStateOf<List<SharedMemberInfo>>(emptyList()) }
+        var isLoadingMembers by remember(folder.id, targetChatId) { mutableStateOf(true) }
+
+        LaunchedEffect(folder.id, targetChatId) {
+            isLoadingMembers = true
+            membersList = if (targetChatId != null && telegramClient != null) {
+                runCatching { telegramClient.getChannelMembers(targetChatId) }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            isLoadingMembers = false
+        }
+
+        AlertDialog(
+            onDismissRequest = { showMembersDialog = false },
+            containerColor = DarkDialog,
+            titleContentColor = DarkTextPrimary,
+            textContentColor = DarkTextSecondary,
+            shape = RoundedCornerShape(26.dp),
+            title = {
+                Text(
+                    "Members • ${folder.name}",
+                    color = DarkTextPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    when {
+                        isLoadingMembers -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    color = DarkAccent,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text("Loading members...", color = DarkTextSecondary, fontSize = 13.sp)
+                            }
+                        }
+                        membersList.isEmpty() -> {
+                            Text(
+                                "No members found yet. Invite someone via Add / Manage People.",
+                                color = DarkTextSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                        else -> {
+                            membersList.forEach { member ->
+                                val avatarBmp = remember(member.photoPath) {
+                                    member.photoPath?.let { p ->
+                                        runCatching { BitmapFactory.decodeFile(p) }.getOrNull()
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(DarkSurfaceElevated)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(DarkAccent.copy(alpha = 0.22f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (avatarBmp != null) {
+                                            Image(
+                                                bitmap = avatarBmp.asImageBitmap(),
+                                                contentDescription = member.displayName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                            )
+                                        } else {
+                                            Text(
+                                                text = member.displayName.take(1).uppercase(),
+                                                color = DarkAccent,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 16.sp
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (!member.username.isNullOrBlank()) "@${member.username}" else member.displayName,
+                                            color = DarkTextPrimary,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (!member.username.isNullOrBlank() && member.displayName != member.username) {
+                                            Text(
+                                                text = member.displayName,
+                                                color = DarkTextSecondary,
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMembersDialog = false }) {
+                    Text("Close", color = DarkAccent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showMembersDialog = false
+                    shareTarget = folder
+                }) {
+                    Text("Add People", color = DarkTextSecondary)
+                }
+            }
+        )
+    }
+
+    // Dialog: Storage Info
+    if (showStorageInfoDialog) {
+        val activeFiles = entries.filter { !it.isTrashed && !it.isFolder }
+        val activeFolders = entries.filter { !it.isTrashed && it.isFolder }
+        val sharedCount = activeFolders.count { it.isShared }
+        val syncedCount = activeFiles.count { it.isCloudSynced && it.cloudFileId != null }
+        val totalBytes = activeFiles.sumOf { it.sizeBytes }
+        AlertDialog(
+            onDismissRequest = { showStorageInfoDialog = false },
+            containerColor = DarkDialog,
+            titleContentColor = DarkTextPrimary,
+            textContentColor = DarkTextSecondary,
+            shape = RoundedCornerShape(26.dp),
+            title = { Text("Storage & Info", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Files: ${activeFiles.size} ($syncedCount synced to cloud)", color = DarkTextPrimary, fontSize = 14.sp)
+                    Text("Folders: ${activeFolders.size} ($sharedCount shared)", color = DarkTextPrimary, fontSize = 14.sp)
+                    Text("Total size: ${formatFileSize(totalBytes)}", color = DarkTextPrimary, fontSize = 14.sp)
+                    val sharedCh = store.sharedChannelId()
+                    Text(
+                        "Shared Channel: ${if (sharedCh != 0L) "Connected" else "Not created yet"}",
+                        color = DarkTextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showStorageInfoDialog = false },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White)
+                ) { Text("OK") }
+            }
+        )
+    }
+
+    // Dialog: Drive Settings
+    if (showDriveSettingsDialog) {
+        AlertDialog(
+            onDismissRequest = { showDriveSettingsDialog = false },
+            containerColor = DarkDialog,
+            titleContentColor = DarkTextPrimary,
+            textContentColor = DarkTextSecondary,
+            shape = RoundedCornerShape(26.dp),
+            title = { Text("Drive Settings", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(DarkSurfaceElevated)
+                            .clickable {
+                                val next = !isGridView
+                                isGridView = next
+                                store.setGridView(next)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text("Default Layout", color = DarkTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(if (isGridView) "Grid View" else "List View", color = DarkTextSecondary, fontSize = 12.sp)
+                        }
+                        Icon(
+                            imageVector = if (isGridView) Icons.Rounded.GridView else Icons.Rounded.ViewList,
+                            contentDescription = null,
+                            tint = DarkAccent
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(DarkSurfaceElevated)
+                            .clickable {
+                                val cacheDir = java.io.File(context.cacheDir, "drive_uploads")
+                                if (cacheDir.exists()) cacheDir.deleteRecursively()
+                                Toast.makeText(context, "Temporary upload cache cleared", Toast.LENGTH_SHORT).show()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text("Clear Temp Cache", color = DarkTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text("Free up local temporary upload files", color = DarkTextSecondary, fontSize = 12.sp)
+                        }
+                        Icon(Icons.Rounded.Delete, contentDescription = null, tint = DarkDanger)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showDriveSettingsDialog = false },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White)
+                ) { Text("Done") }
             }
         )
     }

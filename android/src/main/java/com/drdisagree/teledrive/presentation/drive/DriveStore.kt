@@ -59,6 +59,7 @@ class DriveStore(context: Context) {
                         isShared = obj.optBoolean("isShared", false),
                         sharedMemberIds = members,
                         sharedChatId = if (obj.isNull("sharedChatId")) null else obj.optLong("sharedChatId"),
+                        mirroredToShared = obj.optBoolean("mirroredToShared", false),
                         inviteLink = if (obj.isNull("inviteLink")) null else obj.optString("inviteLink"),
                         trashedAt = trashedAt,
                         originalParentId = if (obj.isNull("originalParentId")) null else obj.optString("originalParentId")
@@ -100,6 +101,7 @@ class DriveStore(context: Context) {
                 put("isShared", entry.isShared)
                 put("sharedMemberIds", members)
                 put("sharedChatId", entry.sharedChatId ?: JSONObject.NULL)
+                put("mirroredToShared", entry.mirroredToShared)
                 put("inviteLink", entry.inviteLink ?: JSONObject.NULL)
                 put("trashedAt", entry.trashedAt ?: JSONObject.NULL)
                 put("originalParentId", entry.originalParentId ?: JSONObject.NULL)

@@ -161,4 +161,14 @@ interface TelegramClient {
     /** Searches a Telegram @username and adds that user to a shared channel. */
     suspend fun addMemberByUsername(chatId: Long, username: String): Result<Long> =
         Result.failure(UnsupportedOperationException("Adding members is not supported on this platform"))
+
+    /** Lists members of a shared channel with their username and optional small profile photo path. */
+    suspend fun getChannelMembers(chatId: Long): List<SharedMemberInfo> = emptyList()
 }
+
+data class SharedMemberInfo(
+    val userId: Long,
+    val username: String?,
+    val displayName: String,
+    val photoPath: String? = null
+)

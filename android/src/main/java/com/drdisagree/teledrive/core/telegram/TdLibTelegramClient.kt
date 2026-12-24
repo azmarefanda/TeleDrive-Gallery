@@ -542,6 +542,47 @@ class TdLibTelegramClient(
         userId
     }
 
+    override suspend fun getChannelMembers(chatId: Long): List<SharedMemberInfo> = runCatching {
+        awaitAuthorized()
+        val chat = send(TdApi.GetChat(chatId))
+        val supergroupType = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching emptyList()
+        val members = send(
+            TdApi.GetSupergroupMembers(
+                supergroupType.supergroupId,
+                TdApi.SupergroupMembersFilterRecent(),
+                0,
+                50
+            )
+        )
+        members.members.mapNotNull { member ->
+            val userId = (member.memberId as? TdApi.MessageSenderUser)?.userId ?: return@mapNotNull null
+            val user = runCatching { send(TdApi.GetUser(userId)) }.getOrNull() ?: return@mapNotNull null
+            val displayName = listOfNotNull(
+                user.firstName.takeIf { it.isNotBlank() },
+                user.lastName.takeIf { it.isNotBlank() }
+            ).joinToString(" ").ifBlank { "Telegram User" }
+            val username = user.usernames?.activeUsernames?.firstOrNull()
+                ?.takeIf { it.isNotBlank() }
+            val smallPhoto = user.profilePhoto?.small
+            val photoPath = smallPhoto?.let { file ->
+                if (file.local?.isDownloadingCompleted == true && !file.local.path.isNullOrBlank()) {
+                    file.local.path
+                } else {
+                    runCatching {
+                        val downloaded = send(TdApi.DownloadFile(file.id, PHOTO_PRIORITY, 0, 0, true))
+                        downloaded.local?.path?.takeIf { it.isNotBlank() }
+                    }.getOrNull()
+                }
+            }
+            SharedMemberInfo(
+                userId = userId,
+                username = username,
+                displayName = displayName,
+                photoPath = photoPath
+            )
+        }
+    }.getOrDefault(emptyList())
+
     override suspend fun createStorageChannel(label: String): StorageChannel {
         awaitAuthorized()
         val title = driveTitle(label)

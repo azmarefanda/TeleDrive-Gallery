@@ -60,6 +60,7 @@ data class DriveEntry(
     val isShared: Boolean = false,
     val sharedMemberIds: Set<Long> = emptySet(),
     val sharedChatId: Long? = null,
+    val mirroredToShared: Boolean = false,
     val inviteLink: String? = null,
     val trashedAt: Long? = null,
     val originalParentId: String? = null
