@@ -418,7 +418,7 @@ fun DriveScreen(
             val candidateChats = buildList {
                 if (savedChatId != 0L) add(savedChatId)
                 runCatching {
-                    telegramClient.listStorageChannels(if (savedChatId != 0L) listOf(savedChatId) else emptyList())
+                    telegramClient.listJoinedSharedChannels(if (savedChatId != 0L) listOf(savedChatId) else emptyList())
                 }.getOrDefault(emptyList()).forEach { ch ->
                     if (ch.chatId !in this) add(ch.chatId)
                 }

@@ -169,6 +169,10 @@ interface TelegramClient {
     suspend fun removeMember(chatId: Long, userId: Long): Result<Unit> =
         Result.failure(UnsupportedOperationException("Removing members is not supported on this platform"))
 
+    /** Lists joined TeleDrive Shared channels, including ones where this user is not the creator. */
+    suspend fun listJoinedSharedChannels(knownChatIds: List<Long> = emptyList()): List<StorageChannel> =
+        listStorageChannels(knownChatIds)
+
     /** Bans a member from a shared channel so they cannot rejoin even with an invite link. */
     suspend fun banMember(chatId: Long, userId: Long): Result<Unit> =
         Result.failure(UnsupportedOperationException("Banning members is not supported on this platform"))
