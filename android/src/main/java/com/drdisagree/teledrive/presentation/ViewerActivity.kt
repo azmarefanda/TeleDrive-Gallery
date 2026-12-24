@@ -77,6 +77,7 @@ class ViewerActivity : Activity() {
     private var isAudioOnly = false
     private var audioArtImage: ImageView? = null
     private var audioArtVideo: VideoView? = null
+    private var audioArtGif: android.graphics.drawable.AnimatedImageDrawable? = null
     private var audioArtContainer: FrameLayout? = null
     private var audioCoverKey: String = ""
     private lateinit var root: FrameLayout
@@ -771,9 +772,17 @@ class ViewerActivity : Activity() {
             if (videoView.isPlaying) {
                 videoView.pause()
                 mainPlayBtn.setImageResource(R.drawable.ic_g_play)
+                audioArtVideo?.let { vv -> if (vv.isPlaying) vv.pause() }
+                if (Build.VERSION.SDK_INT >= 28) {
+                    audioArtGif?.stop()
+                }
             } else {
                 videoView.start()
                 mainPlayBtn.setImageResource(R.drawable.ic_g_pause)
+                audioArtVideo?.let { vv -> if (!vv.isPlaying) vv.start() }
+                if (Build.VERSION.SDK_INT >= 28) {
+                    audioArtGif?.start()
+                }
             }
         }
         rwBtn.setOnClickListener {
@@ -857,6 +866,10 @@ class ViewerActivity : Activity() {
                 openTrackAt(currentIdx + 1)
             } else {
                 mainPlayBtn.setImageResource(R.drawable.ic_g_play)
+                audioArtVideo?.let { vv -> if (vv.isPlaying) vv.pause() }
+                if (Build.VERSION.SDK_INT >= 28) {
+                    audioArtGif?.stop()
+                }
             }
         }
         videoView.setOnErrorListener { _, what, extra ->
@@ -1038,7 +1051,7 @@ class ViewerActivity : Activity() {
         }
 
         card.addView(TextView(this).apply {
-            text = if (isVideo) "Crop 1:1 & Trim (3–5s)" else "Crop 1:1 Cover"
+            text = if (isVideo) "Crop 1:1 & Trim (max 3s)" else "Crop 1:1 Cover"
             setTextColor(Color.WHITE)
             textSize = 16f
             setTypeface(null, android.graphics.Typeface.BOLD)
@@ -1063,23 +1076,24 @@ class ViewerActivity : Activity() {
         var cropScale = 1f
         var cropTx = 0f
         var cropTy = 0f
+        var videoFillScale = 1f
         var startMs = 0
-        var endMs = 5000
-        var totalDurMs = 5000
+        var endMs = 3000
+        var totalDurMs = 3000
 
         val previewTarget: View = if (isVideo) {
             VideoView(this).apply {
                 setVideoURI(pickedUri)
                 setOnPreparedListener { mp ->
-                    totalDurMs = mp.duration.coerceAtLeast(1000)
-                    endMs = minOf(totalDurMs, 5000)
+                    totalDurMs = mp.duration.coerceAtLeast(500)
+                    endMs = minOf(totalDurMs, 3000)
                     mp.isLooping = true
                     mp.setVolume(0f, 0f)
                     val vw = mp.videoWidth.toFloat().coerceAtLeast(1f)
                     val vh = mp.videoHeight.toFloat().coerceAtLeast(1f)
-                    val fill = maxOf(previewSize / vw, previewSize / vh)
-                    scaleX = fill * cropScale
-                    scaleY = fill * cropScale
+                    videoFillScale = maxOf(previewSize / vw, previewSize / vh)
+                    scaleX = videoFillScale * cropScale
+                    scaleY = videoFillScale * cropScale
                     start()
                 }
                 setOnErrorListener { _, _, _ -> true }
@@ -1125,10 +1139,9 @@ class ViewerActivity : Activity() {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) {
                     cropScale = 1f + (p / 100f)
-                    if (!isVideo) {
-                        previewTarget.scaleX = cropScale
-                        previewTarget.scaleY = cropScale
-                    }
+                    val effective = if (isVideo) videoFillScale * cropScale else cropScale
+                    previewTarget.scaleX = effective
+                    previewTarget.scaleY = effective
                 }
                 override fun onStartTrackingTouch(s: SeekBar) {}
                 override fun onStopTrackingTouch(s: SeekBar) {}
@@ -1136,10 +1149,10 @@ class ViewerActivity : Activity() {
         }
         card.addView(zoomBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
-        // Trim duration slider (video only, max 5s)
+        // Trim duration slider (video only, max 3s; if video <= 3s, uses full duration)
         if (isVideo) {
             val durLabel = TextView(this).apply {
-                text = "Start: 0s  ·  Loop length: 5s"
+                text = "Start: 0.0s  ·  Max 3.0s loop"
                 setTextColor(Color.parseColor("#9A9AA3"))
                 textSize = 12f
             }
@@ -1149,10 +1162,16 @@ class ViewerActivity : Activity() {
                 progress = 0
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) {
-                        val maxStart = (totalDurMs - 5000).coerceAtLeast(0)
+                        if (totalDurMs <= 3000) {
+                            startMs = 0
+                            endMs = totalDurMs
+                            durLabel.text = "Using full video (${"%.1f".format(totalDurMs / 1000f)}s)"
+                            return
+                        }
+                        val maxStart = (totalDurMs - 3000).coerceAtLeast(0)
                         startMs = ((p / 100f) * maxStart).toInt()
-                        endMs = minOf(totalDurMs, startMs + 5000)
-                        durLabel.text = "Start: ${startMs / 1000}s  ·  Loop length: ${((endMs - startMs) / 1000).coerceAtLeast(1)}s"
+                        endMs = minOf(totalDurMs, startMs + 3000)
+                        durLabel.text = "Start: ${"%.1f".format(startMs / 1000f)}s  ·  Loop: 3.0s"
                         if (u && previewTarget is VideoView) previewTarget.seekTo(startMs)
                     }
                     override fun onStartTrackingTouch(s: SeekBar) {}
@@ -1277,7 +1296,7 @@ class ViewerActivity : Activity() {
         val savedTx = prefs.getFloat("tx_$audioCoverKey", 0f)
         val savedTy = prefs.getFloat("ty_$audioCoverKey", 0f)
         val trimStartMs = prefs.getInt("start_$audioCoverKey", 0)
-        val trimEndMs = prefs.getInt("end_$audioCoverKey", 5000)
+        val trimEndMs = prefs.getInt("end_$audioCoverKey", 3000)
         if (kind == "video") {
             img.visibility = View.GONE
             val vv = VideoView(this).apply {
@@ -1318,7 +1337,10 @@ class ViewerActivity : Activity() {
                     val source = android.graphics.ImageDecoder.createSource(file)
                     val drawable = android.graphics.ImageDecoder.decodeDrawable(source)
                     img.setImageDrawable(drawable)
-                    if (drawable is android.graphics.drawable.AnimatedImageDrawable) drawable.start()
+                    if (drawable is android.graphics.drawable.AnimatedImageDrawable) {
+                        audioArtGif = drawable
+                        drawable.start()
+                    }
                 }
             } else {
                 val bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath)
