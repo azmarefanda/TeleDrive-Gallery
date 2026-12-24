@@ -3322,7 +3322,7 @@ private fun DriveListRow(
         ) {
             val (icon, tint) = iconForEntry(item)
             val listCtx = LocalContext.current
-            val listThumb by produceState<Bitmap?>(initialValue = null, item.id, item.localUri) {
+            val listThumb by produceState<Bitmap?>(initialValue = null, item.id, item.localUri, item.sharedChatId, item.telegramMessageId) {
                 value = loadDriveThumbnail(listCtx, item)
             }
             Box(
@@ -3465,7 +3465,7 @@ private fun DriveGridCard(
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             val ctx = LocalContext.current
-            val thumbBitmap by produceState<Bitmap?>(initialValue = null, item.id, item.localUri) {
+            val thumbBitmap by produceState<Bitmap?>(initialValue = null, item.id, item.localUri, item.sharedChatId, item.telegramMessageId) {
                 value = loadDriveThumbnail(ctx, item)
             }
             if (!isSelected && thumbBitmap != null && (item.kind == DriveItemKind.IMAGE || item.kind == DriveItemKind.VIDEO)) {
@@ -3730,38 +3730,57 @@ private object DriveThumbCache {
 private suspend fun loadDriveThumbnail(context: Context, item: DriveEntry): Bitmap? =
     withContext(Dispatchers.IO) {
         if (item.kind != DriveItemKind.IMAGE && item.kind != DriveItemKind.VIDEO) return@withContext null
-        val key = "${item.id}_${item.localUri.orEmpty()}"
+        val key = "${item.id}_${item.localUri.orEmpty()}_${item.sharedChatId ?: 0L}_${item.telegramMessageId ?: 0L}"
         DriveThumbCache.get(key)?.let { return@withContext it }
-        val uriStr = item.localUri ?: return@withContext null
-        val uri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return@withContext null
-        val bmp = runCatching {
-            when (item.kind) {
-                DriveItemKind.IMAGE -> {
-                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    context.contentResolver.openInputStream(uri)?.use {
-                        BitmapFactory.decodeStream(it, null, opts)
+        var bmp: Bitmap? = null
+        val uriStr = item.localUri
+        if (!uriStr.isNullOrBlank()) {
+            val uri = runCatching { Uri.parse(uriStr) }.getOrNull()
+            if (uri != null) {
+                bmp = runCatching {
+                    when (item.kind) {
+                        DriveItemKind.IMAGE -> {
+                            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            context.contentResolver.openInputStream(uri)?.use {
+                                BitmapFactory.decodeStream(it, null, opts)
+                            }
+                            var sample = 1
+                            while (opts.outWidth / sample > 480 || opts.outHeight / sample > 480) {
+                                sample *= 2
+                            }
+                            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                            context.contentResolver.openInputStream(uri)?.use {
+                                BitmapFactory.decodeStream(it, null, decodeOpts)
+                            }
+                        }
+                        DriveItemKind.VIDEO -> {
+                            val retriever = MediaMetadataRetriever()
+                            try {
+                                retriever.setDataSource(context, uri)
+                                retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            } finally {
+                                runCatching { retriever.release() }
+                            }
+                        }
+                        else -> null
                     }
-                    var sample = 1
-                    while (opts.outWidth / sample > 480 || opts.outHeight / sample > 480) {
-                        sample *= 2
-                    }
-                    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-                    context.contentResolver.openInputStream(uri)?.use {
-                        BitmapFactory.decodeStream(it, null, decodeOpts)
-                    }
-                }
-                DriveItemKind.VIDEO -> {
-                    val retriever = MediaMetadataRetriever()
-                    try {
-                        retriever.setDataSource(context, uri)
-                        retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    } finally {
-                        runCatching { retriever.release() }
-                    }
-                }
-                else -> null
+                }.getOrNull()
             }
-        }.getOrNull()
+        }
+        // Fallback: fetch thumbnail from TeleDrive Shared channel for files uploaded by other members
+        if (bmp == null && item.sharedChatId != null && item.sharedChatId != 0L &&
+            item.telegramMessageId != null && item.telegramMessageId != 0L
+        ) {
+            val client = runCatching { GlobalContext.getOrNull()?.get<TelegramClient>() }.getOrNull()
+            if (client != null) {
+                val bytes = runCatching {
+                    client.fetchThumbnail(item.sharedChatId, item.telegramMessageId)
+                }.getOrNull()
+                if (bytes != null && bytes.isNotEmpty()) {
+                    bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+                }
+            }
+        }
         if (bmp != null) DriveThumbCache.put(key, bmp)
         bmp
     }
@@ -3788,7 +3807,57 @@ private fun openEntry(context: Context, item: DriveEntry) {
         }
     }
 
-    // 2. Keep preview in-app via ViewerActivity even before cloud upload finishes (no external Gallery redirect)
+    // 2. Shared file uploaded by another member (no localUri / cloudFileId yet): fetch from TeleDrive Shared channel
+    if (item.localUri.isNullOrBlank() &&
+        item.sharedChatId != null && item.sharedChatId != 0L &&
+        item.telegramMessageId != null && item.telegramMessageId != 0L
+    ) {
+        val client = runCatching { GlobalContext.getOrNull()?.get<TelegramClient>() }.getOrNull()
+        if (client != null) {
+            Toast.makeText(context, "Opening from TeleDrive Shared...", Toast.LENGTH_SHORT).show()
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                val localPath = withContext(Dispatchers.IO) {
+                    val doc = runCatching { client.getDocument(item.sharedChatId, item.telegramMessageId) }.getOrNull()
+                        ?: return@withContext null
+                    var path: String? = null
+                    runCatching {
+                        client.downloadDocument(doc.remoteFileId).collect { ev ->
+                            if (ev is com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent.Completed) {
+                                path = ev.localPath
+                            }
+                        }
+                    }
+                    path
+                }
+                if (localPath.isNullOrBlank()) {
+                    Toast.makeText(context, "Could not download file from Shared channel", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                val fileUri = Uri.fromFile(java.io.File(localPath))
+                val isMedia = item.kind == DriveItemKind.IMAGE || item.kind == DriveItemKind.VIDEO || item.kind == DriveItemKind.AUDIO
+                val targetIntent = if (isMedia) {
+                    Intent(context, ViewerActivity::class.java).apply {
+                        setDataAndType(fileUri, item.mimeType)
+                        putExtra("driveSynced", true)
+                        putExtra("driveChannel", item.channelType.name)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                } else {
+                    Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(fileUri, item.mimeType)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }
+                runCatching { context.startActivity(targetIntent) }
+                    .onFailure {
+                        Toast.makeText(context, "No app available to open ${item.name}", Toast.LENGTH_SHORT).show()
+                    }
+            }
+            return
+        }
+    }
+
+    // 3. Keep preview in-app via ViewerActivity even before cloud upload finishes (no external Gallery redirect)
     val uriStr = item.localUri ?: run {
         Toast.makeText(context, "Waiting for cloud upload to finish...", Toast.LENGTH_SHORT).show()
         return
