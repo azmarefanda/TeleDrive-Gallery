@@ -300,6 +300,58 @@ fun DriveScreen(
         }
     }.collectAsState(initial = emptyList())
 
+    fun isSharedChannelBrokenError(error: Throwable?): Boolean {
+        val msg = error?.message.orEmpty().lowercase()
+        return msg.contains("no write access") ||
+            msg.contains("chat_write_forbidden") ||
+            msg.contains("have no rights") ||
+            msg.contains("chat not found") ||
+            msg.contains("channel_invalid") ||
+            msg.contains("channel_private") ||
+            msg.contains("forbidden") ||
+            msg.contains("not a member") ||
+            msg.contains("kicked")
+    }
+
+    suspend fun recreateSharedChannel(): Long? {
+        if (telegramClient == null) return null
+        store.setSharedChannelId(0L)
+        return runCatching {
+            telegramClient.createStorageChannel("Shared").chatId
+        }.onSuccess { newId ->
+            store.setSharedChannelId(newId)
+        }.onFailure { err ->
+            Toast.makeText(
+                context,
+                "Failed to create TeleDrive Shared channel: ${err.message ?: err::class.simpleName}",
+                Toast.LENGTH_LONG
+            ).show()
+        }.getOrNull()
+    }
+
+    suspend fun ensureWritableSharedChannel(preferredId: Long?): Long? {
+        if (telegramClient == null) return null
+        val savedId = store.sharedChannelId()
+        val candidate = when {
+            preferredId != null && preferredId != 0L -> preferredId
+            savedId != 0L -> savedId
+            else -> null
+        }
+        if (candidate != null) {
+            val exists = runCatching { telegramClient.chatExists(candidate) }.getOrNull()
+            if (exists == true) {
+                runCatching { telegramClient.openChat(candidate) }
+                if (savedId != candidate) store.setSharedChannelId(candidate)
+                return candidate
+            }
+            if (exists == null) {
+                val opened = runCatching { telegramClient.openChat(candidate) }
+                if (opened.isSuccess) return candidate
+            }
+        }
+        return recreateSharedChannel()
+    }
+
     LaunchedEffect(trackedCloudFiles) {
         if (trackedCloudFiles.isEmpty()) return@LaunchedEffect
         val byId = trackedCloudFiles.associateBy { it.id }
@@ -331,33 +383,41 @@ fun DriveScreen(
             toMirror.forEach { (item, remoteId) ->
                 mirroringIds = mirroringIds + item.id
                 scope.launch {
-                    val savedId = store.sharedChannelId()
-                    val targetChatId = when {
-                        item.sharedChatId != null && item.sharedChatId != 0L -> item.sharedChatId
-                        savedId != 0L -> savedId
-                        else -> runCatching {
-                            telegramClient.createStorageChannel("Shared").chatId
-                        }.getOrNull()?.also { store.setSharedChannelId(it) }
-                    }
+                    var targetChatId = ensureWritableSharedChannel(item.sharedChatId)
                     if (targetChatId != null) {
-                        val copyResult = runCatching {
-                            val latest = store.loadEntries()
-                            val folderName = latest.firstOrNull { it.id == item.parentId }?.name ?: "Shared"
+                        val latestForName = store.loadEntries()
+                        val folderName = latestForName.firstOrNull { it.id == item.parentId }?.name ?: "Shared"
+                        var copyResult = runCatching {
                             telegramClient.copyDocument(
-                                chatId = targetChatId,
+                                chatId = targetChatId!!,
                                 remoteFileId = remoteId,
                                 fileName = item.name,
                                 mimeType = item.mimeType,
                                 caption = "Shared • $folderName\n${item.name}"
                             )
                         }
-                        if (copyResult.isSuccess) {
+                        if (copyResult.isFailure && isSharedChannelBrokenError(copyResult.exceptionOrNull())) {
+                            val freshChatId = recreateSharedChannel()
+                            if (freshChatId != null) {
+                                targetChatId = freshChatId
+                                copyResult = runCatching {
+                                    telegramClient.copyDocument(
+                                        chatId = freshChatId,
+                                        remoteFileId = remoteId,
+                                        fileName = item.name,
+                                        mimeType = item.mimeType,
+                                        caption = "Shared • $folderName\n${item.name}"
+                                    )
+                                }
+                            }
+                        }
+                        if (copyResult.isSuccess && targetChatId != null) {
                             val latest = store.loadEntries()
                             persist(latest.map {
-                                if (it.id == item.id) {
+                                if (it.id == item.id || (item.parentId != null && it.id == item.parentId)) {
                                     it.copy(
                                         sharedChatId = targetChatId,
-                                        mirroredToShared = true,
+                                        mirroredToShared = if (it.id == item.id) true else it.mirroredToShared,
                                         channelType = DriveChannelType.SHARED,
                                         channelCode = "s"
                                     )
@@ -485,22 +545,7 @@ fun DriveScreen(
                         Toast.makeText(context, "Telegram client unavailable for Shared upload", Toast.LENGTH_LONG).show()
                         continue
                     }
-                    val savedSharedId = store.sharedChannelId()
-                    val targetChatId = when {
-                        parent?.sharedChatId != null && parent.sharedChatId != 0L -> parent.sharedChatId
-                        savedSharedId != 0L -> savedSharedId
-                        else -> runCatching {
-                            telegramClient.createStorageChannel("Shared").chatId
-                        }.onFailure { err ->
-                            Toast.makeText(
-                                context,
-                                "Failed to create TeleDrive Shared channel: ${err.message ?: err::class.simpleName}",
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }.getOrNull()?.also { newChatId ->
-                            store.setSharedChannelId(newChatId)
-                        }
-                    }
+                    var targetChatId = ensureWritableSharedChannel(parent?.sharedChatId)
                     if (targetChatId == null || targetChatId == 0L) {
                         failCount++
                         persist(store.loadEntries().map {
@@ -510,9 +555,10 @@ fun DriveScreen(
                     }
                     val folderName = parent?.name ?: "Shared"
                     var uploadedMsgId: Long? = null
-                    val uploadResult = runCatching {
+                    suspend fun doSharedUpload(chatId: Long): Result<Unit> = runCatching {
+                        uploadedMsgId = null
                         telegramClient.uploadDocument(
-                            chatId = targetChatId,
+                            chatId = chatId,
                             localPath = tempFile.absolutePath,
                             fileName = item.name,
                             mimeType = item.mimeType,
@@ -523,11 +569,19 @@ fun DriveScreen(
                             }
                         }
                     }
+                    var uploadResult = doSharedUpload(targetChatId)
+                    if (uploadResult.isFailure && isSharedChannelBrokenError(uploadResult.exceptionOrNull())) {
+                        val freshChatId = recreateSharedChannel()
+                        if (freshChatId != null && freshChatId != 0L) {
+                            targetChatId = freshChatId
+                            uploadResult = doSharedUpload(freshChatId)
+                        }
+                    }
                     if (uploadResult.isSuccess && uploadedMsgId != null) {
                         queuedCount++
                         persist(store.loadEntries().map {
-                            if (it.id == item.id) {
-                                it.copy(
+                            when (it.id) {
+                                item.id -> it.copy(
                                     channelType = DriveChannelType.SHARED,
                                     channelCode = DriveEntry.CODE_SHARED,
                                     isShared = true,
@@ -537,7 +591,9 @@ fun DriveScreen(
                                     isUploading = false,
                                     isCloudSynced = true
                                 )
-                            } else it
+                                parent?.id -> it.copy(sharedChatId = targetChatId)
+                                else -> it
+                            }
                         })
                     } else {
                         failCount++
