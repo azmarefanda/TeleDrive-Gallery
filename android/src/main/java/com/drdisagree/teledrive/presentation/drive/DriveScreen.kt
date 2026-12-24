@@ -443,9 +443,6 @@ fun DriveScreen(
                             is com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent.Completed -> {
                                 downloadedPath = ev.localPath
                             }
-                            is com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent.Failed -> {
-                                downloadError = ev.message
-                            }
                             else -> Unit
                         }
                     }
