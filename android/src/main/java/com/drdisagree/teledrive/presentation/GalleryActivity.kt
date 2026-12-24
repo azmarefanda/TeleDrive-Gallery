@@ -323,15 +323,31 @@ class GalleryActivity : ComponentActivity() {
         recentlyDeletedItems = loadRecentlyDeleted(this)
         permanentlyDeletedKeys = loadPermanentlyDeleted(this)
         onFreeUpSpace = {
-            lifecycleScope.launch {
-                val res = runCatching { files.freeUpSpace() }.getOrNull()
-                if (res != null) {
-                    Toast.makeText(this@GalleryActivity, "Local backed-up copies cleaned up", Toast.LENGTH_SHORT).show()
-                    refresh++
-                } else {
-                    Toast.makeText(this@GalleryActivity, "Couldn't free up space right now", Toast.LENGTH_SHORT).show()
+            window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            android.app.AlertDialog.Builder(this@GalleryActivity)
+                .setTitle("Free up space?")
+                .setMessage("This will remove local copies of photos and videos that are already safely backed up to TeleDrive cloud.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Free up") { _, _ ->
+                    window.decorView.performHapticFeedback(
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R)
+                            android.view.HapticFeedbackConstants.CONFIRM
+                        else android.view.HapticFeedbackConstants.LONG_PRESS
+                    )
+                    Toast.makeText(this@GalleryActivity, "Cleaning up backed-up files...", Toast.LENGTH_SHORT).show()
+                    lifecycleScope.launch {
+                        val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching { files.freeUpSpace() }.getOrNull()
+                        }
+                        if (res != null) {
+                            Toast.makeText(this@GalleryActivity, "Local backed-up copies cleaned up", Toast.LENGTH_SHORT).show()
+                            refresh++
+                        } else {
+                            Toast.makeText(this@GalleryActivity, "Couldn't free up space right now", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
-            }
+                .show()
         }
 
         enableEdgeToEdge()

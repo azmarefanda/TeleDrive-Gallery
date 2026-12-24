@@ -2295,7 +2295,7 @@ fun DriveScreen(
         val activeFiles = entries.filter { !it.isTrashed && !it.isFolder }
         val activeFolders = entries.filter { !it.isTrashed && it.isFolder }
         val sharedCount = activeFolders.count { it.isShared }
-        val syncedCount = activeFiles.count { it.isCloudSynced && it.cloudFileId != null }
+        val syncedCount = activeFiles.count { it.isCloudSynced && (it.cloudFileId != null || it.telegramMessageId != null || it.mirroredToShared) }
         val totalBytes = activeFiles.sumOf { it.sizeBytes }
         AlertDialog(
             onDismissRequest = { showStorageInfoDialog = false },
@@ -2756,7 +2756,7 @@ private fun CloudStatusBadge(item: DriveEntry) {
             strokeWidth = 1.5.dp,
             modifier = Modifier.size(12.dp)
         )
-        item.isCloudSynced && item.cloudFileId != null -> Icon(
+        item.isCloudSynced && (item.cloudFileId != null || item.telegramMessageId != null || item.mirroredToShared) -> Icon(
             imageVector = Icons.Rounded.CloudDone,
             contentDescription = "Backed up",
             tint = DarkSuccess,
@@ -3262,9 +3262,12 @@ private suspend fun loadDriveThumbnail(context: Context, item: DriveEntry): Bitm
 private fun openEntry(context: Context, item: DriveEntry) {
     // 1. Prefer direct in-app streaming via TeleDrive's ViewerActivity whenever cloudFileId is available
     val cloudId = item.cloudFileId
+    val isDriveSynced = item.isCloudSynced && (item.cloudFileId != null || item.telegramMessageId != null || item.mirroredToShared)
     if (!cloudId.isNullOrBlank()) {
         val intent = Intent(context, ViewerActivity::class.java).apply {
             putExtra("cloudId", cloudId)
+            putExtra("driveSynced", isDriveSynced)
+            putExtra("driveChannel", item.channelType.name)
             if (!item.localUri.isNullOrBlank()) {
                 setDataAndType(Uri.parse(item.localUri), item.mimeType)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -3287,6 +3290,8 @@ private fun openEntry(context: Context, item: DriveEntry) {
     if (isMedia) {
         val viewerIntent = Intent(context, ViewerActivity::class.java).apply {
             setDataAndType(Uri.parse(uriStr), item.mimeType)
+            putExtra("driveSynced", isDriveSynced)
+            putExtra("driveChannel", item.channelType.name)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         runCatching {

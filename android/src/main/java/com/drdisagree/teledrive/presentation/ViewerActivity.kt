@@ -1019,8 +1019,12 @@ class ViewerActivity : Activity() {
             } ?: local.toString()
         }.getOrDefault(local.toString())
 
+        val driveSynced = intent.getBooleanExtra("driveSynced", false)
+        val driveChannel = intent.getStringExtra("driveChannel")
         val statusText = when {
             cloud != null -> "Cloud only (TeleDrive)"
+            driveSynced && driveChannel == "SHARED" -> "Synced to TeleDrive Shared"
+            driveSynced -> "On device & backed up"
             viewerQueue.firstOrNull { it.uri == local }?.backedUp == true -> "On device & backed up"
             else -> "On device only"
         }
