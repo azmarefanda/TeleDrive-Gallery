@@ -506,7 +506,7 @@ class ViewerActivity : Activity() {
 
     private fun setupCenteredAudioUi(videoView: VideoView, uri: Uri) {
         controls.visibility = View.GONE
-        top.visibility = View.VISIBLE
+        topBar.visibility = View.VISIBLE
         videoView.alpha = 0f
         stage.addView(videoView, FrameLayout.LayoutParams(1, 1, Gravity.CENTER))
 
