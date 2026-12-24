@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -72,6 +74,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -83,11 +86,13 @@ import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
@@ -100,6 +105,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -120,9 +126,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.drdisagree.teledrive.core.common.AppResult
+import com.drdisagree.teledrive.domain.model.TransferSection
+import com.drdisagree.teledrive.domain.model.TransferTask
+import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
+import com.drdisagree.teledrive.presentation.ViewerActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.core.context.GlobalContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -143,6 +158,7 @@ private val DarkAccent = Color(0xFF0D84FF)
 private val DarkAccentSoft = Color(0xFF223759)
 private val DarkSharedTint = Color(0xFF7C8CFF)
 private val DarkStarGold = Color(0xFFFFC107)
+private val DarkSuccess = Color(0xFF34C759)
 private val DarkDanger = Color(0xFFFF453A)
 
 private enum class DriveNavTab {
@@ -184,6 +200,27 @@ fun DriveScreen(
     val scope = rememberCoroutineScope()
     val store = remember { DriveStore(context) }
 
+    val fileRepo = remember {
+        runCatching { GlobalContext.getOrNull()?.get<FileRepository>() }.getOrNull()
+    }
+    val transferRepo = remember {
+        runCatching { GlobalContext.getOrNull()?.get<TransferRepository>() }.getOrNull()
+    }
+
+    // Observe real TeleDrive transfer progress
+    val activeTransferCount by remember(transferRepo) {
+        transferRepo?.observeActiveCount() ?: emptyFlow()
+    }.collectAsState(initial = 0)
+    val activeTransfers by remember(transferRepo) {
+        transferRepo?.observeSection(TransferSection.ACTIVE, 30) ?: emptyFlow()
+    }.collectAsState(initial = emptyList())
+    val failedTransfers by remember(transferRepo) {
+        transferRepo?.observeSection(TransferSection.FAILED, 20) ?: emptyFlow()
+    }.collectAsState(initial = emptyList())
+    val completedTransfers by remember(transferRepo) {
+        transferRepo?.observeSection(TransferSection.COMPLETED, 20) ?: emptyFlow()
+    }.collectAsState(initial = emptyList())
+
     var entries by remember { mutableStateOf(store.loadEntries()) }
     var currentFolderId by remember { mutableStateOf<String?>(null) }
     var activeTab by remember { mutableStateOf(DriveNavTab.HOME) }
@@ -192,6 +229,7 @@ fun DriveScreen(
     var sortField by remember { mutableStateOf(DriveSortField.NAME) }
     var sortAscending by remember { mutableStateOf(true) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var showTransfersDialog by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var showCreateFolderDialog by remember { mutableStateOf(false) }
@@ -213,6 +251,23 @@ fun DriveScreen(
     fun persist(next: List<DriveEntry>) {
         entries = next
         store.saveEntries(next)
+    }
+
+    // Keep cloud sync icon accurate based on real completedTransfers from TransferRepository
+    LaunchedEffect(completedTransfers) {
+        if (completedTransfers.isEmpty()) return@LaunchedEffect
+        val syncedCloudIds = completedTransfers.mapNotNull { it.fileId }.toSet()
+        if (syncedCloudIds.isEmpty()) return@LaunchedEffect
+        var changed = false
+        val updated = entries.map { item ->
+            if (item.cloudFileId != null && item.cloudFileId in syncedCloudIds && (!item.isCloudSynced || item.isUploading)) {
+                changed = true
+                item.copy(isCloudSynced = true, isUploading = false)
+            } else {
+                item
+            }
+        }
+        if (changed) persist(updated)
     }
 
     fun toggleStar(target: DriveEntry) {
@@ -260,10 +315,11 @@ fun DriveScreen(
                 mimeType = mime,
                 sizeBytes = meta.second,
                 localUri = uri.toString(),
+                cloudFileId = null,
                 isCloudSynced = false,
                 isUploading = true,
                 uploaderUserId = currentUserId,
-                uploaderName = "Saya",
+                uploaderName = "Me",
                 createdAt = now,
                 modifiedAt = now,
                 lastOpenedAt = now,
@@ -273,40 +329,75 @@ fun DriveScreen(
         DriveHaptics.confirmAction(context)
         persist(newItems + entries)
 
-        val chLabel = if (channelType == DriveChannelType.SHARED) "Channel Shared (s)" else "Channel Pribadi (p)"
-        Toast.makeText(context, "Mengunggah ${newItems.size} file ke $chLabel...", Toast.LENGTH_SHORT).show()
+        val chLabel = if (channelType == DriveChannelType.SHARED) "Shared Channel (s)" else "Private Channel (p)"
+        Toast.makeText(context, "Uploading ${newItems.size} file(s) to $chLabel...", Toast.LENGTH_SHORT).show()
 
-        // Directly enqueue uploads to TeleDrive's TransferRepository when available
         scope.launch {
-            val transferRepo = runCatching {
-                GlobalContext.getOrNull()?.get<TransferRepository>()
-            }.getOrNull()
-
-            var enqueuedCount = 0
-            for (item in newItems) {
-                val ok = if (transferRepo != null) {
-                    runCatching { transferRepo.enqueueUpload(item.id) }.isSuccess
-                } else {
-                    false
-                }
-                if (ok) enqueuedCount++
+            if (fileRepo == null || transferRepo == null) {
+                val ids = newItems.map { it.id }.toSet()
+                persist(entries.map { if (it.id in ids) it.copy(isUploading = false, isCloudSynced = false) else it })
+                Toast.makeText(context, "TeleDrive upload service unavailable", Toast.LENGTH_LONG).show()
+                return@launch
             }
 
-            if (enqueuedCount > 0) {
-                val uploadedIds = newItems.map { it.id }.toSet()
-                persist(
-                    entries.map {
-                        if (it.id in uploadedIds) it.copy(isUploading = false, isCloudSynced = true) else it
-                    }
+            var queuedCount = 0
+            var failCount = 0
+
+            for ((index, item) in newItems.withIndex()) {
+                val uri = uris[index]
+                val tempFile = withContext(Dispatchers.IO) {
+                    copyUriToTempFile(context, uri, item.name)
+                }
+                if (tempFile == null) {
+                    failCount++
+                    persist(entries.map { if (it.id == item.id) it.copy(isUploading = false, isCloudSynced = false) else it })
+                    continue
+                }
+
+                // Step 1: Register local file into TeleDrive's real FileRepository / DB
+                val importResult = fileRepo.importLocalFile(
+                    localPath = tempFile.absolutePath,
+                    folderId = null,
+                    displayName = item.name
                 )
-                Toast.makeText(context, "$enqueuedCount file diantrekan ke TeleDrive Cloud", Toast.LENGTH_SHORT).show()
-            } else {
-                val uploadedIds = newItems.map { it.id }.toSet()
-                persist(
-                    entries.map {
-                        if (it.id in uploadedIds) it.copy(isUploading = false) else it
+
+                when (importResult) {
+                    is AppResult.Success -> {
+                        val cloudFile = importResult.value
+                        // Step 2: Enqueue real cloud upload to Telegram via TransferRepository
+                        val enqueueResult = transferRepo.enqueueUpload(cloudFile.id)
+                        val isQueued = enqueueResult is AppResult.Success
+                        val alreadyBackedUp = cloudFile.telegramMessageId != null
+                        persist(
+                            entries.map {
+                                if (it.id == item.id) {
+                                    it.copy(
+                                        cloudFileId = cloudFile.id,
+                                        telegramMessageId = cloudFile.telegramMessageId,
+                                        isUploading = isQueued && !alreadyBackedUp,
+                                        isCloudSynced = alreadyBackedUp
+                                    )
+                                } else it
+                            }
+                        )
+                        if (isQueued || alreadyBackedUp) queuedCount++ else failCount++
                     }
-                )
+                    is AppResult.Failure -> {
+                        failCount++
+                        persist(entries.map { if (it.id == item.id) it.copy(isUploading = false, isCloudSynced = false) else it })
+                    }
+                }
+            }
+
+            val summary = buildString {
+                if (queuedCount > 0) append("$queuedCount file(s) queued for cloud upload")
+                if (failCount > 0) {
+                    if (isNotEmpty()) append(" • ")
+                    append("$failCount failed")
+                }
+            }
+            if (summary.isNotEmpty()) {
+                Toast.makeText(context, summary, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -377,7 +468,7 @@ fun DriveScreen(
                     .background(DarkBg)
                     .statusBarsPadding()
             ) {
-                // Pill Search Bar
+                // Pill Search Bar + Upload Progress button
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -413,7 +504,7 @@ fun DriveScreen(
                             ) {
                                 Icon(
                                     imageVector = if (selectedIds.isNotEmpty()) Icons.Rounded.Close else Icons.Rounded.ArrowBack,
-                                    contentDescription = "Kembali",
+                                    contentDescription = "Back",
                                     tint = DarkTextPrimary,
                                     modifier = Modifier.size(20.dp)
                                 )
@@ -425,11 +516,11 @@ fun DriveScreen(
                                 if (searchQuery.isEmpty()) {
                                     Text(
                                         text = when {
-                                            selectedIds.isNotEmpty() -> "${selectedIds.size} dipilih"
-                                            breadcrumbs.isNotEmpty() -> "Cari di ${breadcrumbs.last().name}"
-                                            activeTab == DriveNavTab.RECENT -> "Cari di Recent"
-                                            activeTab == DriveNavTab.STARRED -> "Cari di Starred"
-                                            showingTrash -> "Cari di Trash"
+                                            selectedIds.isNotEmpty() -> "${selectedIds.size} selected"
+                                            breadcrumbs.isNotEmpty() -> "Search in ${breadcrumbs.last().name}"
+                                            activeTab == DriveNavTab.RECENT -> "Search in Recent"
+                                            activeTab == DriveNavTab.STARRED -> "Search in Starred"
+                                            showingTrash -> "Search in Trash"
                                             else -> "Search in Drive"
                                         },
                                         color = DarkTextSecondary,
@@ -461,7 +552,7 @@ fun DriveScreen(
                                 ) {
                                     Icon(
                                         Icons.Rounded.Close,
-                                        contentDescription = "Hapus pencarian",
+                                        contentDescription = "Clear search",
                                         tint = DarkTextSecondary,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -474,6 +565,49 @@ fun DriveScreen(
                                     modifier = Modifier
                                         .padding(end = 10.dp)
                                         .size(20.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Upload Progress / Transfers button with live badge
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(DarkTopBar)
+                            .border(
+                                1.dp,
+                                if (activeTransferCount > 0) DarkAccent.copy(alpha = 0.7f) else DarkBorder.copy(alpha = 0.6f),
+                                CircleShape
+                            )
+                            .clickable {
+                                DriveHaptics.tap(view)
+                                showTransfersDialog = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudUpload,
+                            contentDescription = "Upload progress",
+                            tint = if (activeTransferCount > 0) DarkAccent else DarkTextPrimary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        if (activeTransferCount > 0 || failedTransfers.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 6.dp, end = 6.dp)
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(if (failedTransfers.isNotEmpty() && activeTransferCount == 0) DarkDanger else DarkAccent),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = (if (activeTransferCount > 0) activeTransferCount else failedTransfers.size).coerceAtMost(9).toString(),
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
@@ -517,7 +651,7 @@ fun DriveScreen(
                     }
                 }
 
-                // When inside a Shared folder: compact bar to add friends / manage invite link anytime
+                // Inside a Shared folder: compact bar to add people / manage invite link
                 if (currentFolder?.channelType == DriveChannelType.SHARED && !showingTrash) {
                     Row(
                         modifier = Modifier
@@ -547,9 +681,9 @@ fun DriveScreen(
                             val memberCount = currentFolder.sharedMemberIds.size
                             Text(
                                 text = if (memberCount == 0) {
-                                    "Shared Folder • Hanya Anda"
+                                    "Shared Folder • Only you"
                                 } else {
-                                    "Shared Folder • $memberCount anggota"
+                                    "Shared Folder • $memberCount member(s)"
                                 },
                                 color = DarkTextPrimary,
                                 fontSize = 12.sp,
@@ -567,7 +701,7 @@ fun DriveScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Tambah orang",
+                                text = "Add people",
                                 color = DarkSharedTint,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -598,7 +732,7 @@ fun DriveScreen(
                         ) {
                             Text(
                                 text = if (activeTab == DriveNavTab.RECENT) {
-                                    "Terbaru"
+                                    "Latest"
                                 } else when (sortField) {
                                     DriveSortField.NAME -> "Name"
                                     DriveSortField.DATE_MODIFIED -> "Modified"
@@ -619,7 +753,7 @@ fun DriveScreen(
                                 ) {
                                     Icon(
                                         imageVector = if (sortAscending) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
-                                        contentDescription = "Urutan",
+                                        contentDescription = "Sort order",
                                         tint = DarkTextPrimary,
                                         modifier = Modifier.size(15.dp)
                                     )
@@ -719,7 +853,7 @@ fun DriveScreen(
                         contentColor = Color.White,
                         modifier = Modifier.size(56.dp)
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Tambah", modifier = Modifier.size(26.dp))
+                        Icon(Icons.Rounded.Add, contentDescription = "Add", modifier = Modifier.size(26.dp))
                     }
                     DropdownMenu(
                         expanded = showFabMenu,
@@ -727,7 +861,7 @@ fun DriveScreen(
                         containerColor = DarkDialog
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Folder Baru") },
+                            text = { Text("New Folder") },
                             leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
                             colors = darkMenuItemColors(),
                             onClick = {
@@ -744,6 +878,21 @@ fun DriveScreen(
                                 DriveHaptics.tap(view)
                                 showFabMenu = false
                                 uploadLauncher.launch(arrayOf("*/*"))
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (activeTransferCount > 0) "Uploads ($activeTransferCount active)"
+                                    else "Uploads"
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Rounded.CloudUpload, contentDescription = null) },
+                            colors = darkMenuItemColors(),
+                            onClick = {
+                                DriveHaptics.tap(view)
+                                showFabMenu = false
+                                showTransfersDialog = true
                             }
                         )
                     }
@@ -778,13 +927,13 @@ fun DriveScreen(
                                         }
                                     )
                                     selectedIds = emptySet()
-                                    Toast.makeText(context, "${chosen.size} item dipulihkan", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "${chosen.size} item(s) restored", Toast.LENGTH_SHORT).show()
                                 },
                                 colors = ButtonDefaults.textButtonColors(contentColor = DarkAccent)
                             ) {
                                 Icon(Icons.Rounded.RestoreFromTrash, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Pulihkan")
+                                Text("Restore")
                             }
                             TextButton(
                                 onClick = {
@@ -795,7 +944,7 @@ fun DriveScreen(
                             ) {
                                 Icon(Icons.Rounded.DeleteOutline, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Hapus Permanen")
+                                Text("Delete Forever")
                             }
                         } else {
                             if (chosen.size == 1) {
@@ -817,13 +966,13 @@ fun DriveScreen(
                                     DriveHaptics.tap(view)
                                     moveTarget = first
                                 }) {
-                                    Icon(Icons.Rounded.DriveFileMove, contentDescription = "Pindah", tint = DarkTextPrimary)
+                                    Icon(Icons.Rounded.DriveFileMove, contentDescription = "Move", tint = DarkTextPrimary)
                                 }
                                 IconButton(onClick = {
                                     DriveHaptics.tap(view)
                                     shareTarget = first
                                 }) {
-                                    Icon(Icons.Rounded.Share, contentDescription = "Bagikan", tint = DarkTextPrimary)
+                                    Icon(Icons.Rounded.Share, contentDescription = "Share", tint = DarkTextPrimary)
                                 }
                             }
                             IconButton(
@@ -831,14 +980,14 @@ fun DriveScreen(
                                     val allowed = chosen.filter { it.canDelete(currentUserId, isCurrentUserAdmin) }
                                     if (allowed.isEmpty()) {
                                         DriveHaptics.deleteWarning(context)
-                                        Toast.makeText(context, "Anda hanya bisa menghapus file milik sendiri", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "You can only delete your own files", Toast.LENGTH_SHORT).show()
                                     } else {
                                         DriveHaptics.deleteWarning(context)
                                         deleteConfirmTargets = allowed
                                     }
                                 }
                             ) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Hapus", tint = DarkDanger)
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = DarkDanger)
                             }
                         }
                     }
@@ -937,10 +1086,10 @@ fun DriveScreen(
                     Spacer(Modifier.height(16.dp))
                     Text(
                         text = when (activeTab) {
-                            DriveNavTab.TRASH -> "Trash masih kosong"
-                            DriveNavTab.STARRED -> "Belum ada item berbintang"
-                            DriveNavTab.RECENT -> "Belum ada file dibuka"
-                            DriveNavTab.HOME -> "Belum ada folder atau file"
+                            DriveNavTab.TRASH -> "Trash is empty"
+                            DriveNavTab.STARRED -> "No starred items yet"
+                            DriveNavTab.RECENT -> "No recent files"
+                            DriveNavTab.HOME -> "No folders or files yet"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         color = DarkTextPrimary,
@@ -950,10 +1099,10 @@ fun DriveScreen(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = when (activeTab) {
-                            DriveNavTab.TRASH -> "Item yang dihapus akan disimpan di sini selama 30 hari."
-                            DriveNavTab.STARRED -> "Beri bintang pada folder atau file penting agar mudah ditemukan."
-                            DriveNavTab.RECENT -> "File yang baru diunggah atau dibuka akan tampil di sini."
-                            DriveNavTab.HOME -> "Tekan tombol + untuk membuat folder atau mengunggah file."
+                            DriveNavTab.TRASH -> "Deleted items stay here for 30 days before permanent removal."
+                            DriveNavTab.STARRED -> "Star important folders or files to find them quickly."
+                            DriveNavTab.RECENT -> "Files you upload or open will appear here."
+                            DriveNavTab.HOME -> "Tap the + button to create a folder or upload files."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = DarkTextSecondary,
@@ -1012,7 +1161,7 @@ fun DriveScreen(
                                             deleteConfirmTargets = listOf(item)
                                         } else {
                                             DriveHaptics.deleteWarning(context)
-                                            Toast.makeText(context, "Anda hanya bisa menghapus file milik sendiri", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "You can only delete your own files", Toast.LENGTH_SHORT).show()
                                         }
                                     },
                                     onRestore = {
@@ -1022,7 +1171,7 @@ fun DriveScreen(
                                                 if (it.id == item.id) it.copy(trashedAt = null, parentId = it.originalParentId) else it
                                             }
                                         )
-                                        Toast.makeText(context, "${item.name} dipulihkan", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "${item.name} restored", Toast.LENGTH_SHORT).show()
                                     }
                                 )
                             }
@@ -1075,7 +1224,7 @@ fun DriveScreen(
                                             deleteConfirmTargets = listOf(item)
                                         } else {
                                             DriveHaptics.deleteWarning(context)
-                                            Toast.makeText(context, "Anda hanya bisa menghapus file milik sendiri", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "You can only delete your own files", Toast.LENGTH_SHORT).show()
                                         }
                                     },
                                     onRestore = {
@@ -1085,7 +1234,7 @@ fun DriveScreen(
                                                 if (it.id == item.id) it.copy(trashedAt = null, parentId = it.originalParentId) else it
                                             }
                                         )
-                                        Toast.makeText(context, "${item.name} dipulihkan", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "${item.name} restored", Toast.LENGTH_SHORT).show()
                                     }
                                 )
                             }
@@ -1096,7 +1245,140 @@ fun DriveScreen(
         }
     }
 
-    // Dialog: Buat Folder Baru (default Private; switch Shared folder; otomatis Shared jika di dalam folder Shared)
+    // Dialog: Upload Progress / Transfers
+    if (showTransfersDialog) {
+        AlertDialog(
+            onDismissRequest = { showTransfersDialog = false },
+            containerColor = DarkDialog,
+            titleContentColor = DarkTextPrimary,
+            textContentColor = DarkTextSecondary,
+            shape = RoundedCornerShape(26.dp),
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Uploads & Transfers", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                    if (activeTransferCount > 0) {
+                        Text(
+                            text = "$activeTransferCount active",
+                            color = DarkAccent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            },
+            text = {
+                val allEmpty = activeTransfers.isEmpty() && failedTransfers.isEmpty() && completedTransfers.isEmpty()
+                if (allEmpty) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudDone,
+                            contentDescription = null,
+                            tint = DarkTextSecondary.copy(alpha = 0.6f),
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "No active uploads",
+                            color = DarkTextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Files uploaded in Drive will show their live cloud backup progress here.",
+                            color = DarkTextSecondary,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (activeTransfers.isNotEmpty()) {
+                            item {
+                                Text("Uploading", color = DarkAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            items(activeTransfers, key = { it.id }) { task ->
+                                TransferProgressRow(
+                                    task = task,
+                                    isFailed = false,
+                                    isDone = false,
+                                    onCancel = {
+                                        scope.launch { transferRepo?.cancel(task.id) }
+                                    },
+                                    onRetry = {}
+                                )
+                            }
+                        }
+                        if (failedTransfers.isNotEmpty()) {
+                            item {
+                                Spacer(Modifier.height(4.dp))
+                                Text("Failed", color = DarkDanger, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            items(failedTransfers, key = { it.id }) { task ->
+                                TransferProgressRow(
+                                    task = task,
+                                    isFailed = true,
+                                    isDone = false,
+                                    onCancel = {
+                                        scope.launch { transferRepo?.cancel(task.id) }
+                                    },
+                                    onRetry = {
+                                        scope.launch { transferRepo?.retry(task.id) }
+                                    }
+                                )
+                            }
+                        }
+                        if (completedTransfers.isNotEmpty()) {
+                            item {
+                                Spacer(Modifier.height(4.dp))
+                                Text("Completed", color = DarkSuccess, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            items(completedTransfers.take(10), key = { it.id }) { task ->
+                                TransferProgressRow(
+                                    task = task,
+                                    isFailed = false,
+                                    isDone = true,
+                                    onCancel = {},
+                                    onRetry = {}
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showTransfersDialog = false },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White)
+                ) { Text("Close") }
+            },
+            dismissButton = if (completedTransfers.isNotEmpty()) {
+                {
+                    TextButton(
+                        onClick = { scope.launch { transferRepo?.clearFinished() } },
+                        colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
+                    ) { Text("Clear finished") }
+                }
+            } else null
+        )
+    }
+
+    // Dialog: New Folder (defaults to Private; toggle Shared folder; inherits Shared inside a Shared folder)
     if (showCreateFolderDialog) {
         val parentIsShared = currentFolder?.channelType == DriveChannelType.SHARED
         var folderName by remember { mutableStateOf("") }
@@ -1108,13 +1390,13 @@ fun DriveScreen(
             titleContentColor = DarkTextPrimary,
             textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(26.dp),
-            title = { Text("Folder Baru", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text("New Folder", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     OutlinedTextField(
                         value = folderName,
                         onValueChange = { folderName = it },
-                        label = { Text("Nama folder") },
+                        label = { Text("Folder name") },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         colors = darkTextFieldColors(),
@@ -1140,9 +1422,9 @@ fun DriveScreen(
                             )
                             Text(
                                 text = when {
-                                    parentIsShared -> "Otomatis ikut Shared (channel s)"
-                                    isSharedFolder -> "Masuk ke channel Shared (s)"
-                                    else -> "Private • channel pribadi (p)"
+                                    parentIsShared -> "Inherits Shared (channel s)"
+                                    isSharedFolder -> "Synced to Shared channel (s)"
+                                    else -> "Private • personal channel (p)"
                                 },
                                 color = DarkTextSecondary,
                                 fontSize = 11.sp
@@ -1185,7 +1467,7 @@ fun DriveScreen(
                                 kind = DriveItemKind.FOLDER,
                                 isCloudSynced = true,
                                 uploaderUserId = currentUserId,
-                                uploaderName = "Saya",
+                                uploaderName = "Me",
                                 createdAt = now,
                                 modifiedAt = now,
                                 lastOpenedAt = now,
@@ -1195,21 +1477,21 @@ fun DriveScreen(
                             DriveHaptics.confirmAction(context)
                             persist(listOf(newFolder) + entries)
                             showCreateFolderDialog = false
-                            val info = if (finalShared) "Shared folder \"$trimmed\" dibuat" else "Folder \"$trimmed\" dibuat"
+                            val info = if (finalShared) "Shared folder \"$trimmed\" created" else "Folder \"$trimmed\" created"
                             Toast.makeText(context, info, Toast.LENGTH_SHORT).show()
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White)
                 ) {
-                    Text("Buat")
+                    Text("Create")
                 }
             },
             dismissButton = {
                 TextButton(
                     onClick = { showCreateFolderDialog = false },
                     colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
-                ) { Text("Batal") }
+                ) { Text("Cancel") }
             }
         )
     }
@@ -1223,7 +1505,7 @@ fun DriveScreen(
             titleContentColor = DarkTextPrimary,
             textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(26.dp),
-            title = { Text("Ubah Nama", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text("Rename", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 OutlinedTextField(
                     value = newName,
@@ -1249,13 +1531,13 @@ fun DriveScreen(
                     },
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White)
-                ) { Text("Simpan") }
+                ) { Text("Save") }
             },
             dismissButton = {
                 TextButton(
                     onClick = { renameTarget = null },
                     colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
-                ) { Text("Batal") }
+                ) { Text("Cancel") }
             }
         )
     }
@@ -1271,7 +1553,7 @@ fun DriveScreen(
             titleContentColor = DarkTextPrimary,
             textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(26.dp),
-            title = { Text("Pindahkan \"${target.name}\"", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text("Move \"${target.name}\"", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (target.channelType == DriveChannelType.PRIVATE) {
@@ -1287,11 +1569,11 @@ fun DriveScreen(
                         ) {
                             Icon(Icons.Rounded.Folder, contentDescription = null, tint = DarkAccent)
                             Spacer(Modifier.width(8.dp))
-                            Text("Root Drive (Utama)")
+                            Text("Drive Root")
                         }
                     } else {
                         Text(
-                            text = "Item di folder shared hanya dapat dipindahkan di dalam sesama folder shared.",
+                            text = "Items in a shared folder can only be moved into another shared folder.",
                             style = MaterialTheme.typography.bodySmall,
                             color = DarkTextSecondary
                         )
@@ -1323,12 +1605,12 @@ fun DriveScreen(
                 TextButton(
                     onClick = { moveTarget = null },
                     colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
-                ) { Text("Tutup") }
+                ) { Text("Close") }
             }
         )
     }
 
-    // Dialog: Share / Add Friend / Invite Link
+    // Dialog: Share / Manage Members / Invite Link
     shareTarget?.let { target ->
         var usernameInput by remember { mutableStateOf("") }
         val link = target.inviteLink ?: "https://t.me/+teledrive-${target.id.take(8)}"
@@ -1338,13 +1620,13 @@ fun DriveScreen(
             titleContentColor = DarkTextPrimary,
             textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(26.dp),
-            title = { Text("Kelola Anggota \"${target.name}\"", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text("Manage Members \"${target.name}\"", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         value = usernameInput,
                         onValueChange = { usernameInput = it },
-                        label = { Text("Tambah via @username / kontak") },
+                        label = { Text("Add via @username / contact") },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         colors = darkTextFieldColors(),
@@ -1366,7 +1648,7 @@ fun DriveScreen(
                                         )
                                     } else it
                                 })
-                                Toast.makeText(context, "Undangan dikirim ke ${usernameInput.trim()}", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Invitation sent to ${usernameInput.trim()}", Toast.LENGTH_SHORT).show()
                                 usernameInput = ""
                             }
                         },
@@ -1376,7 +1658,7 @@ fun DriveScreen(
                     ) {
                         Icon(Icons.Rounded.PersonAdd, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Tambah Anggota")
+                        Text("Add Member")
                     }
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -1400,10 +1682,10 @@ fun DriveScreen(
                                     DriveHaptics.tap(view)
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     cm.setPrimaryClip(ClipData.newPlainText("Invite Link", link))
-                                    Toast.makeText(context, "Link undangan disalin", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Invite link copied", Toast.LENGTH_SHORT).show()
                                 }
                             ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Salin link", tint = DarkAccent)
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy link", tint = DarkAccent)
                             }
                         }
                     }
@@ -1414,12 +1696,12 @@ fun DriveScreen(
                     onClick = { shareTarget = null },
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White)
-                ) { Text("Selesai") }
+                ) { Text("Done") }
             }
         )
     }
 
-    // Dialog: Konfirmasi Pindah ke Trash
+    // Dialog: Move to Trash confirmation
     if (deleteConfirmTargets.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { deleteConfirmTargets = emptyList() },
@@ -1427,10 +1709,10 @@ fun DriveScreen(
             titleContentColor = DarkTextPrimary,
             textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(26.dp),
-            title = { Text("Pindahkan ke Trash?", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text("Move to Trash?", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
-                    "${deleteConfirmTargets.size} item akan dipindahkan ke Trash selama 30 hari sebelum dihapus permanen. Anda masih bisa memulihkannya kapan saja.",
+                    "${deleteConfirmTargets.size} item(s) will be moved to Trash for 30 days before permanent deletion. You can restore them anytime.",
                     color = DarkTextSecondary
                 )
             },
@@ -1445,22 +1727,22 @@ fun DriveScreen(
                         })
                         deleteConfirmTargets = emptyList()
                         selectedIds = emptySet()
-                        Toast.makeText(context, "Dipindahkan ke Trash", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Moved to Trash", Toast.LENGTH_SHORT).show()
                     },
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = DarkDanger, contentColor = Color.White)
-                ) { Text("Hapus") }
+                ) { Text("Delete") }
             },
             dismissButton = {
                 TextButton(
                     onClick = { deleteConfirmTargets = emptyList() },
                     colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
-                ) { Text("Batal") }
+                ) { Text("Cancel") }
             }
         )
     }
 
-    // Dialog: Konfirmasi Hapus Permanen
+    // Dialog: Delete Forever confirmation
     if (permanentDeleteTargets.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { permanentDeleteTargets = emptyList() },
@@ -1468,10 +1750,10 @@ fun DriveScreen(
             titleContentColor = DarkTextPrimary,
             textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(26.dp),
-            title = { Text("Hapus Permanen?", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text("Delete Forever?", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
-                    "${permanentDeleteTargets.size} item akan dihapus selamanya dan tidak bisa dipulihkan.",
+                    "${permanentDeleteTargets.size} item(s) will be permanently deleted and cannot be recovered.",
                     color = DarkTextSecondary
                 )
             },
@@ -1483,18 +1765,90 @@ fun DriveScreen(
                         persist(entries.filterNot { it.id in ids })
                         permanentDeleteTargets = emptyList()
                         selectedIds = emptySet()
-                        Toast.makeText(context, "Dihapus permanen", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Deleted forever", Toast.LENGTH_SHORT).show()
                     },
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = DarkDanger, contentColor = Color.White)
-                ) { Text("Hapus Selamanya") }
+                ) { Text("Delete Forever") }
             },
             dismissButton = {
                 TextButton(
                     onClick = { permanentDeleteTargets = emptyList() },
                     colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
-                ) { Text("Batal") }
+                ) { Text("Cancel") }
             }
+        )
+    }
+}
+
+@Composable
+private fun TransferProgressRow(
+    task: TransferTask,
+    isFailed: Boolean,
+    isDone: Boolean,
+    onCancel: () -> Unit,
+    onRetry: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(DarkSurfaceElevated)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = task.displayName,
+                color = DarkTextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (isFailed) {
+                IconButton(onClick = onRetry, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Retry", tint = DarkAccent, modifier = Modifier.size(18.dp))
+                }
+            } else if (!isDone) {
+                IconButton(onClick = onCancel, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = DarkTextSecondary, modifier = Modifier.size(16.dp))
+                }
+            } else {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = DarkSuccess, modifier = Modifier.size(18.dp))
+            }
+        }
+        if (!isDone && !isFailed) {
+            LinearProgressIndicator(
+                progress = { task.progress },
+                color = DarkAccent,
+                trackColor = DarkCard,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(3.dp))
+            )
+        }
+        val statusText = when {
+            isFailed -> task.errorMessage ?: "Upload failed"
+            isDone -> "Synced to cloud • ${formatSize(task.sizeBytes)}"
+            else -> {
+                val pct = (task.progress * 100).toInt()
+                val speed = if (task.speedBytesPerSecond > 0) " • ${formatSize(task.speedBytesPerSecond)}/s" else ""
+                "$pct% • ${formatSize(task.transferredBytes)} / ${formatSize(task.sizeBytes)}$speed"
+            }
+        }
+        Text(
+            text = statusText,
+            color = if (isFailed) DarkDanger else DarkTextSecondary,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -1533,6 +1887,29 @@ private fun BottomNavItem(
             fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) DarkTextPrimary else DarkTextSecondary
+        )
+    }
+}
+
+@Composable
+private fun CloudStatusBadge(item: DriveEntry) {
+    when {
+        item.isUploading -> CircularProgressIndicator(
+            color = DarkAccent,
+            strokeWidth = 1.5.dp,
+            modifier = Modifier.size(12.dp)
+        )
+        item.isCloudSynced -> Icon(
+            imageVector = Icons.Rounded.CloudDone,
+            contentDescription = "Backed up",
+            tint = DarkSuccess,
+            modifier = Modifier.size(13.dp)
+        )
+        else -> Icon(
+            imageVector = Icons.Rounded.CloudOff,
+            contentDescription = "On this device",
+            tint = DarkTextSecondary.copy(alpha = 0.65f),
+            modifier = Modifier.size(12.dp)
         )
     }
 }
@@ -1620,10 +1997,10 @@ private fun DriveListRow(
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     val subtitle = if (showingTrash) {
-                        "Sisa ${item.daysLeftInTrash()} hari"
+                        "${item.daysLeftInTrash()} day(s) left"
                     } else {
                         val tag = if (item.channelType == DriveChannelType.SHARED) "Shared • s" else "Private • p"
                         if (item.isFolder) {
@@ -1640,12 +2017,7 @@ private fun DriveListRow(
                         overflow = TextOverflow.Ellipsis
                     )
                     if (!item.isFolder && !showingTrash) {
-                        Icon(
-                            imageVector = if (item.isCloudSynced) Icons.Rounded.CloudDone else Icons.Rounded.CloudUpload,
-                            contentDescription = null,
-                            tint = if (item.isCloudSynced) DarkAccent else DarkTextSecondary.copy(alpha = 0.65f),
-                            modifier = Modifier.size(12.dp)
-                        )
+                        CloudStatusBadge(item)
                     }
                 }
             }
@@ -1654,7 +2026,7 @@ private fun DriveListRow(
                     onClick = { menuExpanded = true },
                     modifier = Modifier.size(34.dp)
                 ) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = "Opsi", tint = DarkTextSecondary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "Options", tint = DarkTextSecondary, modifier = Modifier.size(18.dp))
                 }
                 ItemDropdownMenu(
                     expanded = menuExpanded,
@@ -1752,7 +2124,7 @@ private fun DriveGridCard(
                         ) {
                             Icon(
                                 Icons.Rounded.MoreVert,
-                                contentDescription = "Opsi",
+                                contentDescription = "Options",
                                 tint = DarkTextSecondary,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -1786,11 +2158,11 @@ private fun DriveGridCard(
             Spacer(Modifier.height(2.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
                     text = if (showingTrash) {
-                        "Sisa ${item.daysLeftInTrash()} hari"
+                        "${item.daysLeftInTrash()} day(s) left"
                     } else if (item.channelType == DriveChannelType.SHARED) {
                         "Shared • s"
                     } else {
@@ -1801,12 +2173,7 @@ private fun DriveGridCard(
                     maxLines = 1
                 )
                 if (!item.isFolder && !showingTrash) {
-                    Icon(
-                        imageVector = if (item.isCloudSynced) Icons.Rounded.CloudDone else Icons.Rounded.CloudUpload,
-                        contentDescription = null,
-                        tint = if (item.isCloudSynced) DarkAccent else DarkTextSecondary.copy(alpha = 0.65f),
-                        modifier = Modifier.size(12.dp)
-                    )
+                    CloudStatusBadge(item)
                 }
             }
         }
@@ -1835,13 +2202,13 @@ private fun ItemDropdownMenu(
     ) {
         if (showingTrash) {
             DropdownMenuItem(
-                text = { Text("Pulihkan") },
+                text = { Text("Restore") },
                 leadingIcon = { Icon(Icons.Rounded.RestoreFromTrash, contentDescription = null) },
                 colors = darkMenuItemColors(DarkAccent),
                 onClick = { onDismiss(); onRestore() }
             )
             DropdownMenuItem(
-                text = { Text("Hapus Permanen") },
+                text = { Text("Delete Forever") },
                 leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
                 colors = darkMenuItemColors(DarkDanger),
                 onClick = { onDismiss(); onDelete() }
@@ -1849,14 +2216,14 @@ private fun ItemDropdownMenu(
         } else {
             if (!isFolder) {
                 DropdownMenuItem(
-                    text = { Text("Buka / Stream") },
+                    text = { Text("Open / Stream") },
                     leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                     colors = darkMenuItemColors(),
                     onClick = { onDismiss(); onDownload() }
                 )
             }
             DropdownMenuItem(
-                text = { Text(if (isStarred) "Hapus Bintang" else "Beri Bintang") },
+                text = { Text(if (isStarred) "Remove Star" else "Add Star") },
                 leadingIcon = {
                     Icon(
                         if (isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
@@ -1867,25 +2234,25 @@ private fun ItemDropdownMenu(
                 onClick = { onDismiss(); onToggleStar() }
             )
             DropdownMenuItem(
-                text = { Text("Ubah Nama") },
+                text = { Text("Rename") },
                 leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
                 colors = darkMenuItemColors(),
                 onClick = { onDismiss(); onRename() }
             )
             DropdownMenuItem(
-                text = { Text("Pindahkan") },
+                text = { Text("Move") },
                 leadingIcon = { Icon(Icons.Rounded.DriveFileMove, contentDescription = null) },
                 colors = darkMenuItemColors(),
                 onClick = { onDismiss(); onMove() }
             )
             DropdownMenuItem(
-                text = { Text("Bagikan / Tambah Anggota") },
+                text = { Text("Share / Add Member") },
                 leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
                 colors = darkMenuItemColors(),
                 onClick = { onDismiss(); onShare() }
             )
             DropdownMenuItem(
-                text = { Text("Hapus") },
+                text = { Text("Delete") },
                 leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
                 colors = darkMenuItemColors(DarkDanger),
                 onClick = { onDismiss(); onDelete() }
@@ -1907,8 +2274,21 @@ private fun iconForEntry(item: DriveEntry): Pair<ImageVector, Color> = when {
 }
 
 private fun openEntry(context: Context, item: DriveEntry) {
+    // 1. Prefer direct in-app streaming via TeleDrive's ViewerActivity whenever cloudFileId is available
+    val cloudId = item.cloudFileId
+    if (!cloudId.isNullOrBlank()) {
+        val intent = Intent(context, ViewerActivity::class.java).apply {
+            putExtra("cloudId", cloudId)
+        }
+        runCatching {
+            context.startActivity(intent)
+            return
+        }
+    }
+
+    // 2. Fallback to local URI if file hasn't synced to cloud yet
     val uriStr = item.localUri ?: run {
-        Toast.makeText(context, "Menyiapkan stream dari TeleDrive Cloud...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Waiting for cloud upload to finish...", Toast.LENGTH_SHORT).show()
         return
     }
     val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -1916,8 +2296,22 @@ private fun openEntry(context: Context, item: DriveEntry) {
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     runCatching { context.startActivity(intent) }.onFailure {
-        Toast.makeText(context, "Tidak ada aplikasi untuk membuka format ini", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "No app found to open this file type", Toast.LENGTH_SHORT).show()
     }
+}
+
+private fun copyUriToTempFile(context: Context, uri: Uri, displayName: String): File? {
+    return runCatching {
+        val dir = File(context.cacheDir, "drive_uploads").apply { mkdirs() }
+        val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val dest = File(dir, "${System.currentTimeMillis()}_$safeName")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            dest.outputStream().use { output ->
+                input.copyTo(output)
+            }
+        } ?: return null
+        dest
+    }.getOrNull()
 }
 
 private fun queryFileMeta(context: Context, uri: Uri): Pair<String, Long> {

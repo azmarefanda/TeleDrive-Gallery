@@ -42,11 +42,12 @@ class DriveStore(context: Context) {
                         mimeType = obj.optString("mimeType", "application/octet-stream"),
                         sizeBytes = obj.optLong("sizeBytes", 0L),
                         localUri = if (obj.isNull("localUri")) null else obj.optString("localUri"),
+                        cloudFileId = if (obj.isNull("cloudFileId")) null else obj.optString("cloudFileId"),
                         telegramMessageId = if (obj.isNull("telegramMessageId")) null else obj.optLong("telegramMessageId"),
                         isCloudSynced = obj.optBoolean("isCloudSynced", !obj.isNull("telegramMessageId")),
                         isUploading = false,
                         uploaderUserId = obj.optLong("uploaderUserId", 0L),
-                        uploaderName = obj.optString("uploaderName", "Saya"),
+                        uploaderName = obj.optString("uploaderName", "Me"),
                         createdAt = obj.optLong("createdAt", now),
                         modifiedAt = modifiedAt,
                         lastOpenedAt = obj.optLong("lastOpenedAt", modifiedAt),
@@ -82,6 +83,7 @@ class DriveStore(context: Context) {
                 put("mimeType", entry.mimeType)
                 put("sizeBytes", entry.sizeBytes)
                 put("localUri", entry.localUri ?: JSONObject.NULL)
+                put("cloudFileId", entry.cloudFileId ?: JSONObject.NULL)
                 put("telegramMessageId", entry.telegramMessageId ?: JSONObject.NULL)
                 put("isCloudSynced", entry.isCloudSynced)
                 put("uploaderUserId", entry.uploaderUserId)
