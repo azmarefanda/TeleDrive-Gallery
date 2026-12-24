@@ -291,7 +291,8 @@ fun DriveScreen(
                     } else e
                 }
                 if (migrated) {
-                    persist(updated)
+                    entries = updated
+                    store.saveEntries(updated)
                 }
             }
         }
