@@ -3793,6 +3793,9 @@ private fun DriveGridCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleStar: () -> Unit,
+    onTogglePin: () -> Unit = {},
+    onDetails: () -> Unit = {},
+    onFolderSettings: () -> Unit = {},
     onRename: () -> Unit,
     onMove: () -> Unit,
     onShare: () -> Unit,
@@ -3937,64 +3940,6 @@ private fun DriveGridCard(
                         onDelete = onDelete,
                         onRestore = onRestore
                     )
-                }
-            } else Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(tint.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else icon,
-                        contentDescription = null,
-                        tint = tint,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (item.isStarred) {
-                        Icon(
-                            imageVector = Icons.Rounded.Star,
-                            contentDescription = null,
-                            tint = DarkStarGold,
-                            modifier = Modifier
-                                .padding(end = 2.dp)
-                                .size(14.dp)
-                        )
-                    }
-                    Box {
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                Icons.Rounded.MoreVert,
-                                contentDescription = "Options",
-                                tint = DarkTextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        ItemDropdownMenu(
-                            expanded = menuExpanded,
-                            showingTrash = showingTrash,
-                            isFolder = item.isFolder,
-                            isStarred = item.isStarred,
-                            onDismiss = { menuExpanded = false },
-                            onToggleStar = onToggleStar,
-                            onDownload = onDownload,
-                            onRename = onRename,
-                            onMove = onMove,
-                            onShare = onShare,
-                            onDelete = onDelete,
-                            onRestore = onRestore
-                        )
-                    }
                 }
             }
             Spacer(Modifier.height(12.dp))
