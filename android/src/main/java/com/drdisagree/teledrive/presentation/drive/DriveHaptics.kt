@@ -17,6 +17,25 @@ object DriveHaptics {
         runCatching {
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         }
+        pressBounce(view)
+    }
+
+    fun pressBounce(view: View) {
+        runCatching {
+            view.animate().cancel()
+            view.animate()
+                .scaleX(0.92f)
+                .scaleY(0.92f)
+                .setDuration(70L)
+                .withEndAction {
+                    view.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(110L)
+                        .start()
+                }
+                .start()
+        }
     }
 
     fun select(view: View) {

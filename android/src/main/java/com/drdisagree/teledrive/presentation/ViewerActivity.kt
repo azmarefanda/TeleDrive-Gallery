@@ -1008,13 +1008,227 @@ class ViewerActivity : Activity() {
         if (resultCode != RESULT_OK) return
         if (requestCode == 9912) {
             val pickedUri = data?.data ?: return
-            saveAndApplyAudioCover(pickedUri)
+            showAudioCoverEditorDialog(pickedUri)
             return
         }
         if (requestCode == 2) finish() else { isFavorite = !isFavorite; paintHeart() }
     }
 
     private fun audioCoverPrefs() = getSharedPreferences("teledrive_audio_covers", Context.MODE_PRIVATE)
+
+    private fun showAudioCoverEditorDialog(pickedUri: Uri) {
+        val mime = contentResolver.getType(pickedUri).orEmpty().lowercase()
+        val isVideo = mime.startsWith("video/")
+        val isGif = mime.contains("gif")
+
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.setCancelable(false)
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(20), dp(20), dp(20))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(24).toFloat()
+                setColor(Color.parseColor("#141418"))
+                setStroke(dp(1), Color.parseColor("#2A2A32"))
+            }
+        }
+
+        card.addView(TextView(this).apply {
+            text = if (isVideo) "Crop 1:1 & Trim (3–5s)" else "Crop 1:1 Cover"
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+
+        val previewSize = dp(220)
+        val previewBox = FrameLayout(this).apply {
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, dp(18).toFloat())
+                }
+            }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#0D0D10"))
+                setStroke(dp(1), Color.parseColor("#3A3A44"))
+            }
+        }
+
+        var cropScale = 1f
+        var cropTx = 0f
+        var cropTy = 0f
+        var startMs = 0
+        var endMs = 5000
+        var totalDurMs = 5000
+
+        val previewTarget: View = if (isVideo) {
+            VideoView(this).apply {
+                setVideoURI(pickedUri)
+                setOnPreparedListener { mp ->
+                    totalDurMs = mp.duration.coerceAtLeast(1000)
+                    endMs = minOf(totalDurMs, 5000)
+                    mp.isLooping = true
+                    mp.setVolume(0f, 0f)
+                    val vw = mp.videoWidth.toFloat().coerceAtLeast(1f)
+                    val vh = mp.videoHeight.toFloat().coerceAtLeast(1f)
+                    val fill = maxOf(previewSize / vw, previewSize / vh)
+                    scaleX = fill * cropScale
+                    scaleY = fill * cropScale
+                    start()
+                }
+                setOnErrorListener { _, _, _ -> true }
+            }
+        } else {
+            ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageURI(pickedUri)
+            }
+        }
+        previewBox.addView(previewTarget, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+
+        // Drag to pan with magnetic center snap
+        var lastX = 0f
+        var lastY = 0f
+        previewBox.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { lastX = ev.rawX; lastY = ev.rawY; true }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val nx = (cropTx + (ev.rawX - lastX)).coerceIn(-dp(120).toFloat(), dp(120).toFloat())
+                    val ny = (cropTy + (ev.rawY - lastY)).coerceIn(-dp(120).toFloat(), dp(120).toFloat())
+                    lastX = ev.rawX; lastY = ev.rawY
+                    cropTx = if (kotlin.math.abs(nx) < 18f) 0f else nx
+                    cropTy = if (kotlin.math.abs(ny) < 18f) 0f else ny
+                    previewTarget.translationX = cropTx
+                    previewTarget.translationY = cropTy
+                    true
+                }
+                else -> false
+            }
+        }
+        card.addView(previewBox, LinearLayout.LayoutParams(previewSize, previewSize).apply { bottomMargin = dp(12) })
+
+        // Zoom slider
+        card.addView(TextView(this).apply {
+            text = "Zoom"
+            setTextColor(Color.parseColor("#9A9AA3"))
+            textSize = 12f
+        }, LinearLayout.LayoutParams(-1, -2))
+        val zoomBar = SeekBar(this).apply {
+            max = 200
+            progress = 0
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) {
+                    cropScale = 1f + (p / 100f)
+                    if (!isVideo) {
+                        previewTarget.scaleX = cropScale
+                        previewTarget.scaleY = cropScale
+                    }
+                }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            })
+        }
+        card.addView(zoomBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        // Trim duration slider (video only, max 5s)
+        if (isVideo) {
+            val durLabel = TextView(this).apply {
+                text = "Start: 0s  ·  Loop length: 5s"
+                setTextColor(Color.parseColor("#9A9AA3"))
+                textSize = 12f
+            }
+            card.addView(durLabel, LinearLayout.LayoutParams(-1, -2))
+            val startBar = SeekBar(this).apply {
+                max = 100
+                progress = 0
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) {
+                        val maxStart = (totalDurMs - 5000).coerceAtLeast(0)
+                        startMs = ((p / 100f) * maxStart).toInt()
+                        endMs = minOf(totalDurMs, startMs + 5000)
+                        durLabel.text = "Start: ${startMs / 1000}s  ·  Loop length: ${((endMs - startMs) / 1000).coerceAtLeast(1)}s"
+                        if (u && previewTarget is VideoView) previewTarget.seekTo(startMs)
+                    }
+                    override fun onStartTrackingTouch(s: SeekBar) {}
+                    override fun onStopTrackingTouch(s: SeekBar) {}
+                })
+            }
+            card.addView(startBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+        }
+
+        // Action row: Cancel (discard confirmation) & Done (save confirmation)
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        fun confirmDiscard() {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Discard changes?")
+                .setMessage("Continue editing or discard this cover?")
+                .setPositiveButton("Continue editing", null)
+                .setNegativeButton("Discard") { _, _ ->
+                    if (previewTarget is VideoView) runCatching { previewTarget.stopPlayback() }
+                    dialog.dismiss()
+                }
+                .show()
+        }
+        fun confirmSave() {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Save cover?")
+                .setMessage("Apply this 1:1 cover to this audio?")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save") { _, _ ->
+                    if (previewTarget is VideoView) runCatching { previewTarget.stopPlayback() }
+                    audioCoverPrefs().edit()
+                        .putFloat("scale_$audioCoverKey", cropScale)
+                        .putFloat("tx_$audioCoverKey", cropTx)
+                        .putFloat("ty_$audioCoverKey", cropTy)
+                        .putInt("start_$audioCoverKey", startMs)
+                        .putInt("end_$audioCoverKey", endMs)
+                        .apply()
+                    dialog.dismiss()
+                    saveAndApplyAudioCover(pickedUri)
+                }
+                .show()
+        }
+
+        val cancelBtn = TextView(this).apply {
+            text = "Cancel"
+            setTextColor(Color.parseColor("#B4B4BE"))
+            textSize = 14f
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            setOnClickListener { haptic(it); confirmDiscard() }
+        }
+        val doneBtn = TextView(this).apply {
+            text = "Done"
+            setTextColor(Color.parseColor("#09090B"))
+            textSize = 14f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(dp(20), dp(10), dp(20), dp(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.WHITE)
+            }
+            setOnClickListener { haptic(it); confirmSave() }
+        }
+        btnRow.addView(cancelBtn)
+        btnRow.addView(doneBtn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) })
+        card.addView(btnRow, LinearLayout.LayoutParams(-1, -2))
+
+        dialog.setOnKeyListener { _, code, ev ->
+            if (code == android.view.KeyEvent.KEYCODE_BACK && ev.action == android.view.KeyEvent.ACTION_UP) {
+                confirmDiscard(); true
+            } else false
+        }
+        dialog.setContentView(card, LinearLayout.LayoutParams(dp(310), -2))
+        dialog.show()
+    }
 
     private fun saveAndApplyAudioCover(pickedUri: Uri) {
         scope.launch(Dispatchers.IO) {
@@ -1059,6 +1273,11 @@ class ViewerActivity : Activity() {
             box.removeView(oldVv)
             audioArtVideo = null
         }
+        val savedScale = prefs.getFloat("scale_$audioCoverKey", 1f)
+        val savedTx = prefs.getFloat("tx_$audioCoverKey", 0f)
+        val savedTy = prefs.getFloat("ty_$audioCoverKey", 0f)
+        val trimStartMs = prefs.getInt("start_$audioCoverKey", 0)
+        val trimEndMs = prefs.getInt("end_$audioCoverKey", 5000)
         if (kind == "video") {
             img.visibility = View.GONE
             val vv = VideoView(this).apply {
@@ -1066,12 +1285,30 @@ class ViewerActivity : Activity() {
                 setOnPreparedListener { mp ->
                     mp.isLooping = true
                     mp.setVolume(0f, 0f)
+                    val vw = mp.videoWidth.toFloat().coerceAtLeast(1f)
+                    val vh = mp.videoHeight.toFloat().coerceAtLeast(1f)
+                    val bw = box.width.toFloat().coerceAtLeast(dp(220).toFloat())
+                    val bh = box.height.toFloat().coerceAtLeast(dp(220).toFloat())
+                    val fillScale = maxOf(bw / vw, bh / vh)
+                    scaleX = fillScale * savedScale
+                    scaleY = fillScale * savedScale
+                    translationX = savedTx
+                    translationY = savedTy
+                    if (trimStartMs > 0) seekTo(trimStartMs)
                     start()
                 }
                 setOnErrorListener { _, _, _ -> true }
             }
-            box.addView(vv, 0, FrameLayout.LayoutParams(-1, -1))
+            box.addView(vv, 0, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
             audioArtVideo = vv
+            scope.launch {
+                while (isActive && audioArtVideo === vv) {
+                    if (vv.isPlaying && trimEndMs > trimStartMs && vv.currentPosition >= trimEndMs) {
+                        vv.seekTo(trimStartMs)
+                    }
+                    delay(120)
+                }
+            }
         } else {
             img.visibility = View.VISIBLE
             img.setPadding(0, 0, 0, 0)
