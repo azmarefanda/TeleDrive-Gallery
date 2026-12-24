@@ -15,7 +15,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,10 +32,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+private val DrivePopupBg = Color(0xFF1C1C1E)
+private val DriveAccent = Color(0xFF0D84FF)
+private val DriveTextSecondary = Color(0xFFA0A0A8)
+
 /**
  * Letakkan composable ini di kiri atas header GalleryActivity.
- * Ketika ditekan, memunculkan dialog konfirmasi rounded dengan haptic feedback
- * sebelum membuka layar Drive.
+ * Ketika ditekan, memunculkan dialog konfirmasi rounded bertema gelap
+ * dengan haptic feedback sebelum membuka layar Drive.
  */
 @Composable
 fun DriveModeSwitcherButton(
@@ -84,16 +87,21 @@ fun DriveModeSwitcherButton(
     if (showConfirm) {
         AlertDialog(
             onDismissRequest = { showConfirm = false },
+            containerColor = DrivePopupBg,
+            titleContentColor = Color.White,
+            textContentColor = DriveTextSecondary,
             shape = RoundedCornerShape(28.dp),
             title = {
                 Text(
                     text = "Beralih ke Drive?",
+                    color = Color.White,
                     fontWeight = FontWeight.SemiBold
                 )
             },
             text = {
                 Text(
-                    text = "Tampilan akan berpindah ke mode Drive untuk mengelola semua format file, folder pribadi, folder bersama, dan Trash."
+                    text = "Tampilan akan berpindah ke mode Drive untuk mengelola semua format file, folder pribadi, folder bersama, dan Trash.",
+                    color = DriveTextSecondary
                 )
             },
             confirmButton = {
@@ -105,7 +113,8 @@ fun DriveModeSwitcherButton(
                     },
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary
+                        containerColor = DriveAccent,
+                        contentColor = Color.White
                     )
                 ) {
                     Text("Buka Drive")
@@ -117,7 +126,10 @@ fun DriveModeSwitcherButton(
                         DriveHaptics.tap(view)
                         showConfirm = false
                     },
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = DriveTextSecondary
+                    )
                 ) {
                     Text("Batal")
                 }

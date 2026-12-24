@@ -80,14 +80,18 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -107,11 +111,62 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+
+// Dark palette matching GalleryActivity
+private val DarkBg = Color(0xFF000000)
+private val DarkCard = Color(0xFF1A1A1A)
+private val DarkCardSelected = Color(0xFF142A47)
+private val DarkDialog = Color(0xFF1C1C1E)
+private val DarkBottomBar = Color(0xFF161616)
+private val DarkSurfaceElevated = Color(0xFF262629)
+private val DarkBorder = Color(0xFF333338)
+private val DarkTextPrimary = Color.White
+private val DarkTextSecondary = Color(0xFFA0A0A8)
+private val DarkAccent = Color(0xFF0D84FF)
+private val DarkDanger = Color(0xFFFF453A)
+
+@Composable
+private fun darkTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = DarkTextPrimary,
+    unfocusedTextColor = DarkTextPrimary,
+    focusedContainerColor = DarkSurfaceElevated,
+    unfocusedContainerColor = DarkSurfaceElevated,
+    focusedBorderColor = DarkAccent,
+    unfocusedBorderColor = DarkBorder,
+    cursorColor = DarkAccent,
+    focusedLabelColor = DarkAccent,
+    unfocusedLabelColor = DarkTextSecondary,
+    focusedPlaceholderColor = DarkTextSecondary,
+    unfocusedPlaceholderColor = DarkTextSecondary
+)
+
+@Composable
+private fun darkChipColors() = FilterChipDefaults.filterChipColors(
+    containerColor = DarkCard,
+    labelColor = DarkTextSecondary,
+    iconColor = DarkTextSecondary,
+    selectedContainerColor = DarkAccent.copy(alpha = 0.22f),
+    selectedLabelColor = DarkTextPrimary,
+    selectedLeadingIconColor = DarkAccent
+)
+
+@Composable
+private fun darkChipBorder(selected: Boolean) = FilterChipDefaults.filterChipBorder(
+    enabled = true,
+    selected = selected,
+    borderColor = DarkBorder,
+    selectedBorderColor = DarkAccent.copy(alpha = 0.65f)
+)
+
+@Composable
+private fun darkMenuItemColors(tint: Color = DarkTextPrimary) = MenuDefaults.itemColors(
+    textColor = tint,
+    leadingIconColor = tint
+)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -218,16 +273,15 @@ fun DriveScreen(
         }
     }
 
-    val surfaceBg = MaterialTheme.colorScheme.surface
-    val cardColor = MaterialTheme.colorScheme.surfaceContainerLow
-
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = surfaceBg,
+        containerColor = DarkBg,
+        contentColor = DarkTextPrimary,
         topBar = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(DarkBg)
                     .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
@@ -248,7 +302,8 @@ fun DriveScreen(
                     ) {
                         Icon(
                             imageVector = if (selectedIds.isNotEmpty()) Icons.Rounded.Close else Icons.Rounded.ArrowBack,
-                            contentDescription = "Kembali"
+                            contentDescription = "Kembali",
+                            tint = DarkTextPrimary
                         )
                     }
 
@@ -260,6 +315,7 @@ fun DriveScreen(
                             else -> "Drive"
                         },
                         style = MaterialTheme.typography.titleLarge,
+                        color = DarkTextPrimary,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -273,7 +329,7 @@ fun DriveScreen(
                             if (!showSearch) searchQuery = ""
                         }
                     ) {
-                        Icon(Icons.Rounded.Search, contentDescription = "Cari")
+                        Icon(Icons.Rounded.Search, contentDescription = "Cari", tint = DarkTextPrimary)
                     }
 
                     IconButton(
@@ -284,7 +340,8 @@ fun DriveScreen(
                     ) {
                         Icon(
                             imageVector = if (viewMode == DriveViewMode.LIST) Icons.Rounded.GridView else Icons.Rounded.ViewList,
-                            contentDescription = "Ubah tampilan"
+                            contentDescription = "Ubah tampilan",
+                            tint = DarkTextPrimary
                         )
                     }
                 }
@@ -296,6 +353,7 @@ fun DriveScreen(
                         placeholder = { Text("Cari file atau folder...") },
                         singleLine = true,
                         shape = RoundedCornerShape(18.dp),
+                        colors = darkTextFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 6.dp, bottom = 4.dp)
@@ -310,18 +368,22 @@ fun DriveScreen(
                         .padding(top = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val allSelected = !showingTrash && filterChannel == null
                     FilterChip(
-                        selected = !showingTrash && filterChannel == null,
+                        selected = allSelected,
                         onClick = {
                             DriveHaptics.tap(view)
                             showingTrash = false
                             filterChannel = null
                         },
                         label = { Text("Semua") },
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(14.dp),
+                        colors = darkChipColors(),
+                        border = darkChipBorder(allSelected)
                     )
+                    val privateSelected = !showingTrash && filterChannel == DriveChannelType.PRIVATE
                     FilterChip(
-                        selected = !showingTrash && filterChannel == DriveChannelType.PRIVATE,
+                        selected = privateSelected,
                         onClick = {
                             DriveHaptics.tap(view)
                             showingTrash = false
@@ -329,10 +391,13 @@ fun DriveScreen(
                         },
                         label = { Text("Pribadi") },
                         leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(14.dp),
+                        colors = darkChipColors(),
+                        border = darkChipBorder(privateSelected)
                     )
+                    val sharedSelected = !showingTrash && filterChannel == DriveChannelType.SHARED
                     FilterChip(
-                        selected = !showingTrash && filterChannel == DriveChannelType.SHARED,
+                        selected = sharedSelected,
                         onClick = {
                             DriveHaptics.tap(view)
                             showingTrash = false
@@ -340,7 +405,9 @@ fun DriveScreen(
                         },
                         label = { Text("Bersama") },
                         leadingIcon = { Icon(Icons.Rounded.FolderShared, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(14.dp),
+                        colors = darkChipColors(),
+                        border = darkChipBorder(sharedSelected)
                     )
                     FilterChip(
                         selected = showingTrash,
@@ -350,7 +417,9 @@ fun DriveScreen(
                         },
                         label = { Text("Trash") },
                         leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(14.dp),
+                        colors = darkChipColors(),
+                        border = darkChipBorder(showingTrash)
                     )
                 }
             }
@@ -364,17 +433,20 @@ fun DriveScreen(
                             showFabMenu = true
                         },
                         shape = RoundedCornerShape(20.dp),
-                        containerColor = MaterialTheme.colorScheme.primary
+                        containerColor = DarkAccent,
+                        contentColor = Color.White
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = "Tambah")
                     }
                     DropdownMenu(
                         expanded = showFabMenu,
-                        onDismissRequest = { showFabMenu = false }
+                        onDismissRequest = { showFabMenu = false },
+                        containerColor = DarkDialog
                     ) {
                         DropdownMenuItem(
                             text = { Text("Folder Baru") },
                             leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
+                            colors = darkMenuItemColors(),
                             onClick = {
                                 DriveHaptics.tap(view)
                                 showFabMenu = false
@@ -384,6 +456,7 @@ fun DriveScreen(
                         DropdownMenuItem(
                             text = { Text("Upload File (Semua Format)") },
                             leadingIcon = { Icon(Icons.Rounded.UploadFile, contentDescription = null) },
+                            colors = darkMenuItemColors(),
                             onClick = {
                                 DriveHaptics.tap(view)
                                 showFabMenu = false
@@ -402,7 +475,8 @@ fun DriveScreen(
             ) {
                 val chosen = entries.filter { it.id in selectedIds }
                 Surface(
-                    tonalElevation = 6.dp,
+                    color = DarkBottomBar,
+                    contentColor = DarkTextPrimary,
                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -426,7 +500,8 @@ fun DriveScreen(
                                     )
                                     selectedIds = emptySet()
                                     Toast.makeText(context, "${chosen.size} item dipulihkan", Toast.LENGTH_SHORT).show()
-                                }
+                                },
+                                colors = ButtonDefaults.textButtonColors(contentColor = DarkAccent)
                             ) {
                                 Icon(Icons.Rounded.RestoreFromTrash, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
@@ -436,11 +511,12 @@ fun DriveScreen(
                                 onClick = {
                                     DriveHaptics.deleteWarning(context)
                                     permanentDeleteTargets = chosen
-                                }
+                                },
+                                colors = ButtonDefaults.textButtonColors(contentColor = DarkDanger)
                             ) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = Color(0xFFE53935))
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Hapus Permanen", color = Color(0xFFE53935))
+                                Text("Hapus Permanen")
                             }
                         } else {
                             if (chosen.size == 1) {
@@ -448,19 +524,19 @@ fun DriveScreen(
                                     DriveHaptics.tap(view)
                                     renameTarget = chosen.first()
                                 }) {
-                                    Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = "Rename")
+                                    Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = "Rename", tint = DarkTextPrimary)
                                 }
                                 IconButton(onClick = {
                                     DriveHaptics.tap(view)
                                     moveTarget = chosen.first()
                                 }) {
-                                    Icon(Icons.Rounded.DriveFileMove, contentDescription = "Pindah")
+                                    Icon(Icons.Rounded.DriveFileMove, contentDescription = "Pindah", tint = DarkTextPrimary)
                                 }
                                 IconButton(onClick = {
                                     DriveHaptics.tap(view)
                                     shareTarget = chosen.first()
                                 }) {
-                                    Icon(Icons.Rounded.Share, contentDescription = "Bagikan")
+                                    Icon(Icons.Rounded.Share, contentDescription = "Bagikan", tint = DarkTextPrimary)
                                 }
                             }
                             IconButton(
@@ -475,7 +551,7 @@ fun DriveScreen(
                                     }
                                 }
                             ) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Hapus", tint = Color(0xFFE53935))
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Hapus", tint = DarkDanger)
                             }
                         }
                     }
@@ -486,6 +562,7 @@ fun DriveScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(DarkBg)
                 .padding(innerPadding)
         ) {
             if (visibleItems.isEmpty()) {
@@ -498,21 +575,21 @@ fun DriveScreen(
                     Icon(
                         imageVector = if (showingTrash) Icons.Rounded.DeleteOutline else Icons.Rounded.Folder,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.outline,
+                        tint = DarkTextSecondary.copy(alpha = 0.6f),
                         modifier = Modifier.size(64.dp)
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
                         text = if (showingTrash) "Trash kosong" else "Folder ini masih kosong",
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = DarkTextPrimary
                     )
                     if (!showingTrash) {
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = "Tekan tombol + untuk membuat folder atau mengunggah file apapun.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.outline
+                            color = DarkTextSecondary
                         )
                     }
                 }
@@ -534,7 +611,7 @@ fun DriveScreen(
                                     item = item,
                                     isSelected = isSelected,
                                     showingTrash = showingTrash,
-                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else cardColor,
+                                    containerColor = if (isSelected) DarkCardSelected else DarkCard,
                                     onClick = {
                                         DriveHaptics.tap(view)
                                         if (selectedIds.isNotEmpty()) {
@@ -590,7 +667,7 @@ fun DriveScreen(
                                 DriveGridCard(
                                     item = item,
                                     isSelected = isSelected,
-                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else cardColor,
+                                    containerColor = if (isSelected) DarkCardSelected else DarkCard,
                                     onClick = {
                                         DriveHaptics.tap(view)
                                         if (selectedIds.isNotEmpty()) {
@@ -620,8 +697,11 @@ fun DriveScreen(
         var isSharedFolder by remember { mutableStateOf(filterChannel == DriveChannelType.SHARED) }
         AlertDialog(
             onDismissRequest = { showCreateFolderDialog = false },
+            containerColor = DarkDialog,
+            titleContentColor = DarkTextPrimary,
+            textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(28.dp),
-            title = { Text("Folder Baru", fontWeight = FontWeight.SemiBold) },
+            title = { Text("Folder Baru", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
@@ -630,6 +710,7 @@ fun DriveScreen(
                         label = { Text("Nama folder") },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
+                        colors = darkTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(
@@ -638,11 +719,11 @@ fun DriveScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Folder Bersama", fontWeight = FontWeight.Medium)
+                            Text("Folder Bersama", color = DarkTextPrimary, fontWeight = FontWeight.Medium)
                             Text(
                                 text = if (isSharedFolder) "Masuk ke channel Shared (kode s)" else "Masuk ke channel Pribadi (kode p)",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.outline
+                                color = DarkTextSecondary
                             )
                         }
                         Switch(
@@ -650,7 +731,14 @@ fun DriveScreen(
                             onCheckedChange = {
                                 DriveHaptics.tap(view)
                                 isSharedFolder = it
-                            }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = DarkAccent,
+                                uncheckedThumbColor = DarkTextSecondary,
+                                uncheckedTrackColor = DarkSurfaceElevated,
+                                uncheckedBorderColor = DarkBorder
+                            )
                         )
                     }
                 }
@@ -679,13 +767,17 @@ fun DriveScreen(
                             if (isSharedFolder) shareTarget = newFolder
                         }
                     },
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White)
                 ) {
                     Text("Buat")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateFolderDialog = false }) { Text("Batal") }
+                TextButton(
+                    onClick = { showCreateFolderDialog = false },
+                    colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
+                ) { Text("Batal") }
             }
         )
     }
@@ -695,14 +787,18 @@ fun DriveScreen(
         var newName by remember(target.id) { mutableStateOf(target.name) }
         AlertDialog(
             onDismissRequest = { renameTarget = null },
+            containerColor = DarkDialog,
+            titleContentColor = DarkTextPrimary,
+            textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(28.dp),
-            title = { Text("Ubah Nama", fontWeight = FontWeight.SemiBold) },
+            title = { Text("Ubah Nama", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 OutlinedTextField(
                     value = newName,
                     onValueChange = { newName = it },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
+                    colors = darkTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
             },
@@ -719,11 +815,15 @@ fun DriveScreen(
                             selectedIds = emptySet()
                         }
                     },
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White)
                 ) { Text("Simpan") }
             },
             dismissButton = {
-                TextButton(onClick = { renameTarget = null }) { Text("Batal") }
+                TextButton(
+                    onClick = { renameTarget = null },
+                    colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
+                ) { Text("Batal") }
             }
         )
     }
@@ -735,8 +835,11 @@ fun DriveScreen(
         }
         AlertDialog(
             onDismissRequest = { moveTarget = null },
+            containerColor = DarkDialog,
+            titleContentColor = DarkTextPrimary,
+            textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(28.dp),
-            title = { Text("Pindahkan \"${target.name}\"", fontWeight = FontWeight.SemiBold) },
+            title = { Text("Pindahkan \"${target.name}\"", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (target.channelType == DriveChannelType.PRIVATE) {
@@ -747,9 +850,10 @@ fun DriveScreen(
                                 moveTarget = null
                                 selectedIds = emptySet()
                             },
+                            colors = ButtonDefaults.textButtonColors(contentColor = DarkTextPrimary),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Rounded.Folder, contentDescription = null)
+                            Icon(Icons.Rounded.Folder, contentDescription = null, tint = Color(0xFF42A5F5))
                             Spacer(Modifier.width(8.dp))
                             Text("Root Drive (Utama)")
                         }
@@ -757,7 +861,7 @@ fun DriveScreen(
                         Text(
                             text = "Item di folder bersama hanya dapat dipindahkan di dalam sesama folder bersama.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.outline
+                            color = DarkTextSecondary
                         )
                     }
                     candidates.forEach { folder ->
@@ -768,11 +872,13 @@ fun DriveScreen(
                                 moveTarget = null
                                 selectedIds = emptySet()
                             },
+                            colors = ButtonDefaults.textButtonColors(contentColor = DarkTextPrimary),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(
                                 if (folder.isShared) Icons.Rounded.FolderShared else Icons.Rounded.Folder,
-                                contentDescription = null
+                                contentDescription = null,
+                                tint = if (folder.isShared) Color(0xFF7986CB) else Color(0xFF42A5F5)
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(folder.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -781,7 +887,12 @@ fun DriveScreen(
                 }
             },
             confirmButton = {},
-            dismissButton = { TextButton(onClick = { moveTarget = null }) { Text("Tutup") } }
+            dismissButton = {
+                TextButton(
+                    onClick = { moveTarget = null },
+                    colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
+                ) { Text("Tutup") }
+            }
         )
     }
 
@@ -791,8 +902,11 @@ fun DriveScreen(
         val link = target.inviteLink ?: "https://t.me/+teledrive-${target.id.take(8)}"
         AlertDialog(
             onDismissRequest = { shareTarget = null },
+            containerColor = DarkDialog,
+            titleContentColor = DarkTextPrimary,
+            textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(28.dp),
-            title = { Text("Bagikan \"${target.name}\"", fontWeight = FontWeight.SemiBold) },
+            title = { Text("Bagikan \"${target.name}\"", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
@@ -801,6 +915,7 @@ fun DriveScreen(
                         label = { Text("Tambah via @username / kontak") },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
+                        colors = darkTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Button(
@@ -824,6 +939,7 @@ fun DriveScreen(
                             }
                         },
                         shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Rounded.PersonAdd, contentDescription = null)
@@ -832,7 +948,7 @@ fun DriveScreen(
                     }
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        color = DarkSurfaceElevated,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -841,6 +957,7 @@ fun DriveScreen(
                         ) {
                             Text(
                                 text = link,
+                                color = DarkTextPrimary,
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -854,14 +971,18 @@ fun DriveScreen(
                                     Toast.makeText(context, "Link undangan disalin", Toast.LENGTH_SHORT).show()
                                 }
                             ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Salin link")
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Salin link", tint = DarkAccent)
                             }
                         }
                     }
                 }
             },
             confirmButton = {
-                Button(onClick = { shareTarget = null }, shape = RoundedCornerShape(16.dp)) { Text("Selesai") }
+                Button(
+                    onClick = { shareTarget = null },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White)
+                ) { Text("Selesai") }
             }
         )
     }
@@ -870,11 +991,15 @@ fun DriveScreen(
     if (deleteConfirmTargets.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { deleteConfirmTargets = emptyList() },
+            containerColor = DarkDialog,
+            titleContentColor = DarkTextPrimary,
+            textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(28.dp),
-            title = { Text("Pindahkan ke Trash?", fontWeight = FontWeight.SemiBold) },
+            title = { Text("Pindahkan ke Trash?", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
-                    "${deleteConfirmTargets.size} item akan dipindahkan ke Trash selama 30 hari sebelum dihapus permanen. Anda masih bisa memulihkannya kapan saja."
+                    "${deleteConfirmTargets.size} item akan dipindahkan ke Trash selama 30 hari sebelum dihapus permanen. Anda masih bisa memulihkannya kapan saja.",
+                    color = DarkTextSecondary
                 )
             },
             confirmButton = {
@@ -891,11 +1016,14 @@ fun DriveScreen(
                         Toast.makeText(context, "Dipindahkan ke Trash", Toast.LENGTH_SHORT).show()
                     },
                     shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935))
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkDanger, contentColor = Color.White)
                 ) { Text("Hapus") }
             },
             dismissButton = {
-                TextButton(onClick = { deleteConfirmTargets = emptyList() }) { Text("Batal") }
+                TextButton(
+                    onClick = { deleteConfirmTargets = emptyList() },
+                    colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
+                ) { Text("Batal") }
             }
         )
     }
@@ -904,10 +1032,16 @@ fun DriveScreen(
     if (permanentDeleteTargets.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { permanentDeleteTargets = emptyList() },
+            containerColor = DarkDialog,
+            titleContentColor = DarkTextPrimary,
+            textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(28.dp),
-            title = { Text("Hapus Permanen?", fontWeight = FontWeight.SemiBold) },
+            title = { Text("Hapus Permanen?", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
-                Text("${permanentDeleteTargets.size} item akan dihapus selamanya dan tidak bisa dipulihkan.")
+                Text(
+                    "${permanentDeleteTargets.size} item akan dihapus selamanya dan tidak bisa dipulihkan.",
+                    color = DarkTextSecondary
+                )
             },
             confirmButton = {
                 Button(
@@ -920,11 +1054,14 @@ fun DriveScreen(
                         Toast.makeText(context, "Dihapus permanen", Toast.LENGTH_SHORT).show()
                     },
                     shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935))
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkDanger, contentColor = Color.White)
                 ) { Text("Hapus Selamanya") }
             },
             dismissButton = {
-                TextButton(onClick = { permanentDeleteTargets = emptyList() }) { Text("Batal") }
+                TextButton(
+                    onClick = { permanentDeleteTargets = emptyList() },
+                    colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
+                ) { Text("Batal") }
             }
         )
     }
@@ -971,7 +1108,7 @@ private fun DriveListRow(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(tint.copy(alpha = 0.14f)),
+                    .background(tint.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -986,6 +1123,7 @@ private fun DriveListRow(
                 Text(
                     text = item.name,
                     style = MaterialTheme.typography.bodyLarge,
+                    color = DarkTextPrimary,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -999,28 +1137,31 @@ private fun DriveListRow(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline,
+                    color = DarkTextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             Box {
                 IconButton(onClick = { menuExpanded = true }) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = "Opsi")
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "Opsi", tint = DarkTextSecondary)
                 }
                 DropdownMenu(
                     expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
+                    onDismissRequest = { menuExpanded = false },
+                    containerColor = DarkDialog
                 ) {
                     if (showingTrash) {
                         DropdownMenuItem(
                             text = { Text("Pulihkan") },
                             leadingIcon = { Icon(Icons.Rounded.RestoreFromTrash, contentDescription = null) },
+                            colors = darkMenuItemColors(DarkAccent),
                             onClick = { menuExpanded = false; onRestore() }
                         )
                         DropdownMenuItem(
-                            text = { Text("Hapus Permanen", color = Color(0xFFE53935)) },
-                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = Color(0xFFE53935)) },
+                            text = { Text("Hapus Permanen") },
+                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
+                            colors = darkMenuItemColors(DarkDanger),
                             onClick = { menuExpanded = false; onDelete() }
                         )
                     } else {
@@ -1028,27 +1169,32 @@ private fun DriveListRow(
                             DropdownMenuItem(
                                 text = { Text("Buka / Unduh") },
                                 leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                                colors = darkMenuItemColors(),
                                 onClick = { menuExpanded = false; onDownload() }
                             )
                         }
                         DropdownMenuItem(
                             text = { Text("Ubah Nama") },
                             leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
+                            colors = darkMenuItemColors(),
                             onClick = { menuExpanded = false; onRename() }
                         )
                         DropdownMenuItem(
                             text = { Text("Pindahkan") },
                             leadingIcon = { Icon(Icons.Rounded.DriveFileMove, contentDescription = null) },
+                            colors = darkMenuItemColors(),
                             onClick = { menuExpanded = false; onMove() }
                         )
                         DropdownMenuItem(
                             text = { Text("Bagikan / Add Friend") },
                             leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                            colors = darkMenuItemColors(),
                             onClick = { menuExpanded = false; onShare() }
                         )
                         DropdownMenuItem(
-                            text = { Text("Hapus", color = Color(0xFFE53935)) },
-                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = Color(0xFFE53935)) },
+                            text = { Text("Hapus") },
+                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
+                            colors = darkMenuItemColors(DarkDanger),
                             onClick = { menuExpanded = false; onDelete() }
                         )
                     }
@@ -1088,7 +1234,7 @@ private fun DriveGridCard(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(tint.copy(alpha = 0.14f)),
+                    .background(tint.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -1102,6 +1248,7 @@ private fun DriveGridCard(
             Text(
                 text = item.name,
                 style = MaterialTheme.typography.bodyMedium,
+                color = DarkTextPrimary,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -1110,14 +1257,14 @@ private fun DriveGridCard(
             Text(
                 text = if (item.channelType == DriveChannelType.SHARED) "Bersama" else "Pribadi",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline
+                color = DarkTextSecondary
             )
         }
     }
 }
 
 private fun iconForEntry(item: DriveEntry): Pair<ImageVector, Color> = when {
-    item.isFolder && item.isShared -> Icons.Rounded.FolderShared to Color(0xFF5C6BC0)
+    item.isFolder && item.isShared -> Icons.Rounded.FolderShared to Color(0xFF7986CB)
     item.isFolder -> Icons.Rounded.Folder to Color(0xFF42A5F5)
     item.kind == DriveItemKind.IMAGE -> Icons.Rounded.Image to Color(0xFF26A69A)
     item.kind == DriveItemKind.VIDEO -> Icons.Rounded.VideoFile to Color(0xFFEF5350)
@@ -1125,7 +1272,7 @@ private fun iconForEntry(item: DriveEntry): Pair<ImageVector, Color> = when {
     item.kind == DriveItemKind.DOCUMENT -> Icons.Rounded.Description to Color(0xFF29B6F6)
     item.kind == DriveItemKind.ARCHIVE -> Icons.Rounded.Archive to Color(0xFFFFA726)
     item.kind == DriveItemKind.APK -> Icons.Rounded.Android to Color(0xFF66BB6A)
-    else -> Icons.Rounded.InsertDriveFile to Color(0xFF78909C)
+    else -> Icons.Rounded.InsertDriveFile to Color(0xFF90A4AE)
 }
 
 private fun openEntry(context: Context, item: DriveEntry) {
