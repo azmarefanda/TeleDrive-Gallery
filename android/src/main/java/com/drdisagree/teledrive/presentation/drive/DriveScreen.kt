@@ -273,8 +273,29 @@ fun DriveScreen(
     var deleteConfirmTargets by remember { mutableStateOf<List<DriveEntry>>(emptyList()) }
     var permanentDeleteTargets by remember { mutableStateOf<List<DriveEntry>>(emptyList()) }
 
-    val currentUserId = 1001L
+    var currentUserId by remember { mutableStateOf(1001L) }
     val isCurrentUserAdmin = true
+
+    LaunchedEffect(telegramClient) {
+        if (telegramClient != null) {
+            val realUser = runCatching { telegramClient.getCurrentUser() }.getOrNull()
+            if (realUser != null && realUser.id != 0L) {
+                val realId = realUser.id
+                currentUserId = realId
+                val currentLocal = store.loadEntries()
+                var migrated = false
+                val updated = currentLocal.map { e ->
+                    if (e.uploaderUserId == 1001L || e.uploaderUserId == 0L) {
+                        migrated = true
+                        e.copy(uploaderUserId = realId)
+                    } else e
+                }
+                if (migrated) {
+                    persist(updated)
+                }
+            }
+        }
+    }
 
     val showingTrash = activeTab == DriveNavTab.TRASH
 
@@ -385,10 +406,12 @@ fun DriveScreen(
         }
     }
 
-    suspend fun pullSharedManifest() {
-        if (telegramClient == null || isSyncingShared) return
+    suspend fun pullSharedManifest(): String {
+        if (telegramClient == null) return "Telegram client not ready"
+        if (isSyncingShared) return "Sync already in progress"
         isSyncingShared = true
-        runCatching {
+        var statusMsg = "No shared manifest found yet"
+        val res = runCatching {
             var foundManifest = false
             val savedChatId = store.sharedChannelId()
             val candidateChats = buildList {
@@ -399,22 +422,40 @@ fun DriveScreen(
                     if (ch.chatId !in this) add(ch.chatId)
                 }
             }
+            if (candidateChats.isEmpty()) {
+                statusMsg = "No TeleDrive Shared channel found"
+                return@runCatching
+            }
             for (chatId in candidateChats) {
-                val page = runCatching { telegramClient.fetchDocuments(chatId, 0L, 50) }.getOrNull() ?: continue
-                val manifestDoc = page.documents.firstOrNull { it.caption.contains("#TD_DRIVE_MANIFEST") } ?: continue
+                val page = runCatching { telegramClient.fetchDocuments(chatId, 0L, 100) }.getOrNull() ?: continue
+                val manifestDoc = page.documents.firstOrNull {
+                    it.caption.contains("#TD_DRIVE_MANIFEST") ||
+                        it.fileName.contains("td_drive_manifest", ignoreCase = true)
+                } ?: continue
                 store.setSharedChannelId(chatId)
                 store.setManifestMessageId(chatId, manifestDoc.messageId)
                 var downloadedPath: String? = null
+                var downloadError: String? = null
                 runCatching {
                     telegramClient.downloadDocument(manifestDoc.remoteFileId).collect { ev ->
-                        if (ev is com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent.Completed) {
-                            downloadedPath = ev.localPath
+                        when (ev) {
+                            is com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent.Completed -> {
+                                downloadedPath = ev.localPath
+                            }
+                            is com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent.Failed -> {
+                                downloadError = ev.message
+                            }
+                            else -> Unit
                         }
                     }
-                }
+                }.onFailure { downloadError = it.message }
                 val rawJson = downloadedPath?.let { path ->
                     withContext(Dispatchers.IO) { runCatching { java.io.File(path).readText() }.getOrNull() }
-                } ?: continue
+                }
+                if (rawJson.isNullOrBlank()) {
+                    statusMsg = "Manifest download failed: ${downloadError ?: "empty file"}"
+                    continue
+                }
                 val root = JSONObject(rawJson)
                 val arr = root.optJSONArray("entries") ?: continue
                 val currentLocal = store.loadEntries().associateBy { it.id }.toMutableMap()
@@ -473,18 +514,25 @@ fun DriveScreen(
                     )
                     currentLocal[id] = remoteEntry
                 }
-                persist(currentLocal.values.toList())
+                val mergedList = currentLocal.values.toList()
+                persist(mergedList)
                 foundManifest = true
+                statusMsg = "Synced ${arr.length()} shared item(s)"
                 break
             }
             if (!foundManifest && savedChatId != 0L) {
                 val localShared = store.loadEntries()
                 if (localShared.any { it.channelType == DriveChannelType.SHARED && !it.isTrashed }) {
                     publishSharedManifest(savedChatId, localShared)
+                    statusMsg = "Published local shared folders"
                 }
             }
         }
+        res.onFailure { err ->
+            statusMsg = "Sync failed: ${err.message ?: err::class.simpleName}"
+        }
         isSyncingShared = false
+        return statusMsg
     }
 
     LaunchedEffect(telegramClient, currentUserId) {
@@ -1044,8 +1092,8 @@ fun DriveScreen(
                             .clickable(enabled = !isSyncingShared) {
                                 DriveHaptics.tap(view)
                                 scope.launch {
-                                    pullSharedManifest()
-                                    Toast.makeText(context, "Shared folders synced", Toast.LENGTH_SHORT).show()
+                                    val msg = pullSharedManifest()
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 }
                             },
                         contentAlignment = Alignment.Center
