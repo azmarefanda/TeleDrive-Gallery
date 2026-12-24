@@ -10,14 +10,11 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -56,6 +53,8 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -67,15 +66,17 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.InsertDriveFile
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.ViewList
@@ -93,6 +94,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -100,6 +103,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,6 +120,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.drdisagree.teledrive.domain.repository.TransferRepository
+import kotlinx.coroutines.launch
+import org.koin.core.context.GlobalContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -135,12 +142,13 @@ private val DarkTextSecondary = Color(0xFF98A0B2)
 private val DarkAccent = Color(0xFF0D84FF)
 private val DarkAccentSoft = Color(0xFF223759)
 private val DarkSharedTint = Color(0xFF7C8CFF)
+private val DarkStarGold = Color(0xFFFFC107)
 private val DarkDanger = Color(0xFFFF453A)
 
 private enum class DriveNavTab {
     HOME,
-    PRIVATE,
-    SHARED,
+    RECENT,
+    STARRED,
     TRASH
 }
 
@@ -173,6 +181,7 @@ fun DriveScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
     val store = remember { DriveStore(context) }
 
     var entries by remember { mutableStateOf(store.loadEntries()) }
@@ -197,10 +206,8 @@ fun DriveScreen(
     val isCurrentUserAdmin = true
 
     val showingTrash = activeTab == DriveNavTab.TRASH
-    val filterChannel = when (activeTab) {
-        DriveNavTab.PRIVATE -> DriveChannelType.PRIVATE
-        DriveNavTab.SHARED -> DriveChannelType.SHARED
-        else -> null
+    val currentFolder = remember(entries, currentFolderId) {
+        entries.firstOrNull { it.id == currentFolderId }
     }
 
     fun persist(next: List<DriveEntry>) {
@@ -208,13 +215,32 @@ fun DriveScreen(
         store.saveEntries(next)
     }
 
+    fun toggleStar(target: DriveEntry) {
+        DriveHaptics.tap(view)
+        persist(
+            entries.map {
+                if (it.id == target.id) it.copy(isStarred = !it.isStarred) else it
+            }
+        )
+    }
+
+    fun markOpened(target: DriveEntry) {
+        val now = System.currentTimeMillis()
+        persist(
+            entries.map {
+                if (it.id == target.id) it.copy(lastOpenedAt = now) else it
+            }
+        )
+    }
+
     val uploadLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         val parent = entries.firstOrNull { it.id == currentFolderId }
-        val channelType = parent?.channelType ?: filterChannel ?: DriveChannelType.PRIVATE
+        val channelType = parent?.channelType ?: DriveChannelType.PRIVATE
         val code = if (channelType == DriveChannelType.SHARED) DriveEntry.CODE_SHARED else DriveEntry.CODE_PRIVATE
+        val now = System.currentTimeMillis()
 
         val newItems = uris.map { uri ->
             runCatching {
@@ -234,15 +260,55 @@ fun DriveScreen(
                 mimeType = mime,
                 sizeBytes = meta.second,
                 localUri = uri.toString(),
+                isCloudSynced = false,
+                isUploading = true,
                 uploaderUserId = currentUserId,
                 uploaderName = "Saya",
+                createdAt = now,
+                modifiedAt = now,
+                lastOpenedAt = now,
                 isShared = channelType == DriveChannelType.SHARED
             )
         }
         DriveHaptics.confirmAction(context)
         persist(newItems + entries)
-        val chLabel = if (channelType == DriveChannelType.SHARED) "Channel Shared" else "Channel Pribadi"
-        Toast.makeText(context, "${newItems.size} file masuk ke $chLabel", Toast.LENGTH_SHORT).show()
+
+        val chLabel = if (channelType == DriveChannelType.SHARED) "Channel Shared (s)" else "Channel Pribadi (p)"
+        Toast.makeText(context, "Mengunggah ${newItems.size} file ke $chLabel...", Toast.LENGTH_SHORT).show()
+
+        // Directly enqueue uploads to TeleDrive's TransferRepository when available
+        scope.launch {
+            val transferRepo = runCatching {
+                GlobalContext.getOrNull()?.get<TransferRepository>()
+            }.getOrNull()
+
+            var enqueuedCount = 0
+            for (item in newItems) {
+                val ok = if (transferRepo != null) {
+                    runCatching { transferRepo.enqueueUpload(item.id) }.isSuccess
+                } else {
+                    false
+                }
+                if (ok) enqueuedCount++
+            }
+
+            if (enqueuedCount > 0) {
+                val uploadedIds = newItems.map { it.id }.toSet()
+                persist(
+                    entries.map {
+                        if (it.id in uploadedIds) it.copy(isUploading = false, isCloudSynced = true) else it
+                    }
+                )
+                Toast.makeText(context, "$enqueuedCount file diantrekan ke TeleDrive Cloud", Toast.LENGTH_SHORT).show()
+            } else {
+                val uploadedIds = newItems.map { it.id }.toSet()
+                persist(
+                    entries.map {
+                        if (it.id in uploadedIds) it.copy(isUploading = false) else it
+                    }
+                )
+            }
+        }
     }
 
     val breadcrumbs = remember(entries, currentFolderId) {
@@ -262,25 +328,39 @@ fun DriveScreen(
         val filtered = entries.filter { item ->
             val trashMatch = if (showingTrash) item.isTrashed else !item.isTrashed
             if (!trashMatch) return@filter false
-            if (!showingTrash && item.parentId != currentFolderId) return@filter false
-            if (filterChannel != null && item.channelType != filterChannel) return@filter false
+            when (activeTab) {
+                DriveNavTab.HOME -> {
+                    if (searchQuery.isBlank() && item.parentId != currentFolderId) return@filter false
+                }
+                DriveNavTab.RECENT -> {
+                    if (item.isFolder && searchQuery.isBlank()) return@filter false
+                }
+                DriveNavTab.STARRED -> {
+                    if (!item.isStarred) return@filter false
+                }
+                DriveNavTab.TRASH -> Unit
+            }
             if (searchQuery.isNotBlank() && !item.name.contains(searchQuery.trim(), ignoreCase = true)) return@filter false
             true
         }
-        val baseComparator: Comparator<DriveEntry> = when (sortField) {
-            DriveSortField.NAME -> compareBy { it.name.lowercase(Locale.getDefault()) }
-            DriveSortField.DATE_MODIFIED -> compareBy { it.modifiedAt }
-            DriveSortField.SIZE -> compareBy { it.sizeBytes }
-            DriveSortField.TYPE -> compareBy { it.kind.name }
+        if (activeTab == DriveNavTab.RECENT) {
+            filtered.sortedByDescending { it.lastOpenedAt }
+        } else {
+            val baseComparator: Comparator<DriveEntry> = when (sortField) {
+                DriveSortField.NAME -> compareBy { it.name.lowercase(Locale.getDefault()) }
+                DriveSortField.DATE_MODIFIED -> compareBy { it.modifiedAt }
+                DriveSortField.SIZE -> compareBy { it.sizeBytes }
+                DriveSortField.TYPE -> compareBy { it.kind.name }
+            }
+            val finalComparator = if (sortAscending) baseComparator else baseComparator.reversed()
+            filtered.sortedWith(
+                compareByDescending<DriveEntry> { it.isFolder }.then(finalComparator)
+            )
         }
-        val finalComparator = if (sortAscending) baseComparator else baseComparator.reversed()
-        filtered.sortedWith(
-            compareByDescending<DriveEntry> { it.isFolder }.then(finalComparator)
-        )
     }
 
     LaunchedEffect(activeTab) {
-        if (activeTab == DriveNavTab.TRASH) {
+        if (activeTab != DriveNavTab.HOME) {
             currentFolderId = null
             selectedIds = emptySet()
         }
@@ -297,7 +377,7 @@ fun DriveScreen(
                     .background(DarkBg)
                     .statusBarsPadding()
             ) {
-                // Top pill search bar (inspired by screenshot, cleaner & simpler)
+                // Pill Search Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -325,7 +405,7 @@ fun DriveScreen(
                                     when {
                                         selectedIds.isNotEmpty() -> selectedIds = emptySet()
                                         currentFolderId != null -> currentFolderId = breadcrumbs.dropLast(1).lastOrNull()?.id
-                                        showingTrash -> activeTab = DriveNavTab.HOME
+                                        activeTab != DriveNavTab.HOME -> activeTab = DriveNavTab.HOME
                                         else -> onBackToGallery()
                                     }
                                 },
@@ -347,6 +427,8 @@ fun DriveScreen(
                                         text = when {
                                             selectedIds.isNotEmpty() -> "${selectedIds.size} dipilih"
                                             breadcrumbs.isNotEmpty() -> "Cari di ${breadcrumbs.last().name}"
+                                            activeTab == DriveNavTab.RECENT -> "Cari di Recent"
+                                            activeTab == DriveNavTab.STARRED -> "Cari di Starred"
                                             showingTrash -> "Cari di Trash"
                                             else -> "Search in Drive"
                                         },
@@ -398,46 +480,12 @@ fun DriveScreen(
                     }
                 }
 
-                // Clean sub-tabs: My Drive | Shared
-                if (!showingTrash && breadcrumbs.isEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                    ) {
-                        SubTabItem(
-                            title = "My Drive",
-                            selected = activeTab == DriveNavTab.HOME || activeTab == DriveNavTab.PRIVATE,
-                            onClick = {
-                                DriveHaptics.tap(view)
-                                activeTab = DriveNavTab.PRIVATE
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        SubTabItem(
-                            title = "Shared",
-                            selected = activeTab == DriveNavTab.SHARED,
-                            onClick = {
-                                DriveHaptics.tap(view)
-                                activeTab = DriveNavTab.SHARED
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(DarkBorder.copy(alpha = 0.55f))
-                    )
-                }
-
                 // Breadcrumb path when inside a folder
                 if (breadcrumbs.isNotEmpty() && !showingTrash) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                            .padding(horizontal = 20.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -469,11 +517,70 @@ fun DriveScreen(
                     }
                 }
 
+                // When inside a Shared folder: compact bar to add friends / manage invite link anytime
+                if (currentFolder?.channelType == DriveChannelType.SHARED && !showingTrash) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(DarkSharedTint.copy(alpha = 0.12f))
+                            .border(1.dp, DarkSharedTint.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                            .clickable {
+                                DriveHaptics.tap(view)
+                                shareTarget = currentFolder
+                            }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderShared,
+                                contentDescription = null,
+                                tint = DarkSharedTint,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            val memberCount = currentFolder.sharedMemberIds.size
+                            Text(
+                                text = if (memberCount == 0) {
+                                    "Shared Folder • Hanya Anda"
+                                } else {
+                                    "Shared Folder • $memberCount anggota"
+                                },
+                                color = DarkTextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PersonAdd,
+                                contentDescription = null,
+                                tint = DarkSharedTint,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Tambah orang",
+                                color = DarkSharedTint,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
                 // Toolbar: Sort pill on left, segmented List/Grid toggle on right
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -483,14 +590,16 @@ fun DriveScreen(
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable {
                                     DriveHaptics.tap(view)
-                                    showSortMenu = true
+                                    if (activeTab != DriveNavTab.RECENT) showSortMenu = true
                                 }
                                 .padding(horizontal = 6.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = when (sortField) {
+                                text = if (activeTab == DriveNavTab.RECENT) {
+                                    "Terbaru"
+                                } else when (sortField) {
                                     DriveSortField.NAME -> "Name"
                                     DriveSortField.DATE_MODIFIED -> "Modified"
                                     DriveSortField.SIZE -> "Size"
@@ -500,19 +609,21 @@ fun DriveScreen(
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium
                             )
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(DarkSurfaceElevated),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (sortAscending) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
-                                    contentDescription = "Urutan",
-                                    tint = DarkTextPrimary,
-                                    modifier = Modifier.size(15.dp)
-                                )
+                            if (activeTab != DriveNavTab.RECENT) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(DarkSurfaceElevated),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (sortAscending) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
+                                        contentDescription = "Urutan",
+                                        tint = DarkTextPrimary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -688,21 +799,29 @@ fun DriveScreen(
                             }
                         } else {
                             if (chosen.size == 1) {
+                                val first = chosen.first()
+                                IconButton(onClick = { toggleStar(first); selectedIds = emptySet() }) {
+                                    Icon(
+                                        if (first.isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                        contentDescription = "Star",
+                                        tint = if (first.isStarred) DarkStarGold else DarkTextPrimary
+                                    )
+                                }
                                 IconButton(onClick = {
                                     DriveHaptics.tap(view)
-                                    renameTarget = chosen.first()
+                                    renameTarget = first
                                 }) {
                                     Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = "Rename", tint = DarkTextPrimary)
                                 }
                                 IconButton(onClick = {
                                     DriveHaptics.tap(view)
-                                    moveTarget = chosen.first()
+                                    moveTarget = first
                                 }) {
                                     Icon(Icons.Rounded.DriveFileMove, contentDescription = "Pindah", tint = DarkTextPrimary)
                                 }
                                 IconButton(onClick = {
                                     DriveHaptics.tap(view)
-                                    shareTarget = chosen.first()
+                                    shareTarget = first
                                 }) {
                                     Icon(Icons.Rounded.Share, contentDescription = "Bagikan", tint = DarkTextPrimary)
                                 }
@@ -725,7 +844,7 @@ fun DriveScreen(
                     }
                 }
             } else {
-                // Sleek dark bottom navigation bar
+                // Bottom Navigation: Home, Recent, Starred, Trash
                 Surface(
                     color = DarkBottomBar,
                     modifier = Modifier.fillMaxWidth()
@@ -749,22 +868,22 @@ fun DriveScreen(
                             }
                         )
                         BottomNavItem(
-                            icon = Icons.Rounded.Lock,
-                            label = "Private",
-                            selected = activeTab == DriveNavTab.PRIVATE,
+                            icon = Icons.Rounded.History,
+                            label = "Recent",
+                            selected = activeTab == DriveNavTab.RECENT,
                             onClick = {
                                 DriveHaptics.tap(view)
-                                activeTab = DriveNavTab.PRIVATE
+                                activeTab = DriveNavTab.RECENT
                                 currentFolderId = null
                             }
                         )
                         BottomNavItem(
-                            icon = Icons.Rounded.FolderShared,
-                            label = "Shared",
-                            selected = activeTab == DriveNavTab.SHARED,
+                            icon = Icons.Rounded.StarOutline,
+                            label = "Starred",
+                            selected = activeTab == DriveNavTab.STARRED,
                             onClick = {
                                 DriveHaptics.tap(view)
-                                activeTab = DriveNavTab.SHARED
+                                activeTab = DriveNavTab.STARRED
                                 currentFolderId = null
                             }
                         )
@@ -804,7 +923,12 @@ fun DriveScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (showingTrash) Icons.Rounded.DeleteOutline else Icons.Rounded.FolderOpen,
+                            imageVector = when (activeTab) {
+                                DriveNavTab.TRASH -> Icons.Rounded.DeleteOutline
+                                DriveNavTab.STARRED -> Icons.Rounded.StarOutline
+                                DriveNavTab.RECENT -> Icons.Rounded.History
+                                DriveNavTab.HOME -> Icons.Rounded.FolderOpen
+                            },
                             contentDescription = null,
                             tint = DarkTextSecondary.copy(alpha = 0.75f),
                             modifier = Modifier.size(30.dp)
@@ -812,7 +936,12 @@ fun DriveScreen(
                     }
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        text = if (showingTrash) "Trash masih kosong" else "Belum ada folder atau file",
+                        text = when (activeTab) {
+                            DriveNavTab.TRASH -> "Trash masih kosong"
+                            DriveNavTab.STARRED -> "Belum ada item berbintang"
+                            DriveNavTab.RECENT -> "Belum ada file dibuka"
+                            DriveNavTab.HOME -> "Belum ada folder atau file"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         color = DarkTextPrimary,
                         fontWeight = FontWeight.SemiBold,
@@ -820,10 +949,11 @@ fun DriveScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = if (showingTrash) {
-                            "Item yang dihapus akan disimpan di sini selama 30 hari."
-                        } else {
-                            "Tekan tombol + untuk membuat folder Private atau Shared, atau mengunggah file."
+                        text = when (activeTab) {
+                            DriveNavTab.TRASH -> "Item yang dihapus akan disimpan di sini selama 30 hari."
+                            DriveNavTab.STARRED -> "Beri bintang pada folder atau file penting agar mudah ditemukan."
+                            DriveNavTab.RECENT -> "File yang baru diunggah atau dibuka akan tampil di sini."
+                            DriveNavTab.HOME -> "Tekan tombol + untuk membuat folder atau mengunggah file."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = DarkTextSecondary,
@@ -854,8 +984,10 @@ fun DriveScreen(
                                         if (selectedIds.isNotEmpty()) {
                                             selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
                                         } else if (item.isFolder && !showingTrash) {
+                                            activeTab = DriveNavTab.HOME
                                             currentFolderId = item.id
                                         } else {
+                                            markOpened(item)
                                             openEntry(context, item)
                                         }
                                     },
@@ -863,10 +995,14 @@ fun DriveScreen(
                                         DriveHaptics.select(view)
                                         selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
                                     },
+                                    onToggleStar = { toggleStar(item) },
                                     onRename = { renameTarget = item },
                                     onMove = { moveTarget = item },
                                     onShare = { shareTarget = item },
-                                    onDownload = { openEntry(context, item) },
+                                    onDownload = {
+                                        markOpened(item)
+                                        openEntry(context, item)
+                                    },
                                     onDelete = {
                                         if (showingTrash) {
                                             DriveHaptics.deleteWarning(context)
@@ -911,8 +1047,10 @@ fun DriveScreen(
                                         if (selectedIds.isNotEmpty()) {
                                             selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
                                         } else if (item.isFolder && !showingTrash) {
+                                            activeTab = DriveNavTab.HOME
                                             currentFolderId = item.id
                                         } else {
+                                            markOpened(item)
                                             openEntry(context, item)
                                         }
                                     },
@@ -920,10 +1058,14 @@ fun DriveScreen(
                                         DriveHaptics.select(view)
                                         selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
                                     },
+                                    onToggleStar = { toggleStar(item) },
                                     onRename = { renameTarget = item },
                                     onMove = { moveTarget = item },
                                     onShare = { shareTarget = item },
-                                    onDownload = { openEntry(context, item) },
+                                    onDownload = {
+                                        markOpened(item)
+                                        openEntry(context, item)
+                                    },
                                     onDelete = {
                                         if (showingTrash) {
                                             DriveHaptics.deleteWarning(context)
@@ -954,10 +1096,12 @@ fun DriveScreen(
         }
     }
 
-    // Dialog: Buat Folder Baru (pilihan jelas Private vs Shared Folder)
+    // Dialog: Buat Folder Baru (default Private; switch Shared folder; otomatis Shared jika di dalam folder Shared)
     if (showCreateFolderDialog) {
+        val parentIsShared = currentFolder?.channelType == DriveChannelType.SHARED
         var folderName by remember { mutableStateOf("") }
-        var isSharedFolder by remember { mutableStateOf(activeTab == DriveNavTab.SHARED) }
+        var isSharedFolder by remember(parentIsShared) { mutableStateOf(parentIsShared) }
+
         AlertDialog(
             onDismissRequest = { showCreateFolderDialog = false },
             containerColor = DarkDialog,
@@ -977,40 +1121,49 @@ fun DriveScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Text(
-                        text = "Simpan ke channel Telegram:",
-                        color = DarkTextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(DarkSurfaceElevated)
+                            .border(1.dp, if (isSharedFolder) DarkSharedTint.copy(alpha = 0.6f) else DarkBorder, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        ChannelChoiceCard(
-                            title = "Private",
-                            subtitle = "Channel pribadi (p)",
-                            icon = Icons.Rounded.Lock,
-                            accent = DarkAccent,
-                            selected = !isSharedFolder,
-                            onClick = {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Shared folder",
+                                color = DarkTextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = when {
+                                    parentIsShared -> "Otomatis ikut Shared (channel s)"
+                                    isSharedFolder -> "Masuk ke channel Shared (s)"
+                                    else -> "Private • channel pribadi (p)"
+                                },
+                                color = DarkTextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Switch(
+                            checked = isSharedFolder,
+                            enabled = !parentIsShared,
+                            onCheckedChange = {
                                 DriveHaptics.tap(view)
-                                isSharedFolder = false
+                                isSharedFolder = it
                             },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ChannelChoiceCard(
-                            title = "Shared",
-                            subtitle = "Channel shared (s)",
-                            icon = Icons.Rounded.FolderShared,
-                            accent = DarkSharedTint,
-                            selected = isSharedFolder,
-                            onClick = {
-                                DriveHaptics.tap(view)
-                                isSharedFolder = true
-                            },
-                            modifier = Modifier.weight(1f)
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = DarkSharedTint,
+                                uncheckedThumbColor = DarkTextSecondary,
+                                uncheckedTrackColor = DarkCard,
+                                uncheckedBorderColor = DarkBorder,
+                                disabledCheckedThumbColor = Color.White.copy(alpha = 0.8f),
+                                disabledCheckedTrackColor = DarkSharedTint.copy(alpha = 0.6f)
+                            )
                         )
                     }
                 }
@@ -1020,23 +1173,30 @@ fun DriveScreen(
                     onClick = {
                         val trimmed = folderName.trim()
                         if (trimmed.isNotEmpty()) {
-                            val type = if (isSharedFolder) DriveChannelType.SHARED else DriveChannelType.PRIVATE
-                            val code = if (isSharedFolder) DriveEntry.CODE_SHARED else DriveEntry.CODE_PRIVATE
+                            val finalShared = parentIsShared || isSharedFolder
+                            val type = if (finalShared) DriveChannelType.SHARED else DriveChannelType.PRIVATE
+                            val code = if (finalShared) DriveEntry.CODE_SHARED else DriveEntry.CODE_PRIVATE
+                            val now = System.currentTimeMillis()
                             val newFolder = DriveEntry(
                                 name = trimmed,
                                 parentId = currentFolderId,
                                 channelType = type,
                                 channelCode = code,
                                 kind = DriveItemKind.FOLDER,
+                                isCloudSynced = true,
                                 uploaderUserId = currentUserId,
                                 uploaderName = "Saya",
-                                isShared = isSharedFolder,
-                                inviteLink = if (isSharedFolder) "https://t.me/+teledrive-${UUID.randomUUID().toString().take(8)}" else null
+                                createdAt = now,
+                                modifiedAt = now,
+                                lastOpenedAt = now,
+                                isShared = finalShared,
+                                inviteLink = if (finalShared) "https://t.me/+teledrive-${UUID.randomUUID().toString().take(8)}" else null
                             )
                             DriveHaptics.confirmAction(context)
                             persist(listOf(newFolder) + entries)
                             showCreateFolderDialog = false
-                            if (isSharedFolder) shareTarget = newFolder
+                            val info = if (finalShared) "Shared folder \"$trimmed\" dibuat" else "Folder \"$trimmed\" dibuat"
+                            Toast.makeText(context, info, Toast.LENGTH_SHORT).show()
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
@@ -1178,7 +1338,7 @@ fun DriveScreen(
             titleContentColor = DarkTextPrimary,
             textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(26.dp),
-            title = { Text("Bagikan \"${target.name}\"", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text("Kelola Anggota \"${target.name}\"", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
@@ -1216,7 +1376,7 @@ fun DriveScreen(
                     ) {
                         Icon(Icons.Rounded.PersonAdd, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Add Friend")
+                        Text("Tambah Anggota")
                     }
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -1340,36 +1500,6 @@ fun DriveScreen(
 }
 
 @Composable
-private fun SubTabItem(
-    title: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clickable(onClick = onClick)
-            .padding(top = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = title,
-            color = if (selected) DarkAccent else DarkTextSecondary,
-            fontSize = 14.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-        )
-        Spacer(Modifier.height(10.dp))
-        Box(
-            modifier = Modifier
-                .width(56.dp)
-                .height(3.dp)
-                .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
-                .background(if (selected) DarkAccent else Color.Transparent)
-        )
-    }
-}
-
-@Composable
 private fun BottomNavItem(
     icon: ImageVector,
     label: String,
@@ -1407,51 +1537,6 @@ private fun BottomNavItem(
     }
 }
 
-@Composable
-private fun ChannelChoiceCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    accent: Color,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (selected) accent.copy(alpha = 0.14f) else DarkSurfaceElevated)
-            .border(
-                width = 1.dp,
-                color = if (selected) accent.copy(alpha = 0.8f) else DarkBorder,
-                shape = RoundedCornerShape(16.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(12.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (selected) accent else DarkTextSecondary,
-            modifier = Modifier.size(20.dp)
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = title,
-            color = DarkTextPrimary,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        Text(
-            text = subtitle,
-            color = DarkTextSecondary,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DriveListRow(
@@ -1461,6 +1546,7 @@ private fun DriveListRow(
     containerColor: Color,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onToggleStar: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
     onShare: () -> Unit,
@@ -1510,27 +1596,58 @@ private fun DriveListRow(
             }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = DarkTextPrimary,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val subtitle = if (showingTrash) {
-                    "Sisa ${item.daysLeftInTrash()} hari"
-                } else {
-                    val tag = if (item.channelType == DriveChannelType.SHARED) "Shared (s)" else "Private (p)"
-                    if (item.isFolder) "$tag • Folder" else "$tag • ${formatSize(item.sizeBytes)} • ${formatDate(item.modifiedAt)}"
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = DarkTextPrimary,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (item.isStarred) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = DarkStarGold,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
                 }
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DarkTextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val subtitle = if (showingTrash) {
+                        "Sisa ${item.daysLeftInTrash()} hari"
+                    } else {
+                        val tag = if (item.channelType == DriveChannelType.SHARED) "Shared • s" else "Private • p"
+                        if (item.isFolder) {
+                            tag
+                        } else {
+                            "$tag • ${formatSize(item.sizeBytes)} • ${formatDate(item.modifiedAt)}"
+                        }
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DarkTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!item.isFolder && !showingTrash) {
+                        Icon(
+                            imageVector = if (item.isCloudSynced) Icons.Rounded.CloudDone else Icons.Rounded.CloudUpload,
+                            contentDescription = null,
+                            tint = if (item.isCloudSynced) DarkAccent else DarkTextSecondary.copy(alpha = 0.65f),
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                }
             }
             Box {
                 IconButton(
@@ -1543,7 +1660,9 @@ private fun DriveListRow(
                     expanded = menuExpanded,
                     showingTrash = showingTrash,
                     isFolder = item.isFolder,
+                    isStarred = item.isStarred,
                     onDismiss = { menuExpanded = false },
+                    onToggleStar = onToggleStar,
                     onDownload = onDownload,
                     onRename = onRename,
                     onMove = onMove,
@@ -1565,6 +1684,7 @@ private fun DriveGridCard(
     containerColor: Color,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onToggleStar: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
     onShare: () -> Unit,
@@ -1600,7 +1720,6 @@ private fun DriveGridCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Compact, balanced icon badge (NOT oversized!)
                 Box(
                     modifier = Modifier
                         .size(40.dp)
@@ -1615,30 +1734,44 @@ private fun DriveGridCard(
                         modifier = Modifier.size(22.dp)
                     )
                 }
-                Box {
-                    IconButton(
-                        onClick = { menuExpanded = true },
-                        modifier = Modifier.size(28.dp)
-                    ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (item.isStarred) {
                         Icon(
-                            Icons.Rounded.MoreVert,
-                            contentDescription = "Opsi",
-                            tint = DarkTextSecondary,
-                            modifier = Modifier.size(18.dp)
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = DarkStarGold,
+                            modifier = Modifier
+                                .padding(end = 2.dp)
+                                .size(14.dp)
                         )
                     }
-                    ItemDropdownMenu(
-                        expanded = menuExpanded,
-                        showingTrash = showingTrash,
-                        isFolder = item.isFolder,
-                        onDismiss = { menuExpanded = false },
-                        onDownload = onDownload,
-                        onRename = onRename,
-                        onMove = onMove,
-                        onShare = onShare,
-                        onDelete = onDelete,
-                        onRestore = onRestore
-                    )
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.MoreVert,
+                                contentDescription = "Opsi",
+                                tint = DarkTextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        ItemDropdownMenu(
+                            expanded = menuExpanded,
+                            showingTrash = showingTrash,
+                            isFolder = item.isFolder,
+                            isStarred = item.isStarred,
+                            onDismiss = { menuExpanded = false },
+                            onToggleStar = onToggleStar,
+                            onDownload = onDownload,
+                            onRename = onRename,
+                            onMove = onMove,
+                            onShare = onShare,
+                            onDelete = onDelete,
+                            onRestore = onRestore
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -1651,18 +1784,31 @@ private fun DriveGridCard(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(2.dp))
-            Text(
-                text = if (showingTrash) {
-                    "Sisa ${item.daysLeftInTrash()} hari"
-                } else if (item.channelType == DriveChannelType.SHARED) {
-                    "Shared • s"
-                } else {
-                    "Private • p"
-                },
-                color = DarkTextSecondary,
-                fontSize = 11.sp,
-                maxLines = 1
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = if (showingTrash) {
+                        "Sisa ${item.daysLeftInTrash()} hari"
+                    } else if (item.channelType == DriveChannelType.SHARED) {
+                        "Shared • s"
+                    } else {
+                        "Private • p"
+                    },
+                    color = DarkTextSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1
+                )
+                if (!item.isFolder && !showingTrash) {
+                    Icon(
+                        imageVector = if (item.isCloudSynced) Icons.Rounded.CloudDone else Icons.Rounded.CloudUpload,
+                        contentDescription = null,
+                        tint = if (item.isCloudSynced) DarkAccent else DarkTextSecondary.copy(alpha = 0.65f),
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -1672,7 +1818,9 @@ private fun ItemDropdownMenu(
     expanded: Boolean,
     showingTrash: Boolean,
     isFolder: Boolean,
+    isStarred: Boolean,
     onDismiss: () -> Unit,
+    onToggleStar: () -> Unit,
     onDownload: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
@@ -1701,12 +1849,23 @@ private fun ItemDropdownMenu(
         } else {
             if (!isFolder) {
                 DropdownMenuItem(
-                    text = { Text("Buka / Unduh") },
+                    text = { Text("Buka / Stream") },
                     leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                     colors = darkMenuItemColors(),
                     onClick = { onDismiss(); onDownload() }
                 )
             }
+            DropdownMenuItem(
+                text = { Text(if (isStarred) "Hapus Bintang" else "Beri Bintang") },
+                leadingIcon = {
+                    Icon(
+                        if (isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                        contentDescription = null
+                    )
+                },
+                colors = darkMenuItemColors(if (isStarred) DarkStarGold else DarkTextPrimary),
+                onClick = { onDismiss(); onToggleStar() }
+            )
             DropdownMenuItem(
                 text = { Text("Ubah Nama") },
                 leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
@@ -1720,7 +1879,7 @@ private fun ItemDropdownMenu(
                 onClick = { onDismiss(); onMove() }
             )
             DropdownMenuItem(
-                text = { Text("Bagikan / Add Friend") },
+                text = { Text("Bagikan / Tambah Anggota") },
                 leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
                 colors = darkMenuItemColors(),
                 onClick = { onDismiss(); onShare() }
@@ -1749,7 +1908,7 @@ private fun iconForEntry(item: DriveEntry): Pair<ImageVector, Color> = when {
 
 private fun openEntry(context: Context, item: DriveEntry) {
     val uriStr = item.localUri ?: run {
-        Toast.makeText(context, "File belum tersedia secara lokal", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Menyiapkan stream dari TeleDrive Cloud...", Toast.LENGTH_SHORT).show()
         return
     }
     val intent = Intent(Intent.ACTION_VIEW).apply {

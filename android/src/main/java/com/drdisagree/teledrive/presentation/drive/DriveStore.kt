@@ -30,6 +30,7 @@ class DriveStore(context: Context) {
                         add(membersArr.getLong(m))
                     }
                 }
+                val modifiedAt = obj.optLong("modifiedAt", now)
                 result.add(
                     DriveEntry(
                         id = obj.getString("id"),
@@ -42,10 +43,14 @@ class DriveStore(context: Context) {
                         sizeBytes = obj.optLong("sizeBytes", 0L),
                         localUri = if (obj.isNull("localUri")) null else obj.optString("localUri"),
                         telegramMessageId = if (obj.isNull("telegramMessageId")) null else obj.optLong("telegramMessageId"),
+                        isCloudSynced = obj.optBoolean("isCloudSynced", !obj.isNull("telegramMessageId")),
+                        isUploading = false,
                         uploaderUserId = obj.optLong("uploaderUserId", 0L),
                         uploaderName = obj.optString("uploaderName", "Saya"),
                         createdAt = obj.optLong("createdAt", now),
-                        modifiedAt = obj.optLong("modifiedAt", now),
+                        modifiedAt = modifiedAt,
+                        lastOpenedAt = obj.optLong("lastOpenedAt", modifiedAt),
+                        isStarred = obj.optBoolean("isStarred", false),
                         isShared = obj.optBoolean("isShared", false),
                         sharedMemberIds = members,
                         inviteLink = if (obj.isNull("inviteLink")) null else obj.optString("inviteLink"),
@@ -78,10 +83,13 @@ class DriveStore(context: Context) {
                 put("sizeBytes", entry.sizeBytes)
                 put("localUri", entry.localUri ?: JSONObject.NULL)
                 put("telegramMessageId", entry.telegramMessageId ?: JSONObject.NULL)
+                put("isCloudSynced", entry.isCloudSynced)
                 put("uploaderUserId", entry.uploaderUserId)
                 put("uploaderName", entry.uploaderName)
                 put("createdAt", entry.createdAt)
                 put("modifiedAt", entry.modifiedAt)
+                put("lastOpenedAt", entry.lastOpenedAt)
+                put("isStarred", entry.isStarred)
                 put("isShared", entry.isShared)
                 put("sharedMemberIds", members)
                 put("inviteLink", entry.inviteLink ?: JSONObject.NULL)
