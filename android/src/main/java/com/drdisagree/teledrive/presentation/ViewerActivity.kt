@@ -105,7 +105,8 @@ class ViewerActivity : Activity() {
 
     private fun isNetworkError(error: Throwable): Boolean {
         val msg = error.message.orEmpty().lowercase()
-        return !isOnline() ||
+        return (msg.contains("no internet")) ||
+            (!isOnline() && local == null && cloud?.localPath == null) ||
             error is UnknownHostException ||
             error is ConnectException ||
             error is SocketTimeoutException ||
@@ -384,20 +385,35 @@ class ViewerActivity : Activity() {
                 val file = id?.let { files.getFiles(listOf(it)).firstOrNull() }
                 cloud = file
                 paintHeart()
+                val localFileUri = file?.localPath?.let { p ->
+                    val f = java.io.File(p)
+                    if (f.isFile && f.length() > 0L) Uri.fromFile(f) else null
+                }
                 val url = if (file != null) {
                     runCatching {
-                        if (file.localPath == null && !isOnline()) throw IOException("No internet connection")
+                        if (localFileUri == null && !isOnline()) throw IOException("No internet connection")
                         server.serve(
                             file.name, file.mimeType,
                             sources.sourceFor(file) ?: error("File is not synced yet. Open TeleDrive once.")
                         )
                     }.getOrElse { streamErr ->
-                        // Fall back cleanly to local URI if provided instead of failing with "No internet connection"
-                        if (local != null) null else throw streamErr
+                        if (localFileUri != null || local != null) null else throw streamErr
                     }
                 } else null
+                val fallbackUri = localFileUri ?: local
                 heading.text = info().let { (_, _, time) -> if (time > 0) DateFormat.format("MMMM d, yyyy\nHH:mm", time) else "" }
-                if (video) showVideo(url?.let(Uri::parse) ?: local!!) else showImage(url)
+                if (video) {
+                    showVideo(url?.let(Uri::parse) ?: fallbackUri ?: error("File unavailable"))
+                } else {
+                    if (url != null) {
+                        showImage(url)
+                    } else if (fallbackUri != null) {
+                        local = fallbackUri
+                        showImage(null)
+                    } else {
+                        error("File unavailable")
+                    }
+                }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
                 val offline = isNetworkError(error)
