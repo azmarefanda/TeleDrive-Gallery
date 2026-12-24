@@ -164,11 +164,17 @@ interface TelegramClient {
 
     /** Lists members of a shared channel with their username and optional small profile photo path. */
     suspend fun getChannelMembers(chatId: Long): List<SharedMemberInfo> = emptyList()
+
+    /** Removes (kicks) a member from a shared channel. */
+    suspend fun removeMember(chatId: Long, userId: Long): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Removing members is not supported on this platform"))
 }
 
 data class SharedMemberInfo(
     val userId: Long,
     val username: String?,
     val displayName: String,
-    val photoPath: String? = null
+    val photoPath: String? = null,
+    val isCreator: Boolean = false,
+    val isAdmin: Boolean = false
 )

@@ -59,6 +59,7 @@ data class DriveEntry(
     val isStarred: Boolean = false,
     val isShared: Boolean = false,
     val sharedMemberIds: Set<Long> = emptySet(),
+    val memberRoles: Map<Long, String> = emptyMap(),
     val sharedChatId: Long? = null,
     val mirroredToShared: Boolean = false,
     val inviteLink: String? = null,

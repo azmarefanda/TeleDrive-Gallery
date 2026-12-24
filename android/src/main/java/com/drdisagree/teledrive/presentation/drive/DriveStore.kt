@@ -58,6 +58,15 @@ class DriveStore(context: Context) {
                         isStarred = obj.optBoolean("isStarred", false),
                         isShared = obj.optBoolean("isShared", false),
                         sharedMemberIds = members,
+                        memberRoles = obj.optJSONObject("memberRoles")?.let { rolesObj ->
+                            buildMap {
+                                val keys = rolesObj.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    k.toLongOrNull()?.let { uid -> put(uid, rolesObj.optString(k, "VIEWER")) }
+                                }
+                            }
+                        } ?: emptyMap(),
                         sharedChatId = if (obj.isNull("sharedChatId")) null else obj.optLong("sharedChatId"),
                         mirroredToShared = obj.optBoolean("mirroredToShared", false),
                         inviteLink = if (obj.isNull("inviteLink")) null else obj.optString("inviteLink"),
@@ -100,6 +109,9 @@ class DriveStore(context: Context) {
                 put("isStarred", entry.isStarred)
                 put("isShared", entry.isShared)
                 put("sharedMemberIds", members)
+                val rolesObj = JSONObject()
+                entry.memberRoles.forEach { (uid, role) -> rolesObj.put(uid.toString(), role) }
+                put("memberRoles", rolesObj)
                 put("sharedChatId", entry.sharedChatId ?: JSONObject.NULL)
                 put("mirroredToShared", entry.mirroredToShared)
                 put("inviteLink", entry.inviteLink ?: JSONObject.NULL)

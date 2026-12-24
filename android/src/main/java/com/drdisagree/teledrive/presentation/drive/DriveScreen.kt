@@ -15,6 +15,7 @@ import androidx.compose.runtime.produceState
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -263,6 +264,21 @@ fun DriveScreen(
     val isCurrentUserAdmin = true
 
     val showingTrash = activeTab == DriveNavTab.TRASH
+
+    BackHandler(
+        enabled = selectedIds.isNotEmpty() || searchQuery.isNotEmpty() || currentFolderId != null || activeTab != DriveNavTab.HOME
+    ) {
+        DriveHaptics.tap(view)
+        when {
+            selectedIds.isNotEmpty() -> selectedIds = emptySet()
+            searchQuery.isNotEmpty() -> searchQuery = ""
+            currentFolderId != null -> {
+                val parent = entries.firstOrNull { it.id == currentFolderId }?.parentId
+                currentFolderId = parent
+            }
+            activeTab != DriveNavTab.HOME -> activeTab = DriveNavTab.HOME
+        }
+    }
     val currentFolder = remember(entries, currentFolderId) {
         entries.firstOrNull { it.id == currentFolderId }
     }
@@ -288,17 +304,15 @@ fun DriveScreen(
         if (trackedCloudFiles.isEmpty()) return@LaunchedEffect
         val byId = trackedCloudFiles.associateBy { it.id }
         var changed = false
-        val toMirror = mutableListOf<Triple<DriveEntry, Long, String>>()
-        val sharedChId = store.sharedChannelId()
+        val toMirror = mutableListOf<Pair<DriveEntry, String>>()
         val updated = entries.map { item ->
             val cf = item.cloudFileId?.let { byId[it] } ?: return@map item
             val synced = cf.hasRemoteCopy
             val remoteFileId = cf.remoteFileId
-            if (synced && !item.mirroredToShared && item.channelType == DriveChannelType.SHARED && remoteFileId != null && item.id !in mirroringIds) {
-                val targetChat = item.sharedChatId ?: sharedChId.takeIf { it != 0L }
-                if (targetChat != null && targetChat != cf.chatId) {
-                    toMirror.add(Triple(item, targetChat, remoteFileId))
-                }
+            val parentFolder = entries.firstOrNull { it.id == item.parentId }
+            val inShared = item.channelType == DriveChannelType.SHARED || item.isShared || parentFolder?.isShared == true
+            if (synced && !item.mirroredToShared && inShared && !remoteFileId.isNullOrBlank() && item.id !in mirroringIds) {
+                toMirror.add(item to remoteFileId)
             }
             if (synced != item.isCloudSynced || cf.messageId != item.telegramMessageId || (synced && item.isUploading)) {
                 changed = true
@@ -314,28 +328,45 @@ fun DriveScreen(
         if (changed) persist(updated)
 
         if (toMirror.isNotEmpty() && telegramClient != null) {
-            toMirror.forEach { (item, targetChatId, remoteId) ->
+            toMirror.forEach { (item, remoteId) ->
                 mirroringIds = mirroringIds + item.id
                 scope.launch {
-                    val copied = runCatching {
-                        val folderName = entries.firstOrNull { it.id == item.parentId }?.name ?: "Shared"
-                        telegramClient.copyDocument(
-                            chatId = targetChatId,
-                            remoteFileId = remoteId,
-                            fileName = item.name,
-                            mimeType = item.mimeType,
-                            caption = "Shared • $folderName\n${item.name}"
-                        )
-                    }.getOrNull()
-                    if (copied != null) {
-                        persist(entries.map {
-                            if (it.id == item.id) {
-                                it.copy(
-                                    sharedChatId = targetChatId,
-                                    mirroredToShared = true
-                                )
-                            } else it
-                        })
+                    val savedId = store.sharedChannelId()
+                    val targetChatId = when {
+                        item.sharedChatId != null && item.sharedChatId != 0L -> item.sharedChatId
+                        savedId != 0L -> savedId
+                        else -> runCatching {
+                            telegramClient.createStorageChannel("Shared").chatId
+                        }.getOrNull()?.also { store.setSharedChannelId(it) }
+                    }
+                    if (targetChatId != null) {
+                        val copyResult = runCatching {
+                            val latest = store.loadEntries()
+                            val folderName = latest.firstOrNull { it.id == item.parentId }?.name ?: "Shared"
+                            telegramClient.copyDocument(
+                                chatId = targetChatId,
+                                remoteFileId = remoteId,
+                                fileName = item.name,
+                                mimeType = item.mimeType,
+                                caption = "Shared • $folderName\n${item.name}"
+                            )
+                        }
+                        if (copyResult.isSuccess) {
+                            val latest = store.loadEntries()
+                            persist(latest.map {
+                                if (it.id == item.id) {
+                                    it.copy(
+                                        sharedChatId = targetChatId,
+                                        mirroredToShared = true,
+                                        channelType = DriveChannelType.SHARED,
+                                        channelCode = "s"
+                                    )
+                                } else it
+                            })
+                        } else {
+                            val msg = copyResult.exceptionOrNull()?.message ?: "unknown error"
+                            Toast.makeText(context, "Could not sync to Shared channel: $msg", Toast.LENGTH_SHORT).show()
+                        }
                     }
                     mirroringIds = mirroringIds - item.id
                 }
@@ -1862,6 +1893,14 @@ fun DriveScreen(
                         }
                         else -> {
                             membersList.forEach { member ->
+                                val latestFolder = entries.firstOrNull { it.id == folder.id } ?: folder
+                                val currentRole = when {
+                                    member.isCreator -> "OWNER"
+                                    latestFolder.memberRoles[member.userId] != null -> latestFolder.memberRoles[member.userId]!!
+                                    member.isAdmin -> "ADMIN"
+                                    else -> "EDITOR"
+                                }
+                                var roleMenuOpen by remember(member.userId) { mutableStateOf(false) }
                                 val avatarBmp = remember(member.photoPath) {
                                     member.photoPath?.let { p ->
                                         runCatching { BitmapFactory.decodeFile(p) }.getOrNull()
@@ -1900,14 +1939,39 @@ fun DriveScreen(
                                         }
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (!member.username.isNullOrBlank()) "@${member.username}" else member.displayName,
-                                            color = DarkTextPrimary,
-                                            fontWeight = FontWeight.Medium,
-                                            fontSize = 14.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = if (!member.username.isNullOrBlank()) "@${member.username}" else member.displayName,
+                                                color = DarkTextPrimary,
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = 14.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            val (badgeText, badgeColor) = when (currentRole) {
+                                                "OWNER" -> "Admin" to DarkAccent
+                                                "ADMIN" -> "Admin" to DarkSharedTint
+                                                "VIEWER" -> "View only" to DarkTextSecondary
+                                                else -> "Can edit" to DarkSuccess
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(badgeColor.copy(alpha = 0.18f))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = badgeText,
+                                                    color = badgeColor,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
                                         if (!member.username.isNullOrBlank() && member.displayName != member.username) {
                                             Text(
                                                 text = member.displayName,
@@ -1916,6 +1980,97 @@ fun DriveScreen(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                        }
+                                    }
+                                    if (!member.isCreator) {
+                                        Box {
+                                            IconButton(
+                                                onClick = {
+                                                    DriveHaptics.tap(view)
+                                                    roleMenuOpen = true
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.MoreVert,
+                                                    contentDescription = "Manage member",
+                                                    tint = DarkTextSecondary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = roleMenuOpen,
+                                                onDismissRequest = { roleMenuOpen = false },
+                                                containerColor = DarkDialog,
+                                                modifier = Modifier.border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Can Edit") },
+                                                    colors = darkMenuItemColors(),
+                                                    onClick = {
+                                                        roleMenuOpen = false
+                                                        persist(entries.map {
+                                                            if (it.id == folder.id) {
+                                                                it.copy(memberRoles = it.memberRoles + (member.userId to "EDITOR"))
+                                                            } else it
+                                                        })
+                                                        Toast.makeText(context, "Set to Can Edit", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("View Only") },
+                                                    colors = darkMenuItemColors(),
+                                                    onClick = {
+                                                        roleMenuOpen = false
+                                                        persist(entries.map {
+                                                            if (it.id == folder.id) {
+                                                                it.copy(memberRoles = it.memberRoles + (member.userId to "VIEWER"))
+                                                            } else it
+                                                        })
+                                                        Toast.makeText(context, "Set to View Only", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Make Admin") },
+                                                    colors = darkMenuItemColors(),
+                                                    onClick = {
+                                                        roleMenuOpen = false
+                                                        persist(entries.map {
+                                                            if (it.id == folder.id) {
+                                                                it.copy(memberRoles = it.memberRoles + (member.userId to "ADMIN"))
+                                                            } else it
+                                                        })
+                                                        Toast.makeText(context, "Promoted to Admin", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Kick / Remove", color = DarkDanger) },
+                                                    colors = darkMenuItemColors(),
+                                                    onClick = {
+                                                        roleMenuOpen = false
+                                                        scope.launch {
+                                                            val chId = targetChatId
+                                                            val kicked = if (chId != null && telegramClient != null) {
+                                                                telegramClient.removeMember(chId, member.userId).isSuccess
+                                                            } else true
+                                                            if (kicked) {
+                                                                membersList = membersList.filterNot { it.userId == member.userId }
+                                                                persist(entries.map {
+                                                                    if (it.id == folder.id) {
+                                                                        it.copy(
+                                                                            sharedMemberIds = it.sharedMemberIds - member.userId,
+                                                                            memberRoles = it.memberRoles - member.userId
+                                                                        )
+                                                                    } else it
+                                                                })
+                                                                Toast.makeText(context, "Removed ${member.displayName}", Toast.LENGTH_SHORT).show()
+                                                            } else {
+                                                                Toast.makeText(context, "Could not remove member from Telegram channel", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        }
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -2915,7 +3070,12 @@ private fun openEntry(context: Context, item: DriveEntry) {
     if (!cloudId.isNullOrBlank()) {
         val intent = Intent(context, ViewerActivity::class.java).apply {
             putExtra("cloudId", cloudId)
-            setType(item.mimeType)
+            if (!item.localUri.isNullOrBlank()) {
+                setDataAndType(Uri.parse(item.localUri), item.mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } else {
+                setType(item.mimeType)
+            }
         }
         runCatching {
             context.startActivity(intent)

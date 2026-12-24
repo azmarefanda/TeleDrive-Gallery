@@ -97,7 +97,10 @@ class ViewerActivity : Activity() {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         val net = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(net) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
     private fun isNetworkError(error: Throwable): Boolean {
@@ -381,15 +384,18 @@ class ViewerActivity : Activity() {
                 val file = id?.let { files.getFiles(listOf(it)).firstOrNull() }
                 cloud = file
                 paintHeart()
-                if (file != null && file.localPath == null && !isOnline()) {
-                    throw IOException("No internet connection")
-                }
-                val url = file?.let {
-                    server.serve(
-                        it.name, it.mimeType,
-                        sources.sourceFor(it) ?: error("File is not synced yet. Open TeleDrive once.")
-                    )
-                }
+                val url = if (file != null) {
+                    runCatching {
+                        if (file.localPath == null && !isOnline()) throw IOException("No internet connection")
+                        server.serve(
+                            file.name, file.mimeType,
+                            sources.sourceFor(file) ?: error("File is not synced yet. Open TeleDrive once.")
+                        )
+                    }.getOrElse { streamErr ->
+                        // Fall back cleanly to local URI if provided instead of failing with "No internet connection"
+                        if (local != null) null else throw streamErr
+                    }
+                } else null
                 heading.text = info().let { (_, _, time) -> if (time > 0) DateFormat.format("MMMM d, yyyy\nHH:mm", time) else "" }
                 if (video) showVideo(url?.let(Uri::parse) ?: local!!) else showImage(url)
             }.onFailure { error ->

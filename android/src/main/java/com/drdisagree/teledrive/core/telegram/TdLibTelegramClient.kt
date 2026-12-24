@@ -574,14 +574,30 @@ class TdLibTelegramClient(
                     }.getOrNull()
                 }
             }
+            val isCreator = member.status is TdApi.ChatMemberStatusCreator
+            val isAdmin = isCreator || member.status is TdApi.ChatMemberStatusAdministrator
             SharedMemberInfo(
                 userId = userId,
                 username = username,
                 displayName = displayName,
-                photoPath = photoPath
+                photoPath = photoPath,
+                isCreator = isCreator,
+                isAdmin = isAdmin
             )
         }
     }.getOrDefault(emptyList())
+
+    override suspend fun removeMember(chatId: Long, userId: Long): Result<Unit> = runCatching {
+        awaitAuthorized()
+        send(
+            TdApi.SetChatMemberStatus(
+                chatId,
+                TdApi.MessageSenderUser(userId),
+                TdApi.ChatMemberStatusLeft()
+            )
+        )
+        Unit
+    }
 
     override suspend fun createStorageChannel(label: String): StorageChannel {
         awaitAuthorized()
