@@ -516,6 +516,32 @@ class TdLibTelegramClient(
             chat.id
         }
 
+    override suspend fun createChatInviteLink(chatId: Long, name: String): String? = runCatching {
+        awaitAuthorized()
+        val invite = send<TdApi.ChatInviteLink>(
+            TdApi.CreateChatInviteLink(
+                chatId,
+                name.take(32),
+                0,
+                0,
+                false
+            )
+        )
+        invite.inviteLink.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
+    override suspend fun addMemberByUsername(chatId: Long, username: String): Result<Long> = runCatching {
+        awaitAuthorized()
+        val clean = username.trim().removePrefix("@")
+        require(clean.isNotEmpty()) { "Username cannot be empty" }
+        val targetChat = send<TdApi.Chat>(TdApi.SearchPublicChat(clean))
+        val privateType = targetChat.type as? TdApi.ChatTypePrivate
+            ?: error("@$clean is not a personal Telegram user account")
+        val userId = privateType.userId
+        send<TdApi.Ok>(TdApi.AddChatMember(chatId, userId, 0))
+        userId
+    }
+
     override suspend fun createStorageChannel(label: String): StorageChannel {
         awaitAuthorized()
         val title = driveTitle(label)

@@ -154,4 +154,11 @@ interface TelegramClient {
     suspend fun openChat(chatId: Long)
 
     suspend fun closeChat(chatId: Long)
+
+    /** Creates a real Telegram invite link for a shared channel. */
+    suspend fun createChatInviteLink(chatId: Long, name: String = "TeleDrive Shared"): String? = null
+
+    /** Searches a Telegram @username and adds that user to a shared channel. */
+    suspend fun addMemberByUsername(chatId: Long, username: String): Result<Long> =
+        Result.failure(UnsupportedOperationException("Adding members is not supported on this platform"))
 }

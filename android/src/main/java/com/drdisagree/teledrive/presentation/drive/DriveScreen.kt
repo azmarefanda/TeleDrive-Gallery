@@ -138,6 +138,8 @@ import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.domain.model.TransferSection
 import com.drdisagree.teledrive.domain.model.TransferTask
 import com.drdisagree.teledrive.domain.repository.FileRepository
+import com.drdisagree.teledrive.core.telegram.TelegramClient
+import com.drdisagree.teledrive.core.telegram.TelegramUploadEvent
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.ViewerActivity
 import kotlinx.coroutines.Dispatchers
@@ -213,6 +215,9 @@ fun DriveScreen(
     }
     val transferRepo = remember {
         runCatching { GlobalContext.getOrNull()?.get<TransferRepository>() }.getOrNull()
+    }
+    val telegramClient = remember {
+        runCatching { GlobalContext.getOrNull()?.get<TelegramClient>() }.getOrNull()
     }
 
     // Observe real TeleDrive transfer progress
@@ -395,7 +400,47 @@ fun DriveScreen(
                     continue
                 }
 
-                // Step 1: Register local file into TeleDrive's real FileRepository / DB
+                val targetSharedChatId = parent?.sharedChatId
+                if (channelType == DriveChannelType.SHARED && targetSharedChatId != null && telegramClient != null) {
+                    // Upload directly to this Shared folder's real Telegram channel
+                    val uploadResult = runCatching {
+                        var uploadedMsgId: Long? = null
+                        telegramClient.uploadDocument(
+                            chatId = targetSharedChatId,
+                            localPath = tempFile.absolutePath,
+                            fileName = item.name,
+                            mimeType = item.mimeType,
+                            caption = item.name
+                        ).collect { event ->
+                            if (event is TelegramUploadEvent.Completed) {
+                                uploadedMsgId = event.document.messageId
+                            }
+                        }
+                        uploadedMsgId
+                    }
+                    val msgId = uploadResult.getOrNull()
+                    if (msgId != null) {
+                        queuedCount++
+                        persist(
+                            entries.map {
+                                if (it.id == item.id) {
+                                    it.copy(
+                                        sharedChatId = targetSharedChatId,
+                                        telegramMessageId = msgId,
+                                        isUploading = false,
+                                        isCloudSynced = true
+                                    )
+                                } else it
+                            }
+                        )
+                    } else {
+                        failCount++
+                        persist(entries.map { if (it.id == item.id) it.copy(isUploading = false, isCloudSynced = false) else it })
+                    }
+                    continue
+                }
+
+                // Step 1: Register local file into TeleDrive's real FileRepository / DB (Private channel)
                 val importResult = fileRepo.importLocalFile(
                     localPath = tempFile.absolutePath,
                     folderId = null,
@@ -1500,6 +1545,8 @@ fun DriveScreen(
                             val type = if (finalShared) DriveChannelType.SHARED else DriveChannelType.PRIVATE
                             val code = if (finalShared) DriveEntry.CODE_SHARED else DriveEntry.CODE_PRIVATE
                             val now = System.currentTimeMillis()
+                            val inheritedChatId = if (parentIsShared) currentFolder?.sharedChatId else null
+                            val inheritedInvite = if (parentIsShared) currentFolder?.inviteLink else null
                             val newFolder = DriveEntry(
                                 name = trimmed,
                                 parentId = currentFolderId,
@@ -1513,13 +1560,34 @@ fun DriveScreen(
                                 modifiedAt = now,
                                 lastOpenedAt = now,
                                 isShared = finalShared,
-                                inviteLink = if (finalShared) "https://t.me/+teledrive-${UUID.randomUUID().toString().take(8)}" else null
+                                sharedChatId = inheritedChatId,
+                                inviteLink = inheritedInvite
                             )
                             DriveHaptics.confirmAction(context)
                             persist(listOf(newFolder) + entries)
                             showCreateFolderDialog = false
                             val info = if (finalShared) "Shared folder \"$trimmed\" created" else "Folder \"$trimmed\" created"
                             Toast.makeText(context, info, Toast.LENGTH_SHORT).show()
+
+                            // Create a real dedicated Telegram channel & invite link for new root Shared folders
+                            if (finalShared && inheritedChatId == null && telegramClient != null) {
+                                scope.launch {
+                                    val ch = runCatching { telegramClient.createStorageChannel(trimmed) }.getOrNull()
+                                    if (ch != null) {
+                                        val realLink = runCatching {
+                                            telegramClient.createChatInviteLink(ch.chatId, trimmed)
+                                        }.getOrNull()
+                                        persist(entries.map {
+                                            if (it.id == newFolder.id) {
+                                                it.copy(sharedChatId = ch.chatId, inviteLink = realLink)
+                                            } else it
+                                        })
+                                        Toast.makeText(context, "Shared channel ready for \"$trimmed\"", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, "Could not create Telegram channel for \"$trimmed\"", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
@@ -1651,55 +1719,114 @@ fun DriveScreen(
         )
     }
 
-    // Dialog: Share / Manage Members / Invite Link
+    // Dialog: Share / Manage Members / Real Telegram Invite Link
     shareTarget?.let { target ->
-        var usernameInput by remember { mutableStateOf("") }
-        val link = target.inviteLink ?: "https://t.me/+teledrive-${target.id.take(8)}"
+        val latestTarget = entries.firstOrNull { it.id == target.id } ?: target
+        var usernameInput by remember(target.id) { mutableStateOf("") }
+        var isWorking by remember(target.id) { mutableStateOf(false) }
+        var realLink by remember(target.id, latestTarget.inviteLink) { mutableStateOf(latestTarget.inviteLink) }
+        var activeChatId by remember(target.id, latestTarget.sharedChatId) { mutableStateOf(latestTarget.sharedChatId) }
+
+        LaunchedEffect(target.id) {
+            if (telegramClient == null) return@LaunchedEffect
+            if (activeChatId == null || realLink.isNullOrBlank() || realLink!!.contains("teledrive-")) {
+                isWorking = true
+                val chatId = activeChatId ?: runCatching {
+                    telegramClient.createStorageChannel(latestTarget.name).chatId
+                }.getOrNull()
+                if (chatId != null) {
+                    activeChatId = chatId
+                    val generated = runCatching {
+                        telegramClient.createChatInviteLink(chatId, latestTarget.name)
+                    }.getOrNull()
+                    if (!generated.isNullOrBlank()) {
+                        realLink = generated
+                    }
+                    persist(entries.map {
+                        if (it.id == target.id) {
+                            it.copy(
+                                isShared = true,
+                                channelType = DriveChannelType.SHARED,
+                                channelCode = DriveEntry.CODE_SHARED,
+                                sharedChatId = chatId,
+                                inviteLink = generated ?: it.inviteLink
+                            )
+                        } else it
+                    })
+                }
+                isWorking = false
+            }
+        }
+
         AlertDialog(
             onDismissRequest = { shareTarget = null },
             containerColor = DarkDialog,
             titleContentColor = DarkTextPrimary,
             textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(26.dp),
-            title = { Text("Manage Members \"${target.name}\"", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text("Manage Members \"${latestTarget.name}\"", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         value = usernameInput,
                         onValueChange = { usernameInput = it },
-                        label = { Text("Add via @username / contact") },
+                        label = { Text("Add via @username") },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         colors = darkTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Button(
+                        enabled = !isWorking && usernameInput.isNotBlank(),
                         onClick = {
-                            if (usernameInput.isNotBlank()) {
-                                DriveHaptics.confirmAction(context)
-                                val fakeId = usernameInput.trim().hashCode().toLong()
-                                persist(entries.map {
-                                    if (it.id == target.id) {
-                                        it.copy(
-                                            isShared = true,
-                                            channelType = DriveChannelType.SHARED,
-                                            channelCode = DriveEntry.CODE_SHARED,
-                                            inviteLink = link,
-                                            sharedMemberIds = it.sharedMemberIds + fakeId
-                                        )
-                                    } else it
-                                })
-                                Toast.makeText(context, "Invitation sent to ${usernameInput.trim()}", Toast.LENGTH_SHORT).show()
-                                usernameInput = ""
+                            val uname = usernameInput.trim()
+                            if (uname.isNotEmpty() && telegramClient != null) {
+                                isWorking = true
+                                scope.launch {
+                                    val chatId = activeChatId ?: runCatching {
+                                        telegramClient.createStorageChannel(latestTarget.name).chatId
+                                    }.getOrNull()
+                                    if (chatId == null) {
+                                        isWorking = false
+                                        Toast.makeText(context, "Failed to prepare Telegram shared channel", Toast.LENGTH_LONG).show()
+                                        return@launch
+                                    }
+                                    activeChatId = chatId
+                                    val result = telegramClient.addMemberByUsername(chatId, uname)
+                                    isWorking = false
+                                    result.onSuccess { userId ->
+                                        DriveHaptics.confirmAction(context)
+                                        persist(entries.map {
+                                            if (it.id == target.id) {
+                                                it.copy(
+                                                    isShared = true,
+                                                    channelType = DriveChannelType.SHARED,
+                                                    channelCode = DriveEntry.CODE_SHARED,
+                                                    sharedChatId = chatId,
+                                                    inviteLink = realLink ?: it.inviteLink,
+                                                    sharedMemberIds = it.sharedMemberIds + userId
+                                                )
+                                            } else it
+                                        })
+                                        Toast.makeText(context, "Added @$uname to shared channel", Toast.LENGTH_SHORT).show()
+                                        usernameInput = ""
+                                    }.onFailure { err ->
+                                        Toast.makeText(context, err.message ?: "Failed to add @$uname", Toast.LENGTH_LONG).show()
+                                    }
+                                }
                             }
                         },
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Rounded.PersonAdd, contentDescription = null)
+                        if (isWorking) {
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        } else {
+                            Icon(Icons.Rounded.PersonAdd, contentDescription = null)
+                        }
                         Spacer(Modifier.width(8.dp))
-                        Text("Add Member")
+                        Text(if (isWorking) "Working..." else "Add Member")
                     }
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -1711,7 +1838,11 @@ fun DriveScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = link,
+                                text = when {
+                                    isWorking && realLink.isNullOrBlank() -> "Generating Telegram invite link..."
+                                    !realLink.isNullOrBlank() -> realLink!!
+                                    else -> "No invite link available yet"
+                                },
                                 color = DarkTextPrimary,
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
@@ -1719,10 +1850,12 @@ fun DriveScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(
+                                enabled = !realLink.isNullOrBlank(),
                                 onClick = {
+                                    val copyUrl = realLink ?: return@IconButton
                                     DriveHaptics.tap(view)
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("Invite Link", link))
+                                    cm.setPrimaryClip(ClipData.newPlainText("Invite Link", copyUrl))
                                     Toast.makeText(context, "Invite link copied", Toast.LENGTH_SHORT).show()
                                 }
                             ) {
