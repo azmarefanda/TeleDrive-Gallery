@@ -57,6 +57,11 @@ class DriveStore(context: Context) {
                         modifiedAt = modifiedAt,
                         lastOpenedAt = obj.optLong("lastOpenedAt", modifiedAt),
                         isStarred = obj.optBoolean("isStarred", false),
+                        isPinned = obj.optBoolean("isPinned", false),
+                        coverUri = if (obj.isNull("coverUri")) null else obj.optString("coverUri"),
+                        coverMessageId = if (obj.isNull("coverMessageId")) null else obj.optLong("coverMessageId"),
+                        coverChatId = if (obj.isNull("coverChatId")) null else obj.optLong("coverChatId"),
+                        membersCanChangeCover = obj.optBoolean("membersCanChangeCover", true),
                         isShared = obj.optBoolean("isShared", false),
                         sharedMemberIds = members,
                         memberRoles = obj.optJSONObject("memberRoles")?.let { rolesObj ->
@@ -117,6 +122,11 @@ class DriveStore(context: Context) {
                 put("modifiedAt", entry.modifiedAt)
                 put("lastOpenedAt", entry.lastOpenedAt)
                 put("isStarred", entry.isStarred)
+                put("isPinned", entry.isPinned)
+                put("coverUri", entry.coverUri ?: JSONObject.NULL)
+                put("coverMessageId", entry.coverMessageId ?: JSONObject.NULL)
+                put("coverChatId", entry.coverChatId ?: JSONObject.NULL)
+                put("membersCanChangeCover", entry.membersCanChangeCover)
                 put("isShared", entry.isShared)
                 put("sharedMemberIds", members)
                 val rolesObj = JSONObject()

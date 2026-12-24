@@ -140,7 +140,9 @@ class ViewerActivity : Activity() {
             ".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".3gp", ".flv", ".ts",
             ".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac", ".opus", ".wma"
         ).any { resolvedName.endsWith(it) }
-        video = resolvedMime.startsWith("video/") || resolvedMime.startsWith("audio/") || isPlayableExt
+        val isAudioFile = resolvedMime.startsWith("audio/") ||
+            listOf(".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac", ".opus", ".wma").any { resolvedName.endsWith(it) }
+        video = resolvedMime.startsWith("video/") || isAudioFile || isPlayableExt
 
         val pinch = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(d: ScaleGestureDetector): Boolean {

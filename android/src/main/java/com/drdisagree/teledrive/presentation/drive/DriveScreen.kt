@@ -29,6 +29,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +39,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -84,6 +87,11 @@ import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -267,9 +275,21 @@ fun DriveScreen(
 
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var showFabMenu by remember { mutableStateOf(false) }
+    val coverPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        val targetFolder = folderSettingsTarget
+        if (uri != null && targetFolder != null) {
+            coverCropTarget = targetFolder to uri
+        }
+    }
     var renameTarget by remember { mutableStateOf<DriveEntry?>(null) }
     var moveTarget by remember { mutableStateOf<DriveEntry?>(null) }
     var shareTarget by remember { mutableStateOf<DriveEntry?>(null) }
+    var activeTypeFilter by remember { mutableStateOf(DriveTypeFilter.ALL) }
+    var detailsTarget by remember { mutableStateOf<DriveEntry?>(null) }
+    var folderSettingsTarget by remember { mutableStateOf<DriveEntry?>(null) }
+    var coverCropTarget by remember { mutableStateOf<Pair<DriveEntry, Uri>?>(null) }
     var deleteConfirmTargets by remember { mutableStateOf<List<DriveEntry>>(emptyList()) }
     var permanentDeleteTargets by remember { mutableStateOf<List<DriveEntry>>(emptyList()) }
 
@@ -337,7 +357,41 @@ fun DriveScreen(
 
     var isSyncingShared by remember { mutableStateOf(false) }
 
-    fun encodeSharedManifestJson(allEntries: List<DriveEntry>): String {
+    fun folderPathOf(item: DriveEntry, allEntries: List<DriveEntry>): String {
+        val byId = allEntries.associateBy { it.id }
+        val parts = mutableListOf<String>()
+        var cursor = if (item.isFolder) item else item.parentId?.let { byId[it] }
+        val visited = mutableSetOf<String>()
+        while (cursor != null && visited.add(cursor.id)) {
+            parts.add(cursor.name)
+            cursor = cursor.parentId?.let { byId[it] }
+        }
+        return if (parts.isEmpty()) "/" else "/" + parts.reversed().joinToString("/")
+    }
+
+    fun formatWibDate(ts: Long): String {
+        val sdf = SimpleDateFormat("dd MMM yyyy • HH:mm 'WIB'", Locale.getDefault()).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Jakarta")
+        }
+        return sdf.format(Date(ts))
+    }
+
+    fun buildSharedCaption(item: DriveEntry, folderName: String, allEntries: List<DriveEntry>): String {
+        val path = folderPathOf(item, allEntries)
+        val ext = item.name.substringAfterLast('.', "").uppercase().ifBlank { item.kind.name }
+        val sizeText = formatBytes(item.sizeBytes)
+        val uploader = item.uploaderName.ifBlank { "User $currentUserId" }
+        return buildString {
+            appendLine("Shared • $folderName")
+            appendLine("File: ${item.name}")
+            appendLine("Folder: $path")
+            appendLine("Type: ${item.kind.name.lowercase().replaceFirstChar { it.uppercase() }} ($ext) • $sizeText")
+            appendLine("Uploaded by: $uploader")
+            append("Date: ${formatWibDate(item.createdAt)}")
+        }
+    }
+
+        fun encodeSharedManifestJson(allEntries: List<DriveEntry>): String {
         val arr = JSONArray()
         allEntries.filter { it.channelType == DriveChannelType.SHARED && !it.isTrashed }.forEach { e ->
             val obj = JSONObject().apply {
@@ -352,6 +406,10 @@ fun DriveScreen(
                 put("uploaderName", e.uploaderName)
                 put("createdAt", e.createdAt)
                 put("modifiedAt", e.modifiedAt)
+                put("isPinned", e.isPinned)
+                put("coverMessageId", e.coverMessageId ?: JSONObject.NULL)
+                put("coverChatId", e.coverChatId ?: JSONObject.NULL)
+                put("membersCanChangeCover", e.membersCanChangeCover)
                 put("sharedChatId", e.sharedChatId ?: JSONObject.NULL)
                 val mArr = JSONArray().apply { e.sharedMemberIds.forEach { put(it) } }
                 put("sharedMemberIds", mArr)
@@ -503,6 +561,11 @@ fun DriveScreen(
                         modifiedAt = obj.optLong("modifiedAt", System.currentTimeMillis()),
                         lastOpenedAt = existing?.lastOpenedAt ?: obj.optLong("modifiedAt", System.currentTimeMillis()),
                         isStarred = existing?.isStarred ?: false,
+                        isPinned = obj.optBoolean("isPinned", existing?.isPinned ?: false),
+                        coverUri = existing?.coverUri,
+                        coverMessageId = if (obj.isNull("coverMessageId")) existing?.coverMessageId else obj.optLong("coverMessageId"),
+                        coverChatId = if (obj.isNull("coverChatId")) existing?.coverChatId else obj.optLong("coverChatId"),
+                        membersCanChangeCover = obj.optBoolean("membersCanChangeCover", true),
                         isShared = true,
                         sharedMemberIds = members,
                         memberRoles = roles,
@@ -649,7 +712,7 @@ fun DriveScreen(
                                 remoteFileId = remoteId,
                                 fileName = item.name,
                                 mimeType = item.mimeType,
-                                caption = "Shared • $folderName\n${item.name}"
+                                caption = buildSharedCaption(item, folderName, store.loadEntries())
                             )
                         }
                         if (copyResult.isFailure && isSharedChannelBrokenError(copyResult.exceptionOrNull())) {
@@ -662,7 +725,7 @@ fun DriveScreen(
                                         remoteFileId = remoteId,
                                         fileName = item.name,
                                         mimeType = item.mimeType,
-                                        caption = "Shared • $folderName\n${item.name}"
+                                        caption = buildSharedCaption(item, folderName, store.loadEntries())
                                     )
                                 }
                             }
@@ -818,7 +881,7 @@ fun DriveScreen(
                             localPath = tempFile.absolutePath,
                             fileName = item.name,
                             mimeType = item.mimeType,
-                            caption = "Shared • $folderName\n${item.name}"
+                            caption = buildSharedCaption(item, folderName, store.loadEntries())
                         ).collect { event ->
                             if (event is TelegramUploadEvent.Completed) {
                                 uploadedMsgId = event.document.messageId
@@ -923,7 +986,7 @@ fun DriveScreen(
         chain.reversed()
     }
 
-    val visibleItems = remember(entries, currentFolderId, activeTab, searchQuery, sortField, sortAscending) {
+    val visibleItems = remember(entries, currentFolderId, activeTab, searchQuery, sortField, sortAscending, activeTypeFilter) {
         val byId = entries.associateBy { it.id }
         val filtered = entries.filter { item ->
             val trashMatch = if (showingTrash) item.isTrashed else !item.isTrashed
@@ -942,6 +1005,17 @@ fun DriveScreen(
                 DriveNavTab.TRASH -> Unit
             }
             if (searchQuery.isNotBlank() && !item.name.contains(searchQuery.trim(), ignoreCase = true)) return@filter false
+            if (activeTypeFilter != DriveTypeFilter.ALL) {
+                if (item.isFolder) return@filter false
+                val match = when (activeTypeFilter) {
+                    DriveTypeFilter.ALL -> true
+                    DriveTypeFilter.PHOTOS -> item.kind == DriveItemKind.IMAGE
+                    DriveTypeFilter.VIDEOS -> item.kind == DriveItemKind.VIDEO
+                    DriveTypeFilter.AUDIO -> item.kind == DriveItemKind.AUDIO
+                    DriveTypeFilter.DOCS -> item.kind == DriveItemKind.DOCUMENT || item.kind == DriveItemKind.ARCHIVE || item.kind == DriveItemKind.APK || item.kind == DriveItemKind.OTHER
+                }
+                if (!match) return@filter false
+            }
             true
         }
         if (activeTab == DriveNavTab.RECENT) {
@@ -955,7 +1029,9 @@ fun DriveScreen(
             }
             val finalComparator = if (sortAscending) baseComparator else baseComparator.reversed()
             filtered.sortedWith(
-                compareByDescending<DriveEntry> { it.isFolder }.then(finalComparator)
+                compareByDescending<DriveEntry> { it.isFolder && it.isPinned }
+                    .thenByDescending { it.isFolder }
+                    .then(finalComparator)
             )
         }
     }
@@ -1458,6 +1534,40 @@ fun DriveScreen(
                         }
                     }
                 }
+                // Quick File Type Filter Chips
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DriveTypeFilter.values().forEach { filter ->
+                        val selected = activeTypeFilter == filter
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(if (selected) DarkAccent else DarkTopBar)
+                                .border(
+                                    1.dp,
+                                    if (selected) DarkAccent else DarkBorder.copy(alpha = 0.6f),
+                                    RoundedCornerShape(20.dp)
+                                )
+                                .clickable {
+                                    DriveHaptics.tap(view)
+                                    activeTypeFilter = filter
+                                }
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = filter.label,
+                                color = if (selected) Color.White else DarkTextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
             }
         },
         floatingActionButton = {
@@ -1814,6 +1924,18 @@ fun DriveScreen(
                                         selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
                                     },
                                     onToggleStar = { toggleStar(item) },
+                                    onTogglePin = {
+                                        val nextList = entries.map {
+                                            if (it.id == item.id) it.copy(isPinned = !it.isPinned) else it
+                                        }
+                                        persist(nextList)
+                                        val chId = item.sharedChatId ?: store.sharedChannelId().takeIf { it != 0L }
+                                        if (item.channelType == DriveChannelType.SHARED && chId != null) {
+                                            scope.launch { publishSharedManifest(chId, nextList) }
+                                        }
+                                    },
+                                    onDetails = { detailsTarget = item },
+                                    onFolderSettings = { folderSettingsTarget = item },
                                     onRename = { renameTarget = item },
                                     onMove = { moveTarget = item },
                                     onShare = { shareTarget = item },
@@ -3026,7 +3148,268 @@ fun DriveScreen(
         )
     }
 
-    // Dialog: Move to Trash confirmation
+    // Dialog: File Details
+    detailsTarget?.let { target ->
+        val path = folderPathOf(target, entries)
+        val ext = target.name.substringAfterLast('.', "").uppercase().ifBlank { target.kind.name }
+        AlertDialog(
+            onDismissRequest = { detailsTarget = null },
+            containerColor = DarkDialog,
+            titleContentColor = DarkTextPrimary,
+            textContentColor = DarkTextSecondary,
+            shape = RoundedCornerShape(26.dp),
+            title = { Text("File Details", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Name: ${target.name}", color = DarkTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("Folder: $path", color = DarkTextSecondary, fontSize = 12.sp)
+                    Text("Type: ${target.kind.name} ($ext)", color = DarkTextSecondary, fontSize = 12.sp)
+                    if (!target.isFolder) {
+                        Text("Size: ${formatBytes(target.sizeBytes)}", color = DarkTextSecondary, fontSize = 12.sp)
+                    }
+                    Text("Uploaded by: ${target.uploaderName.ifBlank { "Me" }}", color = DarkTextSecondary, fontSize = 12.sp)
+                    Text("Date: ${formatWibDate(target.createdAt)}", color = DarkTextSecondary, fontSize = 12.sp)
+                    Text(
+                        "Status: ${if (target.isCloudSynced) "Synced to TeleDrive" else "Local only"}",
+                        color = if (target.isCloudSynced) Color(0xFF4CAF50) else DarkTextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { detailsTarget = null }) {
+                    Text("Close", color = DarkAccent)
+                }
+            }
+        )
+    }
+
+    // Dialog: Folder Settings (Cover, Reset Cover, Member cover permission)
+    folderSettingsTarget?.let { f ->
+        val latest = entries.firstOrNull { it.id == f.id } ?: f
+        val canEditCover = latest.canChangeCoverBy(currentUserId)
+        val isOwnerOrAdmin = latest.uploaderUserId == currentUserId ||
+            latest.memberRoles[currentUserId] == "OWNER" ||
+            latest.memberRoles[currentUserId] == "ADMIN"
+        AlertDialog(
+            onDismissRequest = { folderSettingsTarget = null },
+            containerColor = DarkDialog,
+            titleContentColor = DarkTextPrimary,
+            textContentColor = DarkTextSecondary,
+            shape = RoundedCornerShape(26.dp),
+            title = { Text("Folder Settings • ${latest.name}", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(
+                        enabled = canEditCover,
+                        onClick = {
+                            DriveHaptics.tap(view)
+                            coverPickerLauncher.launch("image/*")
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Change Cover (1:1 Crop)")
+                    }
+                    if (!latest.coverUri.isNullOrBlank() || latest.coverMessageId != null) {
+                        OutlinedButton(
+                            enabled = canEditCover,
+                            onClick = {
+                                DriveHaptics.tap(view)
+                                val updated = entries.map {
+                                    if (it.id == latest.id) it.copy(coverUri = null, coverMessageId = null, coverChatId = null) else it
+                                }
+                                persist(updated)
+                                val chId = latest.sharedChatId ?: store.sharedChannelId().takeIf { it != 0L }
+                                if (latest.channelType == DriveChannelType.SHARED && chId != null) {
+                                    scope.launch { publishSharedManifest(chId, updated) }
+                                }
+                                Toast.makeText(context, "Folder cover reset", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Reset Cover", color = DarkDanger)
+                        }
+                    }
+                    if (isOwnerOrAdmin) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Members can change cover", color = DarkTextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = latest.membersCanChangeCover,
+                                onCheckedChange = { allowed ->
+                                    DriveHaptics.tap(view)
+                                    val updated = entries.map {
+                                        if (it.id == latest.id) it.copy(membersCanChangeCover = allowed) else it
+                                    }
+                                    persist(updated)
+                                    val chId = latest.sharedChatId ?: store.sharedChannelId().takeIf { it != 0L }
+                                    if (latest.channelType == DriveChannelType.SHARED && chId != null) {
+                                        scope.launch { publishSharedManifest(chId, updated) }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    if (!canEditCover) {
+                        Text("Only Owner/Admin can change this folder's cover.", color = DarkTextSecondary, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { folderSettingsTarget = null }) {
+                    Text("Done", color = DarkAccent)
+                }
+            }
+        )
+    }
+
+    // Dialog: 1:1 Interactive Cover Crop & Pan
+    coverCropTarget?.let { (folder, uri) ->
+        var scale by remember(uri) { mutableStateOf(1f) }
+        var offsetX by remember(uri) { mutableStateOf(0f) }
+        var offsetY by remember(uri) { mutableStateOf(0f) }
+        var savingCover by remember(uri) { mutableStateOf(false) }
+        val previewBmp by produceState<Bitmap?>(initialValue = null, uri) {
+            value = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                }.getOrNull()
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { if (!savingCover) coverCropTarget = null },
+            containerColor = DarkDialog,
+            titleContentColor = DarkTextPrimary,
+            shape = RoundedCornerShape(26.dp),
+            title = { Text("Adjust Cover (1:1)", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(DarkSurfaceElevated)
+                            .pointerInput(Unit) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    scale = (scale * zoom).coerceIn(1f, 3.5f)
+                                    offsetX = (offsetX + pan.x).coerceIn(-300f, 300f)
+                                    offsetY = (offsetY + pan.y).coerceIn(-300f, 300f)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        previewBmp?.let { bmp ->
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Cover preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer(
+                                        scaleX = scale,
+                                        scaleY = scale,
+                                        translationX = offsetX,
+                                        translationY = offsetY
+                                    )
+                            )
+                        } ?: CircularProgressIndicator(color = DarkAccent)
+                    }
+                    Text("Pinch or drag to adjust • Zoom ${String.format(Locale.getDefault(), "%.1fx", scale)}", color = DarkTextSecondary, fontSize = 11.sp)
+                    Slider(
+                        value = scale,
+                        onValueChange = { scale = it },
+                        valueRange = 1f..3.5f,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !savingCover && previewBmp != null,
+                    onClick = {
+                        val srcBmp = previewBmp ?: return@Button
+                        savingCover = true
+                        DriveHaptics.tap(view)
+                        scope.launch {
+                            val savedFile = withContext(Dispatchers.IO) {
+                                val outSize = 512
+                                val outBmp = Bitmap.createBitmap(outSize, outSize, Bitmap.Config.ARGB_8888)
+                                val canvas = android.graphics.Canvas(outBmp)
+                                val baseScale = maxOf(outSize.toFloat() / srcBmp.width, outSize.toFloat() / srcBmp.height)
+                                val finalScale = baseScale * scale
+                                val matrix = android.graphics.Matrix().apply {
+                                    postTranslate(-srcBmp.width / 2f, -srcBmp.height / 2f)
+                                    postScale(finalScale, finalScale)
+                                    postTranslate(outSize / 2f + offsetX * 0.5f, outSize / 2f + offsetY * 0.5f)
+                                }
+                                canvas.drawBitmap(srcBmp, matrix, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                                val dir = java.io.File(context.filesDir, "folder_covers").apply { mkdirs() }
+                                val fOut = java.io.File(dir, "cover_${folder.id}_${System.currentTimeMillis()}.jpg")
+                                fOut.outputStream().use { outBmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                                fOut
+                            }
+                            val localCoverUri = Uri.fromFile(savedFile).toString()
+                            var coverMsgId: Long? = null
+                            val chId = folder.sharedChatId ?: store.sharedChannelId().takeIf { it != 0L }
+                            if (folder.channelType == DriveChannelType.SHARED && telegramClient != null && chId != null) {
+                                runCatching {
+                                    telegramClient.uploadDocument(
+                                        chatId = chId,
+                                        localPath = savedFile.absolutePath,
+                                        fileName = "cover_${folder.id}.jpg",
+                                        mimeType = "image/jpeg",
+                                        caption = "#TD_FOLDER_COVER • ${folder.name}"
+                                    ).collect { ev ->
+                                        if (ev is TelegramUploadEvent.Completed) {
+                                            coverMsgId = ev.document.messageId
+                                        }
+                                    }
+                                }
+                            }
+                            val updated = store.loadEntries().map {
+                                if (it.id == folder.id) {
+                                    it.copy(
+                                        coverUri = localCoverUri,
+                                        coverMessageId = coverMsgId ?: it.coverMessageId,
+                                        coverChatId = if (coverMsgId != null) chId else it.coverChatId
+                                    )
+                                } else it
+                            }
+                            persist(updated)
+                            if (folder.channelType == DriveChannelType.SHARED && chId != null) {
+                                publishSharedManifest(chId, updated)
+                            }
+                            DriveHaptics.confirmAction(context)
+                            savingCover = false
+                            coverCropTarget = null
+                            folderSettingsTarget = null
+                            Toast.makeText(context, "Folder cover updated", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White)
+                ) {
+                    Text(if (savingCover) "Saving..." else "Save Cover")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !savingCover, onClick = { coverCropTarget = null }) {
+                    Text("Cancel", color = DarkTextSecondary)
+                }
+            }
+        )
+    }
+
+        // Dialog: Move to Trash confirmation
     if (deleteConfirmTargets.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { deleteConfirmTargets = emptyList() },
@@ -3257,6 +3640,9 @@ private fun DriveListRow(
     onRename: () -> Unit,
     onMove: () -> Unit,
     onShare: () -> Unit,
+    onTogglePin: () -> Unit = {},
+    onDetails: () -> Unit = {},
+    onFolderSettings: () -> Unit = {},
     onDownload: () -> Unit,
     onDelete: () -> Unit,
     onRestore: () -> Unit
@@ -3431,74 +3817,119 @@ private fun DriveGridCard(
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             val ctx = LocalContext.current
-            val thumbBitmap by produceState<Bitmap?>(initialValue = null, item.id, item.localUri, item.sharedChatId, item.telegramMessageId) {
+            val thumbBitmap by produceState<Bitmap?>(initialValue = null, item.id, item.localUri, item.coverUri, item.coverChatId, item.coverMessageId, item.sharedChatId, item.telegramMessageId) {
                 value = loadDriveThumbnail(ctx, item)
             }
-            if (!isSelected && thumbBitmap != null && (item.kind == DriveItemKind.IMAGE || item.kind == DriveItemKind.VIDEO || item.kind == DriveItemKind.AUDIO)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(104.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(DarkSurfaceElevated)
-                ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (!isSelected && thumbBitmap != null) DarkSurfaceElevated else tint.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!isSelected && thumbBitmap != null) {
                     Image(
                         bitmap = thumbBitmap!!.asImageBitmap(),
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                    if (item.kind == DriveItemKind.VIDEO) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.55f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.VideoFile,
-                                contentDescription = "Video",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
+                } else {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else icon,
+                        contentDescription = null,
+                        tint = if (isSelected) DarkAccent else tint,
+                        modifier = Modifier.size(44.dp)
+                    )
+                }
+                if (!isSelected && item.kind == DriveItemKind.VIDEO) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(4.dp)
+                            .align(Alignment.Center)
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.45f))
-                        ) {
-                            Icon(
-                                Icons.Rounded.MoreVert,
-                                contentDescription = "Options",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        ItemDropdownMenu(
-                            expanded = menuExpanded,
-                            showingTrash = showingTrash,
-                            isFolder = item.isFolder,
-                            isStarred = item.isStarred,
-                            onDismiss = { menuExpanded = false },
-                            onToggleStar = onToggleStar,
-                            onDownload = onDownload,
-                            onRename = onRename,
-                            onMove = onMove,
-                            onShare = onShare,
-                            onDelete = onDelete,
-                            onRestore = onRestore
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Video",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
+                }
+                if (item.isFolder && item.isPinned) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(DarkAccent.copy(alpha = 0.9f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = "Pinned",
+                            tint = Color.White,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+                if (!item.isFolder) {
+                    val extBadge = item.name.substringAfterLast('.', "").uppercase().take(4)
+                    if (extBadge.isNotEmpty() && extBadge.length <= 4) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(6.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.Black.copy(alpha = 0.62f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(extBadge, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                ) {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                    ) {
+                        Icon(
+                            Icons.Rounded.MoreVert,
+                            contentDescription = "Options",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    ItemDropdownMenu(
+                        expanded = menuExpanded,
+                        showingTrash = showingTrash,
+                        isFolder = item.isFolder,
+                        isStarred = item.isStarred,
+                        isPinned = item.isPinned,
+                        onDismiss = { menuExpanded = false },
+                        onToggleStar = onToggleStar,
+                        onTogglePin = onTogglePin,
+                        onDetails = onDetails,
+                        onFolderSettings = onFolderSettings,
+                        onDownload = onDownload,
+                        onRename = onRename,
+                        onMove = onMove,
+                        onShare = onShare,
+                        onDelete = onDelete,
+                        onRestore = onRestore
+                    )
                 }
             } else Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -3599,8 +4030,12 @@ private fun ItemDropdownMenu(
     showingTrash: Boolean,
     isFolder: Boolean,
     isStarred: Boolean,
+    isPinned: Boolean = false,
     onDismiss: () -> Unit,
     onToggleStar: () -> Unit,
+    onTogglePin: () -> Unit = {},
+    onDetails: () -> Unit = {},
+    onFolderSettings: () -> Unit = {},
     onDownload: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
@@ -3633,6 +4068,26 @@ private fun ItemDropdownMenu(
                     leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                     colors = darkMenuItemColors(),
                     onClick = { onDismiss(); onDownload() }
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("File Details") },
+                leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                colors = darkMenuItemColors(),
+                onClick = { onDismiss(); onDetails() }
+            )
+            if (isFolder) {
+                DropdownMenuItem(
+                    text = { Text(if (isPinned) "Unpin Folder" else "Pin Folder") },
+                    leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
+                    colors = darkMenuItemColors(if (isPinned) DarkAccent else DarkTextPrimary),
+                    onClick = { onDismiss(); onTogglePin() }
+                )
+                DropdownMenuItem(
+                    text = { Text("Folder Settings") },
+                    leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                    colors = darkMenuItemColors(),
+                    onClick = { onDismiss(); onFolderSettings() }
                 )
             }
             DropdownMenuItem(
@@ -3695,6 +4150,34 @@ private object DriveThumbCache {
 
 private suspend fun loadDriveThumbnail(context: Context, item: DriveEntry): Bitmap? =
     withContext(Dispatchers.IO) {
+        if (item.isFolder) {
+            val coverKey = "cover_${item.id}_${item.coverUri.orEmpty()}_${item.coverChatId ?: 0L}_${item.coverMessageId ?: 0L}"
+            DriveThumbCache.get(coverKey)?.let { return@withContext it }
+            var coverBmp: Bitmap? = null
+            if (!item.coverUri.isNullOrBlank()) {
+                val cUri = runCatching { Uri.parse(item.coverUri) }.getOrNull()
+                if (cUri != null) {
+                    coverBmp = runCatching {
+                        context.contentResolver.openInputStream(cUri)?.use { BitmapFactory.decodeStream(it) }
+                    }.getOrNull()
+                }
+            }
+            if (coverBmp == null && item.coverChatId != null && item.coverChatId != 0L &&
+                item.coverMessageId != null && item.coverMessageId != 0L
+            ) {
+                val client = runCatching { GlobalContext.getOrNull()?.get<TelegramClient>() }.getOrNull()
+                if (client != null) {
+                    val bytes = runCatching {
+                        client.fetchThumbnail(item.coverChatId, item.coverMessageId)
+                    }.getOrNull()
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        coverBmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+                    }
+                }
+            }
+            if (coverBmp != null) DriveThumbCache.put(coverKey, coverBmp)
+            return@withContext coverBmp
+        }
         if (item.kind != DriveItemKind.IMAGE && item.kind != DriveItemKind.VIDEO && item.kind != DriveItemKind.AUDIO) return@withContext null
         val key = "${item.id}_${item.localUri.orEmpty()}_${item.sharedChatId ?: 0L}_${item.telegramMessageId ?: 0L}"
         DriveThumbCache.get(key)?.let { return@withContext it }

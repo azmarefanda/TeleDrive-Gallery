@@ -19,6 +19,14 @@ enum class DriveSortField {
     TYPE
 }
 
+enum class DriveTypeFilter(val label: String) {
+    ALL("All"),
+    PHOTOS("Photos"),
+    VIDEOS("Videos"),
+    AUDIO("Audio"),
+    DOCS("Docs")
+}
+
 enum class DriveItemKind {
     FOLDER,
     IMAGE,
@@ -57,6 +65,11 @@ data class DriveEntry(
     val modifiedAt: Long = System.currentTimeMillis(),
     val lastOpenedAt: Long = System.currentTimeMillis(),
     val isStarred: Boolean = false,
+    val isPinned: Boolean = false,
+    val coverUri: String? = null,
+    val coverMessageId: Long? = null,
+    val coverChatId: Long? = null,
+    val membersCanChangeCover: Boolean = true,
     val isShared: Boolean = false,
     val sharedMemberIds: Set<Long> = emptySet(),
     val memberRoles: Map<Long, String> = emptyMap(),
@@ -84,6 +97,14 @@ data class DriveEntry(
     }
 
     fun canRename(): Boolean = true
+
+    fun canChangeCoverBy(currentUserId: Long, isChannelCreator: Boolean = false): Boolean {
+        if (channelType == DriveChannelType.PRIVATE) return true
+        if (isChannelCreator || uploaderUserId == currentUserId) return true
+        val role = memberRoles[currentUserId]
+        if (role == "OWNER" || role == "ADMIN") return true
+        return membersCanChangeCover
+    }
 
     fun canRenameBy(currentUserId: Long, folder: DriveEntry?): Boolean {
         if (channelType == DriveChannelType.PRIVATE) return true
