@@ -3298,7 +3298,7 @@ private fun DriveListRow(
                     .background(tint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
-                if (!isSelected && listThumb != null && (item.kind == DriveItemKind.IMAGE || item.kind == DriveItemKind.VIDEO)) {
+                if (!isSelected && listThumb != null && (item.kind == DriveItemKind.IMAGE || item.kind == DriveItemKind.VIDEO || item.kind == DriveItemKind.AUDIO)) {
                     Image(
                         bitmap = listThumb!!.asImageBitmap(),
                         contentDescription = item.name,
@@ -3434,7 +3434,7 @@ private fun DriveGridCard(
             val thumbBitmap by produceState<Bitmap?>(initialValue = null, item.id, item.localUri, item.sharedChatId, item.telegramMessageId) {
                 value = loadDriveThumbnail(ctx, item)
             }
-            if (!isSelected && thumbBitmap != null && (item.kind == DriveItemKind.IMAGE || item.kind == DriveItemKind.VIDEO)) {
+            if (!isSelected && thumbBitmap != null && (item.kind == DriveItemKind.IMAGE || item.kind == DriveItemKind.VIDEO || item.kind == DriveItemKind.AUDIO)) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3695,7 +3695,7 @@ private object DriveThumbCache {
 
 private suspend fun loadDriveThumbnail(context: Context, item: DriveEntry): Bitmap? =
     withContext(Dispatchers.IO) {
-        if (item.kind != DriveItemKind.IMAGE && item.kind != DriveItemKind.VIDEO) return@withContext null
+        if (item.kind != DriveItemKind.IMAGE && item.kind != DriveItemKind.VIDEO && item.kind != DriveItemKind.AUDIO) return@withContext null
         val key = "${item.id}_${item.localUri.orEmpty()}_${item.sharedChatId ?: 0L}_${item.telegramMessageId ?: 0L}"
         DriveThumbCache.get(key)?.let { return@withContext it }
         var bmp: Bitmap? = null
@@ -3728,6 +3728,16 @@ private suspend fun loadDriveThumbnail(context: Context, item: DriveEntry): Bitm
                                 runCatching { retriever.release() }
                             }
                         }
+                        DriveItemKind.AUDIO -> {
+                            val retriever = MediaMetadataRetriever()
+                            try {
+                                retriever.setDataSource(context, uri)
+                                val art = retriever.embeddedPicture
+                                art?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                            } finally {
+                                runCatching { retriever.release() }
+                            }
+                        }
                         else -> null
                     }
                 }.getOrNull()
@@ -3751,20 +3761,51 @@ private suspend fun loadDriveThumbnail(context: Context, item: DriveEntry): Bitm
         bmp
     }
 
+private fun effectiveMimeType(item: DriveEntry): String {
+    val raw = item.mimeType.trim().lowercase()
+    if (raw.isNotEmpty() && raw != "application/octet-stream") return item.mimeType
+    val lower = item.name.lowercase()
+    return when {
+        lower.endsWith(".mp4") || lower.endsWith(".m4v") -> "video/mp4"
+        lower.endsWith(".mov") -> "video/quicktime"
+        lower.endsWith(".mkv") -> "video/x-matroska"
+        lower.endsWith(".webm") -> "video/webm"
+        lower.endsWith(".avi") -> "video/x-msvideo"
+        lower.endsWith(".3gp") -> "video/3gpp"
+        lower.endsWith(".flv") -> "video/x-flv"
+        lower.endsWith(".ts") -> "video/mp2t"
+        lower.endsWith(".mp3") -> "audio/mpeg"
+        lower.endsWith(".m4a") -> "audio/mp4"
+        lower.endsWith(".wav") -> "audio/wav"
+        lower.endsWith(".ogg") || lower.endsWith(".opus") -> "audio/ogg"
+        lower.endsWith(".flac") -> "audio/flac"
+        lower.endsWith(".aac") -> "audio/aac"
+        lower.endsWith(".wma") -> "audio/x-ms-wma"
+        lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
+        lower.endsWith(".png") -> "image/png"
+        lower.endsWith(".webp") -> "image/webp"
+        lower.endsWith(".gif") -> "image/gif"
+        lower.endsWith(".heic") -> "image/heic"
+        else -> item.mimeType.ifBlank { "application/octet-stream" }
+    }
+}
+
 private fun openEntry(context: Context, item: DriveEntry) {
+    val resolvedMime = effectiveMimeType(item)
     // 1. Prefer direct in-app streaming via TeleDrive's ViewerActivity whenever cloudFileId is available
     val cloudId = item.cloudFileId
     val isDriveSynced = item.isCloudSynced && (item.cloudFileId != null || item.telegramMessageId != null || item.mirroredToShared)
     if (!cloudId.isNullOrBlank()) {
         val intent = Intent(context, ViewerActivity::class.java).apply {
             putExtra("cloudId", cloudId)
+            putExtra("fileName", item.name)
             putExtra("driveSynced", isDriveSynced)
             putExtra("driveChannel", item.channelType.name)
             if (!item.localUri.isNullOrBlank()) {
-                setDataAndType(Uri.parse(item.localUri), item.mimeType)
+                setDataAndType(Uri.parse(item.localUri), resolvedMime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } else {
-                setType(item.mimeType)
+                setType(resolvedMime)
             }
         }
         runCatching {
@@ -3803,7 +3844,8 @@ private fun openEntry(context: Context, item: DriveEntry) {
                 val isMedia = item.kind == DriveItemKind.IMAGE || item.kind == DriveItemKind.VIDEO || item.kind == DriveItemKind.AUDIO
                 val targetIntent = if (isMedia) {
                     Intent(context, ViewerActivity::class.java).apply {
-                        setDataAndType(fileUri, item.mimeType)
+                        setDataAndType(fileUri, resolvedMime)
+                        putExtra("fileName", item.name)
                         putExtra("driveSynced", true)
                         putExtra("driveChannel", item.channelType.name)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -3831,7 +3873,8 @@ private fun openEntry(context: Context, item: DriveEntry) {
     val isMedia = item.kind == DriveItemKind.IMAGE || item.kind == DriveItemKind.VIDEO || item.kind == DriveItemKind.AUDIO
     if (isMedia) {
         val viewerIntent = Intent(context, ViewerActivity::class.java).apply {
-            setDataAndType(Uri.parse(uriStr), item.mimeType)
+            setDataAndType(Uri.parse(uriStr), resolvedMime)
+            putExtra("fileName", item.name)
             putExtra("driveSynced", isDriveSynced)
             putExtra("driveChannel", item.channelType.name)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

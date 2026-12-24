@@ -125,8 +125,8 @@ data class DriveEntry(
             val mime = mimeType.orEmpty().lowercase()
             return when {
                 mime.startsWith("image/") || lower.endsWithAny(".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic") -> DriveItemKind.IMAGE
-                mime.startsWith("video/") || lower.endsWithAny(".mp4", ".mkv", ".mov", ".webm", ".avi") -> DriveItemKind.VIDEO
-                mime.startsWith("audio/") || lower.endsWithAny(".mp3", ".m4a", ".wav", ".ogg", ".flac") -> DriveItemKind.AUDIO
+                mime.startsWith("video/") || lower.endsWithAny(".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".3gp", ".flv", ".ts") -> DriveItemKind.VIDEO
+                mime.startsWith("audio/") || lower.endsWithAny(".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac", ".opus", ".wma") -> DriveItemKind.AUDIO
                 lower.endsWithAny(".zip", ".rar", ".7z", ".tar", ".gz") -> DriveItemKind.ARCHIVE
                 lower.endsWith(".apk") || mime == "application/vnd.android.package-archive" -> DriveItemKind.APK
                 mime.startsWith("text/") || lower.endsWithAny(".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".md", ".csv", ".json") -> DriveItemKind.DOCUMENT

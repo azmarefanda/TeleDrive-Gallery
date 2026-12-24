@@ -134,7 +134,13 @@ class ViewerActivity : Activity() {
         val id = intent.getStringExtra("cloudId")
         local = intent.data
         if (id == null && local == null) return finish()
-        video = (intent.type ?: local?.let(contentResolver::getType)).orEmpty().startsWith("video/")
+        val resolvedMime = (intent.type ?: local?.let(contentResolver::getType)).orEmpty().lowercase()
+        val resolvedName = (intent.getStringExtra("fileName") ?: local?.lastPathSegment.orEmpty()).lowercase()
+        val isPlayableExt = listOf(
+            ".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".3gp", ".flv", ".ts",
+            ".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac", ".opus", ".wma"
+        ).any { resolvedName.endsWith(it) }
+        video = resolvedMime.startsWith("video/") || resolvedMime.startsWith("audio/") || isPlayableExt
 
         val pinch = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(d: ScaleGestureDetector): Boolean {
