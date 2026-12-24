@@ -173,19 +173,19 @@ import org.json.JSONObject
 import java.util.UUID
 
 // Refined modern dark palette
-private val DarkBg = Color(0xFF0C0E12)
-private val DarkTopBar = Color(0xFF151820)
-private val DarkCard = Color(0xFF171A22)
-private val DarkCardSelected = Color(0xFF182A44)
-private val DarkDialog = Color(0xFF1C1F26)
-private val DarkBottomBar = Color(0xFF12141A)
-private val DarkSurfaceElevated = Color(0xFF232732)
-private val DarkBorder = Color(0xFF2A2F3B)
-private val DarkTextPrimary = Color(0xFFF2F4F8)
-private val DarkTextSecondary = Color(0xFF98A0B2)
-private val DarkAccent = Color(0xFF0D84FF)
-private val DarkAccentSoft = Color(0xFF223759)
-private val DarkSharedTint = Color(0xFF7C8CFF)
+private val DarkBg = Color(0xFF09090B)
+private val DarkTopBar = Color(0xFF111114)
+private val DarkCard = Color(0xFF141418)
+private val DarkCardSelected = Color(0xFF26262C)
+private val DarkDialog = Color(0xFF18181D)
+private val DarkBottomBar = Color(0xFF0E0E11)
+private val DarkSurfaceElevated = Color(0xFF1F1F25)
+private val DarkBorder = Color(0xFF27272E)
+private val DarkTextPrimary = Color(0xFFF5F5F7)
+private val DarkTextSecondary = Color(0xFF9A9AA3)
+private val DarkAccent = Color(0xFFE5E5EA)
+private val DarkAccentSoft = Color(0xFF2C2C34)
+private val DarkSharedTint = Color(0xFFB4B4BE)
 private val DarkStarGold = Color(0xFFFFC107)
 private val DarkSuccess = Color(0xFF34C759)
 private val DarkDanger = Color(0xFFFF453A)
@@ -3333,8 +3333,11 @@ fun DriveScreen(
                             .pointerInput(Unit) {
                                 detectTransformGestures { _, pan, zoom, _ ->
                                     scale = (scale * zoom).coerceIn(1f, 3.5f)
-                                    offsetX = (offsetX + pan.x).coerceIn(-300f, 300f)
-                                    offsetY = (offsetY + pan.y).coerceIn(-300f, 300f)
+                                    val rawX = (offsetX + pan.x).coerceIn(-300f, 300f)
+                                    val rawY = (offsetY + pan.y).coerceIn(-300f, 300f)
+                                    // Magnetic center snap within 18px
+                                    offsetX = if (kotlin.math.abs(rawX) < 18f) 0f else rawX
+                                    offsetY = if (kotlin.math.abs(rawY) < 18f) 0f else rawY
                                 }
                             },
                         contentAlignment = Alignment.Center

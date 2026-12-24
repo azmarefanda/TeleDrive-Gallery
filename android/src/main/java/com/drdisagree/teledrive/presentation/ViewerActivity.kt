@@ -74,6 +74,7 @@ class ViewerActivity : Activity() {
     private var cloud: DriveFile? = null
     private var local: Uri? = null
     private var video = false
+    private var isAudioOnly = false
     private lateinit var root: FrameLayout
     private lateinit var stage: FrameLayout
     private lateinit var topBar: LinearLayout
@@ -142,6 +143,7 @@ class ViewerActivity : Activity() {
         ).any { resolvedName.endsWith(it) }
         val isAudioFile = resolvedMime.startsWith("audio/") ||
             listOf(".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac", ".opus", ".wma").any { resolvedName.endsWith(it) }
+        isAudioOnly = isAudioFile
         video = resolvedMime.startsWith("video/") || isAudioFile || isPlayableExt
 
         val pinch = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -211,7 +213,7 @@ class ViewerActivity : Activity() {
                                 root.setBackgroundColor(Color.argb(bgAlpha, 0, 0, 0))
                                 topBar.alpha = (1f - progress * 2.2f).coerceIn(0f, 1f)
                                 bottomBar.alpha = (1f - progress * 2.2f).coerceIn(0f, 1f)
-                                if (video) controls.alpha = (1f - progress * 2.2f).coerceIn(0f, 1f)
+                                if (video && !isAudioOnly) controls.alpha = (1f - progress * 2.2f).coerceIn(0f, 1f)
                                 return true
                             }
                         }
@@ -250,7 +252,7 @@ class ViewerActivity : Activity() {
                                     root.setBackgroundColor(Color.BLACK)
                                     topBar.animate().alpha(1f).setDuration(180).start()
                                     bottomBar.animate().alpha(1f).setDuration(180).start()
-                                    if (video) controls.animate().alpha(1f).setDuration(180).start()
+                                    if (video && !isAudioOnly) controls.animate().alpha(1f).setDuration(180).start()
                                 }
                                 draggingAxis = 0
                                 return true
@@ -373,7 +375,7 @@ class ViewerActivity : Activity() {
                 topBar.animate().translationY(0f).alpha(1f).setDuration(240).setInterpolator(decel).start()
                 bottomBar.animate().translationY(0f).alpha(1f).setDuration(260).setInterpolator(decel).start()
                 if (video) {
-                    controls.visibility = View.VISIBLE
+                    controls.visibility = if (isAudioOnly) View.GONE else View.VISIBLE
                     controls.animate().translationY(0f).alpha(1f).setDuration(250).setInterpolator(decel).start()
                 }
             } else {
@@ -459,7 +461,7 @@ class ViewerActivity : Activity() {
             return
         }
         stage.addView(view, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-        controls.visibility = View.VISIBLE
+        controls.visibility = if (isAudioOnly) View.GONE else View.VISIBLE
         var player: MediaPlayer? = null
         var muted = false
         var dragging = false
@@ -505,8 +507,11 @@ class ViewerActivity : Activity() {
 
 
     private fun setupCenteredAudioUi(videoView: VideoView, uri: Uri) {
+        isAudioOnly = true
         controls.visibility = View.GONE
+        controls.alpha = 0f
         topBar.visibility = View.VISIBLE
+        bottomBar.visibility = View.VISIBLE
         videoView.alpha = 0f
         stage.addView(videoView, FrameLayout.LayoutParams(1, 1, Gravity.CENTER))
 
@@ -524,31 +529,37 @@ class ViewerActivity : Activity() {
         var activePlayer: MediaPlayer? = null
         fun time(ms: Int) = DateUtils.formatElapsedTime(ms / 1000L)
 
+        // Monochrome Dark Elegant Card
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(24), dp(28), dp(24), dp(28))
+            setPadding(dp(24), dp(26), dp(24), dp(24))
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = dp(28).toFloat()
-                setColor(android.graphics.Color.parseColor("#181C26"))
-                setStroke(dp(1), android.graphics.Color.parseColor("#2A3142"))
+                setColor(android.graphics.Color.parseColor("#141418"))
+                setStroke(dp(1), android.graphics.Color.parseColor("#26262E"))
             }
         }
 
+        // 1:1 Rounded Artwork Box (pure monochrome dark, supports embedded art or video/GIF loop)
         val artBox = FrameLayout(this).apply {
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, dp(22).toFloat())
+                }
+            }
             background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = dp(24).toFloat()
-                colors = intArrayOf(
-                    android.graphics.Color.parseColor("#4A2C7A"),
-                    android.graphics.Color.parseColor("#1E3A5F")
-                )
+                cornerRadius = dp(22).toFloat()
+                setColor(android.graphics.Color.parseColor("#1E1E24"))
+                setStroke(dp(1), android.graphics.Color.parseColor("#2E2E36"))
             }
         }
         val artImage = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             setImageResource(R.drawable.ic_g_play)
-            imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
-            setPadding(dp(56), dp(56), dp(56), dp(56))
+            imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.parseColor("#D4D4DC"))
+            setPadding(dp(64), dp(64), dp(64), dp(64))
         }
         runCatching {
             val r = android.media.MediaMetadataRetriever()
@@ -565,12 +576,28 @@ class ViewerActivity : Activity() {
             }
         }
         artBox.addView(artImage, FrameLayout.LayoutParams(-1, -1))
-        card.addView(artBox, LinearLayout.LayoutParams(dp(200), dp(200)).apply { bottomMargin = dp(20) })
+
+        // Subtle "Cover" badge in top-right to hint it's customizable
+        val coverBadge = TextView(this).apply {
+            text = "1:1"
+            setTextColor(android.graphics.Color.parseColor("#A1A1AA"))
+            textSize = 10f
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(android.graphics.Color.parseColor("#99000000"))
+            }
+        }
+        artBox.addView(coverBadge, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+            topMargin = dp(8)
+            rightMargin = dp(8)
+        })
+        card.addView(artBox, LinearLayout.LayoutParams(dp(208), dp(208)).apply { bottomMargin = dp(20) })
 
         val titleView = TextView(this).apply {
             text = displayTitle
-            setTextColor(android.graphics.Color.WHITE)
-            textSize = 18f
+            setTextColor(android.graphics.Color.parseColor("#F5F5F7"))
+            textSize = 17f
             gravity = Gravity.CENTER
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -579,16 +606,18 @@ class ViewerActivity : Activity() {
         card.addView(titleView, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
 
         val subView = TextView(this).apply {
-            text = "TeleDrive Audio Player"
-            setTextColor(android.graphics.Color.parseColor("#9AA3B5"))
-            textSize = 13f
+            text = "TeleDrive Audio"
+            setTextColor(android.graphics.Color.parseColor("#8E8E98"))
+            textSize = 12f
             gravity = Gravity.CENTER
         }
         card.addView(subView, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) })
 
+        // Monochrome SeekBar
         val audioSeek = SeekBar(this).apply {
-            progressTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.parseColor("#4F8CFF"))
-            thumbTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+            progressTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.parseColor("#F5F5F7"))
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.parseColor("#2E2E36"))
+            thumbTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.parseColor("#FFFFFF"))
         }
         card.addView(audioSeek, LinearLayout.LayoutParams(-1, -2))
 
@@ -598,41 +627,56 @@ class ViewerActivity : Activity() {
         }
         val curTime = TextView(this).apply {
             text = "00:00"
-            setTextColor(android.graphics.Color.parseColor("#B0B7C6"))
-            textSize = 12f
+            setTextColor(android.graphics.Color.parseColor("#9A9AA3"))
+            textSize = 11f
         }
         val totTime = TextView(this).apply {
             text = "00:00"
-            setTextColor(android.graphics.Color.parseColor("#B0B7C6"))
-            textSize = 12f
+            setTextColor(android.graphics.Color.parseColor("#9A9AA3"))
+            textSize = 11f
             gravity = Gravity.END
         }
         timeRow.addView(curTime, LinearLayout.LayoutParams(0, -2, 1f))
         timeRow.addView(totTime, LinearLayout.LayoutParams(0, -2, 1f))
-        card.addView(timeRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
+        card.addView(timeRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) })
 
-        fun makeChipBtn(label: String, bgHex: String = "#252B3B", textHex: String = "#FFFFFF", sizeDp: Int = 44): TextView =
+        // Helper for monochrome circular icon/text buttons
+        fun makeMonoCircle(textLabel: String, bgHex: String = "#1F1F25", textHex: String = "#F5F5F7", sizeDp: Int = 44): TextView =
             TextView(this).apply {
-                text = label
+                text = textLabel
                 setTextColor(android.graphics.Color.parseColor(textHex))
-                textSize = if (label.length > 2) 12f else 15f
+                textSize = if (textLabel.length > 2) 11f else 15f
                 gravity = Gravity.CENTER
                 setTypeface(null, android.graphics.Typeface.BOLD)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(sizeDp / 2).toFloat()
+                    setColor(android.graphics.Color.parseColor(bgHex))
+                    setStroke(dp(1), android.graphics.Color.parseColor("#2C2C34"))
+                }
+            }
+
+        fun makeMonoImageBtn(resId: Int, bgHex: String = "#1F1F25", tintHex: String = "#F5F5F7", sizeDp: Int = 44, padDp: Int = 11): ImageButton =
+            ImageButton(this).apply {
+                setImageResource(resId)
+                imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.parseColor(tintHex))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(dp(padDp), dp(padDp), dp(padDp), dp(padDp))
                 background = android.graphics.drawable.GradientDrawable().apply {
                     cornerRadius = dp(sizeDp / 2).toFloat()
                     setColor(android.graphics.Color.parseColor(bgHex))
                 }
             }
 
+        // Transport Row: Prev, -10, Play/Pause (white solid circle, black icon), +10, Next
         val transportRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        val prevBtn = makeChipBtn("⏮", sizeDp = 42)
-        val rwBtn = makeChipBtn("-10", sizeDp = 42)
-        val mainPlayBtn = makeChipBtn("⏸", bgHex = "#4F8CFF", sizeDp = 62).apply { textSize = 20f }
-        val ffBtn = makeChipBtn("+10", sizeDp = 42)
-        val nextBtn = makeChipBtn("⏭", sizeDp = 42)
+        val prevBtn = makeMonoCircle("‹", sizeDp = 42).apply { textSize = 24f }
+        val rwBtn = makeMonoCircle("-10", sizeDp = 42)
+        val mainPlayBtn = makeMonoImageBtn(R.drawable.ic_g_pause, bgHex = "#FFFFFF", tintHex = "#09090B", sizeDp = 62, padDp = 16)
+        val ffBtn = makeMonoCircle("+10", sizeDp = 42)
+        val nextBtn = makeMonoCircle("›", sizeDp = 42).apply { textSize = 24f }
 
         listOf(prevBtn to 42, rwBtn to 42, mainPlayBtn to 62, ffBtn to 42, nextBtn to 42)
             .forEachIndexed { idx, (btn, s) ->
@@ -642,20 +686,22 @@ class ViewerActivity : Activity() {
             }
         card.addView(transportRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) })
 
+        // Secondary Option Pills: Loop, Auto, Speed, Mute (clean vector icon)
         val optRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        val loopBtn = makeChipBtn("Loop: Off", bgHex = "#232836", sizeDp = 36).apply { setPadding(dp(12), 0, dp(12), 0) }
-        val autoBtn = makeChipBtn("Auto: On", bgHex = "#263A63", sizeDp = 36).apply { setPadding(dp(12), 0, dp(12), 0) }
-        val speedBtn = makeChipBtn("1.0x", bgHex = "#232836", sizeDp = 36).apply { setPadding(dp(12), 0, dp(12), 0) }
-        val muteBtnAudio = makeChipBtn("🔊", bgHex = "#232836", sizeDp = 36).apply { setPadding(dp(10), 0, dp(10), 0) }
+        val loopBtn = makeMonoCircle("Loop: Off", bgHex = "#1B1B21", textHex = "#9A9AA3", sizeDp = 34).apply { setPadding(dp(12), 0, dp(12), 0) }
+        val autoBtn = makeMonoCircle("Auto: On", bgHex = "#2C2C34", textHex = "#F5F5F7", sizeDp = 34).apply { setPadding(dp(12), 0, dp(12), 0) }
+        val speedBtn = makeMonoCircle("1.0x", bgHex = "#1B1B21", textHex = "#F5F5F7", sizeDp = 34).apply { setPadding(dp(12), 0, dp(12), 0) }
+        val muteBtnAudio = makeMonoImageBtn(R.drawable.ic_g_volume, bgHex = "#1B1B21", tintHex = "#F5F5F7", sizeDp = 34, padDp = 8)
 
-        listOf(loopBtn, autoBtn, speedBtn, muteBtnAudio).forEachIndexed { idx, b ->
-            optRow.addView(b, LinearLayout.LayoutParams(-2, dp(36)).apply {
+        listOf(loopBtn, autoBtn, speedBtn).forEachIndexed { idx, b ->
+            optRow.addView(b, LinearLayout.LayoutParams(-2, dp(34)).apply {
                 if (idx > 0) leftMargin = dp(8)
             })
         }
+        optRow.addView(muteBtnAudio, LinearLayout.LayoutParams(dp(34), dp(34)).apply { leftMargin = dp(8) })
         card.addView(optRow, LinearLayout.LayoutParams(-1, -2))
 
         stage.addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
@@ -683,10 +729,10 @@ class ViewerActivity : Activity() {
             haptic(it)
             if (videoView.isPlaying) {
                 videoView.pause()
-                mainPlayBtn.text = "▶"
+                mainPlayBtn.setImageResource(R.drawable.ic_g_play)
             } else {
                 videoView.start()
-                mainPlayBtn.text = "⏸"
+                mainPlayBtn.setImageResource(R.drawable.ic_g_pause)
             }
         }
         rwBtn.setOnClickListener {
@@ -711,16 +757,18 @@ class ViewerActivity : Activity() {
             isLooping = !isLooping
             activePlayer?.isLooping = isLooping
             loopBtn.text = if (isLooping) "Loop: On" else "Loop: Off"
+            loopBtn.setTextColor(android.graphics.Color.parseColor(if (isLooping) "#F5F5F7" else "#9A9AA3"))
             (loopBtn.background as? android.graphics.drawable.GradientDrawable)?.setColor(
-                android.graphics.Color.parseColor(if (isLooping) "#263A63" else "#232836")
+                android.graphics.Color.parseColor(if (isLooping) "#2C2C34" else "#1B1B21")
             )
         }
         autoBtn.setOnClickListener {
             haptic(it)
             autoPlayNext = !autoPlayNext
             autoBtn.text = if (autoPlayNext) "Auto: On" else "Auto: Off"
+            autoBtn.setTextColor(android.graphics.Color.parseColor(if (autoPlayNext) "#F5F5F7" else "#9A9AA3"))
             (autoBtn.background as? android.graphics.drawable.GradientDrawable)?.setColor(
-                android.graphics.Color.parseColor(if (autoPlayNext) "#263A63" else "#232836")
+                android.graphics.Color.parseColor(if (autoPlayNext) "#2C2C34" else "#1B1B21")
             )
         }
         val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
@@ -739,7 +787,7 @@ class ViewerActivity : Activity() {
             haptic(it)
             isMuted = !isMuted
             activePlayer?.setVolume(if (isMuted) 0f else 1f, if (isMuted) 0f else 1f)
-            muteBtnAudio.text = if (isMuted) "🔇" else "🔊"
+            muteBtnAudio.setImageResource(if (isMuted) R.drawable.ic_g_mute else R.drawable.ic_g_volume)
         }
 
         var draggingAudio = false
@@ -758,7 +806,7 @@ class ViewerActivity : Activity() {
             audioSeek.max = videoView.duration.coerceAtLeast(1)
             totTime.text = time(videoView.duration)
             videoView.start()
-            mainPlayBtn.text = "⏸"
+            mainPlayBtn.setImageResource(R.drawable.ic_g_pause)
         }
         videoView.setOnCompletionListener {
             if (isLooping) {
@@ -767,7 +815,7 @@ class ViewerActivity : Activity() {
             } else if (autoPlayNext && currentIdx in 0 until playlistPaths.lastIndex) {
                 openTrackAt(currentIdx + 1)
             } else {
-                mainPlayBtn.text = "▶"
+                mainPlayBtn.setImageResource(R.drawable.ic_g_play)
             }
         }
         videoView.setOnErrorListener { _, what, extra ->
