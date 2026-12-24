@@ -47,7 +47,8 @@ class DriveStore(context: Context) {
                         isCloudSynced = if (obj.optString("kind") == DriveItemKind.FOLDER.name) {
                             obj.optBoolean("isCloudSynced", false)
                         } else {
-                            !obj.isNull("cloudFileId") && obj.optBoolean("isCloudSynced", !obj.isNull("telegramMessageId"))
+                            val hasRef = !obj.isNull("cloudFileId") || !obj.isNull("telegramMessageId") || obj.optBoolean("mirroredToShared", false)
+                            hasRef && obj.optBoolean("isCloudSynced", !obj.isNull("telegramMessageId"))
                         },
                         isUploading = false,
                         uploaderUserId = obj.optLong("uploaderUserId", 0L),
@@ -64,6 +65,15 @@ class DriveStore(context: Context) {
                                 while (keys.hasNext()) {
                                     val k = keys.next()
                                     k.toLongOrNull()?.let { uid -> put(uid, rolesObj.optString(k, "VIEWER")) }
+                                }
+                            }
+                        } ?: emptyMap(),
+                        memberRenameRights = obj.optJSONObject("memberRenameRights")?.let { renObj ->
+                            buildMap {
+                                val keys = renObj.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    k.toLongOrNull()?.let { uid -> put(uid, renObj.optBoolean(k, false)) }
                                 }
                             }
                         } ?: emptyMap(),
@@ -112,6 +122,9 @@ class DriveStore(context: Context) {
                 val rolesObj = JSONObject()
                 entry.memberRoles.forEach { (uid, role) -> rolesObj.put(uid.toString(), role) }
                 put("memberRoles", rolesObj)
+                val renameObj = JSONObject()
+                entry.memberRenameRights.forEach { (uid, allowed) -> renameObj.put(uid.toString(), allowed) }
+                put("memberRenameRights", renameObj)
                 put("sharedChatId", entry.sharedChatId ?: JSONObject.NULL)
                 put("mirroredToShared", entry.mirroredToShared)
                 put("inviteLink", entry.inviteLink ?: JSONObject.NULL)
@@ -129,9 +142,14 @@ class DriveStore(context: Context) {
     fun sharedChannelId(): Long = prefs.getLong(KEY_SHARED_CHAT_ID, 0L)
     fun setSharedChannelId(chatId: Long) = prefs.edit().putLong(KEY_SHARED_CHAT_ID, chatId).apply()
 
+    fun manifestMessageId(chatId: Long): Long = prefs.getLong("${KEY_MANIFEST_MSG_PREFIX}$chatId", 0L)
+    fun setManifestMessageId(chatId: Long, msgId: Long) =
+        prefs.edit().putLong("${KEY_MANIFEST_MSG_PREFIX}$chatId", msgId).apply()
+
     companion object {
         private const val KEY_ENTRIES = "drive_entries_json"
         private const val KEY_PRIVATE_CHAT_ID = "drive_private_chat_id"
         private const val KEY_SHARED_CHAT_ID = "drive_shared_chat_id"
+        private const val KEY_MANIFEST_MSG_PREFIX = "drive_manifest_msg_"
     }
 }

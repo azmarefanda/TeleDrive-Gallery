@@ -60,6 +60,7 @@ data class DriveEntry(
     val isShared: Boolean = false,
     val sharedMemberIds: Set<Long> = emptySet(),
     val memberRoles: Map<Long, String> = emptyMap(),
+    val memberRenameRights: Map<Long, Boolean> = emptyMap(),
     val sharedChatId: Long? = null,
     val mirroredToShared: Boolean = false,
     val inviteLink: String? = null,
@@ -83,6 +84,28 @@ data class DriveEntry(
     }
 
     fun canRename(): Boolean = true
+
+    fun canRenameBy(currentUserId: Long, folder: DriveEntry?): Boolean {
+        if (channelType == DriveChannelType.PRIVATE) return true
+        if (uploaderUserId == currentUserId) return true
+        val targetFolder = if (isFolder) this else folder
+        if (targetFolder == null) return true
+        if (targetFolder.uploaderUserId == currentUserId) return true
+        val role = targetFolder.memberRoles[currentUserId]
+        if (role == "OWNER" || role == "ADMIN") return true
+        return targetFolder.memberRenameRights[currentUserId] == true
+    }
+
+    fun roleRank(userId: Long, isChannelCreator: Boolean = false): Int {
+        if (isChannelCreator || uploaderUserId == userId) return 3
+        return when (memberRoles[userId]) {
+            "OWNER" -> 3
+            "ADMIN" -> 2
+            "EDITOR" -> 1
+            "VIEWER" -> 0
+            else -> 0
+        }
+    }
 
     fun canMoveInto(targetParentId: String?, targetFolder: DriveEntry?): Boolean {
         if (channelType == DriveChannelType.SHARED) {

@@ -153,6 +153,8 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.UUID
 
 // Refined modern dark palette
@@ -311,7 +313,196 @@ fun DriveScreen(
         }
     }.collectAsState(initial = emptyList())
 
-    fun isSharedChannelBrokenError(error: Throwable?): Boolean {
+    var isSyncingShared by remember { mutableStateOf(false) }
+
+    fun encodeSharedManifestJson(allEntries: List<DriveEntry>): String {
+        val arr = JSONArray()
+        allEntries.filter { it.channelType == DriveChannelType.SHARED && !it.isTrashed }.forEach { e ->
+            val obj = JSONObject().apply {
+                put("id", e.id)
+                put("name", e.name)
+                put("parentId", e.parentId ?: JSONObject.NULL)
+                put("kind", e.kind.name)
+                put("mimeType", e.mimeType)
+                put("sizeBytes", e.sizeBytes)
+                put("telegramMessageId", e.telegramMessageId ?: JSONObject.NULL)
+                put("uploaderUserId", e.uploaderUserId)
+                put("uploaderName", e.uploaderName)
+                put("createdAt", e.createdAt)
+                put("modifiedAt", e.modifiedAt)
+                put("sharedChatId", e.sharedChatId ?: JSONObject.NULL)
+                val mArr = JSONArray().apply { e.sharedMemberIds.forEach { put(it) } }
+                put("sharedMemberIds", mArr)
+                val rObj = JSONObject().apply { e.memberRoles.forEach { (k, v) -> put(k.toString(), v) } }
+                put("memberRoles", rObj)
+                val renObj = JSONObject().apply { e.memberRenameRights.forEach { (k, v) -> put(k.toString(), v) } }
+                put("memberRenameRights", renObj)
+            }
+            arr.put(obj)
+        }
+        return JSONObject().apply {
+            put("v", 1)
+            put("updatedAt", System.currentTimeMillis())
+            put("entries", arr)
+        }.toString()
+    }
+
+    suspend fun publishSharedManifest(chatId: Long, allEntries: List<DriveEntry>) {
+        if (telegramClient == null || chatId == 0L) return
+        val json = encodeSharedManifestJson(allEntries)
+        val manifestFile = withContext(Dispatchers.IO) {
+            java.io.File(context.cacheDir, "td_drive_manifest.json").apply {
+                writeText(json)
+            }
+        }
+        val existingMsgId = store.manifestMessageId(chatId)
+        val updated = if (existingMsgId != 0L) {
+            runCatching {
+                telegramClient.editDocument(
+                    chatId = chatId,
+                    messageId = existingMsgId,
+                    localPath = manifestFile.absolutePath,
+                    caption = "#TD_DRIVE_MANIFEST"
+                )
+            }.getOrNull()
+        } else null
+        if (updated != null) {
+            store.setManifestMessageId(chatId, updated.messageId)
+        } else {
+            runCatching {
+                telegramClient.uploadDocument(
+                    chatId = chatId,
+                    localPath = manifestFile.absolutePath,
+                    fileName = "td_drive_manifest.json",
+                    mimeType = "application/json",
+                    caption = "#TD_DRIVE_MANIFEST"
+                ).collect { ev ->
+                    if (ev is TelegramUploadEvent.Completed) {
+                        store.setManifestMessageId(chatId, ev.document.messageId)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun pullSharedManifest() {
+        if (telegramClient == null || isSyncingShared) return
+        isSyncingShared = true
+        runCatching {
+            val savedChatId = store.sharedChannelId()
+            val candidateChats = buildList {
+                if (savedChatId != 0L) add(savedChatId)
+                runCatching {
+                    telegramClient.listStorageChannels(if (savedChatId != 0L) listOf(savedChatId) else emptyList())
+                }.getOrDefault(emptyList()).forEach { ch ->
+                    if (ch.chatId !in this) add(ch.chatId)
+                }
+            }
+            for (chatId in candidateChats) {
+                val page = runCatching { telegramClient.fetchDocuments(chatId, 0L, 50) }.getOrNull() ?: continue
+                val manifestDoc = page.documents.firstOrNull { it.caption.contains("#TD_DRIVE_MANIFEST") } ?: continue
+                store.setSharedChannelId(chatId)
+                store.setManifestMessageId(chatId, manifestDoc.messageId)
+                var downloadedPath: String? = null
+                runCatching {
+                    telegramClient.downloadDocument(manifestDoc.remoteFileId).collect { ev ->
+                        if (ev is com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent.Completed) {
+                            downloadedPath = ev.localPath
+                        }
+                    }
+                }
+                val rawJson = downloadedPath?.let { path ->
+                    withContext(Dispatchers.IO) { runCatching { java.io.File(path).readText() }.getOrNull() }
+                } ?: continue
+                val root = JSONObject(rawJson)
+                val arr = root.optJSONArray("entries") ?: continue
+                val currentLocal = store.loadEntries().associateBy { it.id }.toMutableMap()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val id = obj.getString("id")
+                    val mArr = obj.optJSONArray("sharedMemberIds") ?: JSONArray()
+                    val members = buildSet {
+                        for (m in 0 until mArr.length()) add(mArr.getLong(m))
+                    }
+                    val roles = obj.optJSONObject("memberRoles")?.let { ro ->
+                        buildMap {
+                            val keys = ro.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                k.toLongOrNull()?.let { uid -> put(uid, ro.optString(k, "VIEWER")) }
+                            }
+                        }
+                    } ?: emptyMap()
+                    val renames = obj.optJSONObject("memberRenameRights")?.let { rn ->
+                        buildMap {
+                            val keys = rn.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                k.toLongOrNull()?.let { uid -> put(uid, rn.optBoolean(k, false)) }
+                            }
+                        }
+                    } ?: emptyMap()
+                    val existing = currentLocal[id]
+                    val remoteEntry = DriveEntry(
+                        id = id,
+                        name = obj.getString("name"),
+                        parentId = if (obj.isNull("parentId")) null else obj.optString("parentId"),
+                        channelType = DriveChannelType.SHARED,
+                        channelCode = DriveEntry.CODE_SHARED,
+                        kind = runCatching { DriveItemKind.valueOf(obj.optString("kind", "OTHER")) }.getOrDefault(DriveItemKind.OTHER),
+                        mimeType = obj.optString("mimeType", "application/octet-stream"),
+                        sizeBytes = obj.optLong("sizeBytes", 0L),
+                        localUri = existing?.localUri,
+                        cloudFileId = existing?.cloudFileId,
+                        telegramMessageId = if (obj.isNull("telegramMessageId")) existing?.telegramMessageId else obj.optLong("telegramMessageId"),
+                        isCloudSynced = true,
+                        isUploading = false,
+                        uploaderUserId = obj.optLong("uploaderUserId", 0L),
+                        uploaderName = obj.optString("uploaderName", "Member"),
+                        createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+                        modifiedAt = obj.optLong("modifiedAt", System.currentTimeMillis()),
+                        lastOpenedAt = existing?.lastOpenedAt ?: obj.optLong("modifiedAt", System.currentTimeMillis()),
+                        isStarred = existing?.isStarred ?: false,
+                        isShared = true,
+                        sharedMemberIds = members,
+                        memberRoles = roles,
+                        memberRenameRights = renames,
+                        sharedChatId = if (obj.isNull("sharedChatId")) chatId else obj.optLong("sharedChatId"),
+                        mirroredToShared = true
+                    )
+                    currentLocal[id] = remoteEntry
+                }
+                persist(currentLocal.values.toList())
+                break
+            }
+        }
+        isSyncingShared = false
+    }
+
+    LaunchedEffect(telegramClient, currentUserId) {
+        if (telegramClient != null) {
+            pullSharedManifest()
+        }
+    }
+
+    fun hasAccessToEntry(item: DriveEntry, byId: Map<String, DriveEntry>, uid: Long): Boolean {
+        if (item.channelType != DriveChannelType.SHARED) return true
+        if (item.uploaderUserId == uid) return true
+        var cursor: DriveEntry? = item
+        val visited = mutableSetOf<String>()
+        while (cursor != null && visited.add(cursor.id)) {
+            if (cursor.uploaderUserId == uid ||
+                uid in cursor.sharedMemberIds ||
+                cursor.memberRoles.containsKey(uid)
+            ) {
+                return true
+            }
+            cursor = cursor.parentId?.let { byId[it] }
+        }
+        return false
+    }
+
+        fun isSharedChannelBrokenError(error: Throwable?): Boolean {
         val msg = error?.message.orEmpty().lowercase()
         return msg.contains("no write access") ||
             msg.contains("chat_write_forbidden") ||
@@ -677,9 +868,11 @@ fun DriveScreen(
     }
 
     val visibleItems = remember(entries, currentFolderId, activeTab, searchQuery, sortField, sortAscending) {
+        val byId = entries.associateBy { it.id }
         val filtered = entries.filter { item ->
             val trashMatch = if (showingTrash) item.isTrashed else !item.isTrashed
             if (!trashMatch) return@filter false
+            if (!hasAccessToEntry(item, byId, currentUserId)) return@filter false
             when (activeTab) {
                 DriveNavTab.HOME -> {
                     if (searchQuery.isBlank() && item.parentId != currentFolderId) return@filter false
@@ -833,6 +1026,32 @@ fun DriveScreen(
 
                     // Upload Progress / Transfers button with live badge
                     Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(DarkTopBar)
+                            .border(1.dp, DarkBorder.copy(alpha = 0.6f), CircleShape)
+                            .clickable(enabled = !isSyncingShared) {
+                                DriveHaptics.tap(view)
+                                scope.launch {
+                                    pullSharedManifest()
+                                    Toast.makeText(context, "Shared folders synced", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSyncingShared) {
+                            CircularProgressIndicator(color = DarkAccent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Sync shared folders",
+                                tint = DarkTextPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                                        Box(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
@@ -2153,7 +2372,21 @@ fun DriveScreen(
                                                 )
                                             }
                                         }
-                                        if (!member.isCreator) {
+                                        val myMemberInfo = membersList.firstOrNull { it.userId == currentUserId }
+                                        val myRoleStr = myMemberInfo?.let { roleOf(it) } ?: if (latestFolder.uploaderUserId == currentUserId) "OWNER" else "VIEWER"
+                                        val myRank = when (myRoleStr) {
+                                            "OWNER" -> 3
+                                            "ADMIN" -> 2
+                                            "EDITOR" -> 1
+                                            else -> 0
+                                        }
+                                        val targetRank = when (currentRole) {
+                                            "OWNER" -> 3
+                                            "ADMIN" -> 2
+                                            "EDITOR" -> 1
+                                            else -> 0
+                                        }
+                                        if (!member.isCreator && myRank >= 2 && myRank > targetRank) {
                                             Box {
                                                 IconButton(
                                                     onClick = {
@@ -2221,8 +2454,12 @@ fun DriveScreen(
             var canEdit by remember(target.userId) { mutableStateOf(target.canEditMessages) }
             var canDelete by remember(target.userId) { mutableStateOf(target.canDeleteMessages) }
             var canInvite by remember(target.userId) { mutableStateOf(target.canInviteUsers) }
+            val latestForRights = entries.firstOrNull { it.id == folder.id } ?: folder
+            var canRename by remember(target.userId) { mutableStateOf(latestForRights.memberRenameRights[target.userId] == true) }
             var canPromote by remember(target.userId) { mutableStateOf(target.canPromoteMembers) }
             var isSaving by remember(target.userId) { mutableStateOf(false) }
+            val callerIsOwner = (latestForRights.uploaderUserId == currentUserId) ||
+                (membersList.firstOrNull { it.userId == currentUserId }?.isCreator == true)
 
             AlertDialog(
                 onDismissRequest = { if (!isSaving) editRightsTarget = null },
@@ -2268,8 +2505,11 @@ fun DriveScreen(
                         RightRow("Upload / Post files", canPost) { canPost = it }
                         RightRow("Edit files", canEdit) { canEdit = it }
                         RightRow("Delete files", canDelete) { canDelete = it }
+                        RightRow("Rename others' files", canRename) { canRename = it }
                         RightRow("Invite people", canInvite) { canInvite = it }
-                        RightRow("Manage admins", canPromote) { canPromote = it }
+                        if (callerIsOwner) {
+                            RightRow("Manage admins", canPromote) { canPromote = it }
+                        }
                         Spacer(Modifier.height(4.dp))
                         TextButton(
                             onClick = {
@@ -2326,11 +2566,19 @@ fun DriveScreen(
                                             )
                                         } else it
                                     }
-                                    persist(entries.map {
+                                    val updatedEntries = entries.map {
                                         if (it.id == folder.id) {
-                                            it.copy(memberRoles = it.memberRoles + (target.userId to newRole))
+                                            it.copy(
+                                                sharedMemberIds = it.sharedMemberIds + target.userId,
+                                                memberRoles = it.memberRoles + (target.userId to newRole),
+                                                memberRenameRights = it.memberRenameRights + (target.userId to canRename)
+                                            )
                                         } else it
-                                    })
+                                    }
+                                    persist(updatedEntries)
+                                    if (chId != null) {
+                                        publishSharedManifest(chId, updatedEntries)
+                                    }
                                     editRightsTarget = null
                                     Toast.makeText(context, "Updated rights for $targetLabel", Toast.LENGTH_SHORT).show()
                                 } else {
