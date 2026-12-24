@@ -44,7 +44,11 @@ class DriveStore(context: Context) {
                         localUri = if (obj.isNull("localUri")) null else obj.optString("localUri"),
                         cloudFileId = if (obj.isNull("cloudFileId")) null else obj.optString("cloudFileId"),
                         telegramMessageId = if (obj.isNull("telegramMessageId")) null else obj.optLong("telegramMessageId"),
-                        isCloudSynced = obj.optBoolean("isCloudSynced", !obj.isNull("telegramMessageId")),
+                        isCloudSynced = if (obj.optString("kind") == DriveItemKind.FOLDER.name) {
+                            obj.optBoolean("isCloudSynced", false)
+                        } else {
+                            !obj.isNull("cloudFileId") && obj.optBoolean("isCloudSynced", !obj.isNull("telegramMessageId"))
+                        },
                         isUploading = false,
                         uploaderUserId = obj.optLong("uploaderUserId", 0L),
                         uploaderName = obj.optString("uploaderName", "Me"),

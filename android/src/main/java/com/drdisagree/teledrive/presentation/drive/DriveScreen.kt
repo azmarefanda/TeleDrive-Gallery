@@ -253,6 +253,39 @@ fun DriveScreen(
         store.saveEntries(next)
     }
 
+    // Observe real DriveFile records from FileRepository so hasRemoteCopy/messageId updates live
+    val trackedCloudIds = remember(entries) {
+        entries.mapNotNull { it.cloudFileId }.distinct()
+    }
+    val trackedCloudFiles by remember(fileRepo, trackedCloudIds) {
+        if (fileRepo != null && trackedCloudIds.isNotEmpty()) {
+            fileRepo.observeFilesByIds(trackedCloudIds)
+        } else {
+            emptyFlow()
+        }
+    }.collectAsState(initial = emptyList())
+
+    LaunchedEffect(trackedCloudFiles) {
+        if (trackedCloudFiles.isEmpty()) return@LaunchedEffect
+        val byId = trackedCloudFiles.associateBy { it.id }
+        var changed = false
+        val updated = entries.map { item ->
+            val cf = item.cloudFileId?.let { byId[it] } ?: return@map item
+            val synced = cf.hasRemoteCopy
+            if (synced != item.isCloudSynced || cf.messageId != item.telegramMessageId || (synced && item.isUploading)) {
+                changed = true
+                item.copy(
+                    isCloudSynced = synced,
+                    telegramMessageId = cf.messageId,
+                    isUploading = if (synced) false else item.isUploading
+                )
+            } else {
+                item
+            }
+        }
+        if (changed) persist(updated)
+    }
+
     // Keep cloud sync icon accurate based on real completedTransfers from TransferRepository
     LaunchedEffect(completedTransfers) {
         if (completedTransfers.isEmpty()) return@LaunchedEffect
@@ -1899,7 +1932,7 @@ private fun CloudStatusBadge(item: DriveEntry) {
             strokeWidth = 1.5.dp,
             modifier = Modifier.size(12.dp)
         )
-        item.isCloudSynced -> Icon(
+        item.isCloudSynced && item.cloudFileId != null -> Icon(
             imageVector = Icons.Rounded.CloudDone,
             contentDescription = "Backed up",
             tint = DarkSuccess,
