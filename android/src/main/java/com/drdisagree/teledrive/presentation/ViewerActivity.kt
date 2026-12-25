@@ -42,6 +42,7 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.*
 import androidx.core.content.FileProvider
+import com.drdisagree.teledrive.presentation.drive.DriveHaptics
 import com.drdisagree.teledrive.R
 import com.drdisagree.teledrive.core.media.LocalStreamServer
 import com.drdisagree.teledrive.core.media.MediaSourceFactory
