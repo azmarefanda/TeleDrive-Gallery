@@ -1032,6 +1032,10 @@ fun DriveChatDialog(
         }
     }
 
+    var currentMode by remember(target.id, target.chatMode) { mutableStateOf(target.chatMode) }
+
+    val canSend = isAdminOrOwner || currentMode == "ACTIVE"
+
     fun sendVoiceNote() {
         if (isSendingVn || !canSend) return
         val file = finalizeDraftForPlaybackOrSend() ?: return
@@ -1177,9 +1181,6 @@ fun DriveChatDialog(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var profileCardTarget by remember { mutableStateOf<Triple<Long, String, Pair<String?, String?>>?>(null) }
     var isSyncing by remember { mutableStateOf(false) }
-    var currentMode by remember(target.id, target.chatMode) { mutableStateOf(target.chatMode) }
-
-    val canSend = isAdminOrOwner || currentMode == "ACTIVE"
     var typingUsers by remember(roomKey) { mutableStateOf<List<String>>(emptyList()) }
     var lastTypingPing by remember(roomKey) { mutableStateOf(0L) }
     val pinnedMessages = remember(messages) { messages.filter { it.pinned } }
