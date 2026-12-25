@@ -352,9 +352,7 @@ object DriveChatStorage {
     )
 
     private fun cleanMetaValue(raw: String): String =
-        raw.replace("
-", " ").replace("
-", " ").trim()
+        raw.replace("\n", " ").replace("\r", " ").trim()
 
     fun formatForTelegram(
         target: DriveEntry,
@@ -364,7 +362,7 @@ object DriveChatStorage {
         val tag = roomTag(target)
         val replyLine = if (msg.replyToId != null) msg.replyToId else "none"
         val replyPreview = if (!msg.replyToSender.isNullOrBlank() && !msg.replyToText.isNullOrBlank()) {
-            "${cleanMetaValue(msg.replyToSender)} — "${cleanMetaValue(msg.replyToText).take(60)}""
+            "${cleanMetaValue(msg.replyToSender)} — \"${cleanMetaValue(msg.replyToText).take(60)}\""
         } else "none"
         return buildString {
             appendLine("Ver: 2")
