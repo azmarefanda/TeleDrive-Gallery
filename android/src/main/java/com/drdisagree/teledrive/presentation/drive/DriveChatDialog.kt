@@ -412,6 +412,7 @@ fun DriveChatDialog(
     var typingUsers by remember(roomKey) { mutableStateOf<List<String>>(emptyList()) }
     var lastTypingPing by remember(roomKey) { mutableStateOf(0L) }
     val pinnedMessages = remember(messages) { messages.filter { it.pinned } }
+    var activePinOffset by remember(roomKey) { mutableStateOf(0) }
 
     // Periodic typing indicator poll (lightweight caption read)
     LaunchedEffect(roomKey, sharedChatId) {
@@ -595,9 +596,11 @@ fun DriveChatDialog(
                 }
             }
 
-            // Discord-style compact Pinned Message Banner (visible without opening dialog)
+            // Discord-style compact Pinned Message Banner (cycles newest -> older on each tap)
             if (pinnedMessages.isNotEmpty()) {
-                val latestPin = pinnedMessages.last()
+                val pinsNewestFirst = remember(pinnedMessages) { pinnedMessages.asReversed() }
+                val safePinIndex = activePinOffset.coerceIn(0, pinsNewestFirst.lastIndex)
+                val currentPin = pinsNewestFirst[safePinIndex]
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -605,11 +608,14 @@ fun DriveChatDialog(
                         .border(0.5.dp, ChatBorder)
                         .clickable {
                             DriveHaptics.tap(view)
-                            val idx = messages.indexOfFirst { it.id == latestPin.id }
+                            val idx = messages.indexOfFirst { it.id == currentPin.id }
                             if (idx >= 0) {
                                 scope.launch { listState.animateScrollToItem(idx) }
                             } else {
                                 showPinnedDialog = true
+                            }
+                            if (pinsNewestFirst.size > 1) {
+                                activePinOffset = (safePinIndex + 1) % pinsNewestFirst.size
                             }
                         }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
@@ -623,31 +629,34 @@ fun DriveChatDialog(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "${latestPin.senderName}: ",
+                        text = "${currentPin.senderName}: ",
                         color = ChatTextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
                     Text(
-                        text = latestPin.text,
+                        text = currentPin.text,
                         color = ChatTextMuted,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    if (pinnedMessages.size > 1) {
+                    if (pinsNewestFirst.size > 1) {
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "+${pinnedMessages.size - 1}",
+                            text = "${safePinIndex + 1}/${pinsNewestFirst.size}",
                             color = ChatTextPrimary,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(ChatSurface)
-                                .clickable { showPinnedDialog = true }
+                                .clickable {
+                                    DriveHaptics.tap(view)
+                                    showPinnedDialog = true
+                                }
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }

@@ -17,7 +17,6 @@ object DriveHaptics {
         runCatching {
             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         }
-        pressBounce(view)
     }
 
     fun pressBounce(view: View) {
