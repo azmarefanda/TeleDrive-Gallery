@@ -3,6 +3,12 @@ package com.drdisagree.teledrive.presentation.drive
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.widget.Toast
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -81,6 +87,7 @@ import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent
 import com.drdisagree.teledrive.core.telegram.TelegramUploadEvent
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -137,6 +144,89 @@ object DriveChatStorage {
 
     fun markRead(context: Context, key: String, ts: Long = System.currentTimeMillis()) {
         prefs(context).edit().putLong("last_read_$key", ts).apply()
+    }
+
+    private val activeTyping = mutableMapOf<String, MutableMap<Long, Pair<String, Long>>>()
+
+    fun setLocalTyping(roomKey: String, userId: Long, userName: String) {
+        val map = activeTyping.getOrPut(roomKey) { mutableMapOf() }
+        map[userId] = userName to System.currentTimeMillis()
+    }
+
+    fun clearLocalTyping(roomKey: String, userId: Long) {
+        activeTyping[roomKey]?.remove(userId)
+    }
+
+    fun getTypingUsers(roomKey: String, excludeUserId: Long): List<String> {
+        val now = System.currentTimeMillis()
+        val map = activeTyping[roomKey] ?: return emptyList()
+        val expired = map.filter { now - it.value.second > 5000L }.keys.toList()
+        expired.forEach { map.remove(it) }
+        return map.filterKeys { it != excludeUserId }.values.map { it.first }
+    }
+
+    suspend fun syncTypingPull(
+        telegramClient: TelegramClient?,
+        chatId: Long?,
+        target: DriveEntry,
+        excludeUserId: Long
+    ): List<String> {
+        val key = roomKey(target)
+        val local = getTypingUsers(key, excludeUserId)
+        if (telegramClient == null || chatId == null || chatId == 0L) return local
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val tag = tagFor(target)
+                val targetName = fileNameFor(target)
+                val page = telegramClient.fetchDocuments(chatId, 0L, 40)
+                val doc = page.documents.firstOrNull {
+                    it.caption.trim().startsWith(tag) || it.fileName == targetName
+                } ?: return@withContext local
+                val caption = doc.caption
+                val markerIdx = caption.indexOf("|typing:")
+                if (markerIdx < 0) return@withContext local
+                val raw = caption.substring(markerIdx + 8).trim()
+                val now = System.currentTimeMillis()
+                val parts = raw.split(";")
+                for (p in parts) {
+                    val seg = p.split(",")
+                    if (seg.size == 3) {
+                        val uid = seg[0].toLongOrNull() ?: continue
+                        val ts = seg[2].toLongOrNull() ?: continue
+                        val name = seg[1]
+                        if (now - ts <= 6000L && uid != excludeUserId) {
+                            setLocalTyping(key, uid, name)
+                        }
+                    }
+                }
+                getTypingUsers(key, excludeUserId)
+            }.getOrDefault(local)
+        }
+    }
+
+    suspend fun broadcastTyping(
+        telegramClient: TelegramClient?,
+        chatId: Long?,
+        target: DriveEntry,
+        userId: Long,
+        userName: String
+    ) {
+        val key = roomKey(target)
+        setLocalTyping(key, userId, userName)
+        if (telegramClient == null || chatId == null || chatId == 0L) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val tag = tagFor(target)
+                val targetName = fileNameFor(target)
+                val page = telegramClient.fetchDocuments(chatId, 0L, 40)
+                val doc = page.documents.firstOrNull {
+                    it.caption.trim().startsWith(tag) || it.fileName == targetName
+                } ?: return@withContext
+                val safeName = userName.replace(",", " ").replace(";", " ").take(24)
+                val newCaption = "$tag|typing:$userId,$safeName,${System.currentTimeMillis()}"
+                telegramClient.editCaption(chatId, doc.messageId, newCaption)
+            }
+        }
     }
 
     fun unreadCount(context: Context, target: DriveEntry, currentUserId: Long): Int {
@@ -319,7 +409,17 @@ fun DriveChatDialog(
     var currentMode by remember(target.id, target.chatMode) { mutableStateOf(target.chatMode) }
 
     val canSend = isAdminOrOwner || currentMode == "ACTIVE"
+    var typingUsers by remember(roomKey) { mutableStateOf<List<String>>(emptyList()) }
+    var lastTypingPing by remember(roomKey) { mutableStateOf(0L) }
     val pinnedMessages = remember(messages) { messages.filter { it.pinned } }
+
+    // Periodic typing indicator poll (lightweight caption read)
+    LaunchedEffect(roomKey, sharedChatId) {
+        while (true) {
+            delay(2800L)
+            typingUsers = DriveChatStorage.syncTypingPull(telegramClient, sharedChatId, target, currentUserId)
+        }
+    }
 
     LaunchedEffect(roomKey, sharedChatId) {
         DriveChatStorage.markRead(context, roomKey)
@@ -362,6 +462,7 @@ fun DriveChatDialog(
         messages = nextList
         inputText = ""
         replyTarget = null
+        DriveChatStorage.clearLocalTyping(roomKey, currentUserId)
         editingTarget = null
         DriveChatStorage.markRead(context, roomKey)
         scope.launch {
@@ -490,6 +591,65 @@ fun DriveChatDialog(
                 if (isAdminOrOwner) {
                     IconButton(onClick = { DriveHaptics.tap(view); showSettingsDialog = true }) {
                         Icon(Icons.Rounded.Settings, contentDescription = "Chat settings", tint = ChatTextPrimary)
+                    }
+                }
+            }
+
+            // Discord-style compact Pinned Message Banner (visible without opening dialog)
+            if (pinnedMessages.isNotEmpty()) {
+                val latestPin = pinnedMessages.last()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF141419))
+                        .border(0.5.dp, ChatBorder)
+                        .clickable {
+                            DriveHaptics.tap(view)
+                            val idx = messages.indexOfFirst { it.id == latestPin.id }
+                            if (idx >= 0) {
+                                scope.launch { listState.animateScrollToItem(idx) }
+                            } else {
+                                showPinnedDialog = true
+                            }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = null,
+                        tint = ChatTextPrimary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "${latestPin.senderName}: ",
+                        color = ChatTextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = latestPin.text,
+                        color = ChatTextMuted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (pinnedMessages.size > 1) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "+${pinnedMessages.size - 1}",
+                            color = ChatTextPrimary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ChatSurface)
+                                .clickable { showPinnedDialog = true }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
                     }
                 }
             }
@@ -710,6 +870,16 @@ fun DriveChatDialog(
                 }
             }
 
+            // Discord-style animated Typing Indicator
+            if (typingUsers.isNotEmpty()) {
+                val typingText = when (typingUsers.size) {
+                    1 -> "${typingUsers[0]} is typing"
+                    2 -> "${typingUsers[0]} and ${typingUsers[1]} are typing"
+                    else -> "${typingUsers[0]} and ${typingUsers.size - 1} others are typing"
+                }
+                TypingIndicatorBar(label = typingText)
+            }
+
             // Reply / Edit banner
             if (replyTarget != null || editingTarget != null) {
                 Row(
@@ -826,7 +996,22 @@ fun DriveChatDialog(
                         }
                         BasicTextField(
                             value = inputText,
-                            onValueChange = { inputText = it },
+                            onValueChange = { newVal ->
+                                inputText = newVal
+                                val now = System.currentTimeMillis()
+                                if (newVal.isNotBlank() && canSend && now - lastTypingPing > 3500L) {
+                                    lastTypingPing = now
+                                    scope.launch {
+                                        DriveChatStorage.broadcastTyping(
+                                            telegramClient = telegramClient,
+                                            chatId = sharedChatId,
+                                            target = target,
+                                            userId = currentUserId,
+                                            userName = currentUserName.ifBlank { "Member" }
+                                        )
+                                    }
+                                }
+                            },
                             textStyle = TextStyle(color = ChatTextPrimary, fontSize = 14.sp),
                             cursorBrush = SolidColor(ChatAccentWhite),
                             maxLines = 4,
@@ -1122,5 +1307,68 @@ private fun ChatAvatar(name: String, photoPath: String?) {
                 fontWeight = FontWeight.Bold
             )
         }
+    }
+}
+
+@Composable
+private fun TypingIndicatorBar(label: String) {
+    val transition = rememberInfiniteTransition(label = "typingDots")
+    val dot1 by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 550, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "d1"
+    )
+    val dot2 by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 550, delayMillis = 150, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "d2"
+    )
+    val dot3 by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 550, delayMillis = 300, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "d3"
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(ChatBg)
+            .padding(horizontal = 16.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf(dot1, dot2, dot3).forEach { alpha ->
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(ChatTextPrimary.copy(alpha = alpha))
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = label,
+            color = ChatTextMuted,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
