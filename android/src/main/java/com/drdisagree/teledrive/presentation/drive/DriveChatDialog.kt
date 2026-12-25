@@ -345,6 +345,17 @@ object DriveChatStorage {
 
     fun roomTag(target: DriveEntry): String = "#tdc_${roomKey(target).take(16)}"
 
+    fun mergeWithPending(
+        pulled: List<DriveChatMessage>,
+        current: List<DriveChatMessage>
+    ): List<DriveChatMessage> {
+        val pulledIds = pulled.map { it.id }.toSet()
+        val keepLocal = current.filter { m ->
+            (m.isPending || m.sendError != null) && m.id !in pulledIds
+        }
+        return if (keepLocal.isEmpty()) pulled else (pulled + keepLocal).sortedBy { it.timestamp }
+    }
+
     data class CloudPageResult(
         val messages: List<DriveChatMessage>,
         val oldestMessageId: Long,
@@ -1054,7 +1065,9 @@ fun DriveChatDialog(
             replyToSender = curReply?.senderName,
             replyToText = if (curReply?.isVoiceNote == true) "Voice note • ${formatDurationSec(curReply.audioDurationSec)}" else curReply?.text?.take(90),
             audioLocalPath = file.absolutePath,
-            audioDurationSec = duration
+            audioDurationSec = duration,
+            isPending = true,
+            sendError = null
         )
         isSendingVn = true
         releaseActivePlayer()
@@ -1088,9 +1101,17 @@ fun DriveChatDialog(
                     messages = messages.map { m ->
                         if (m.id == clientMsgId) m.copy(
                             id = "tg_$uploadedTgId",
-                            audioRemoteFileId = uploadedRemoteId
+                            audioRemoteFileId = uploadedRemoteId,
+                            isPending = false,
+                            sendError = null
                         ) else m
                     }
+                } else {
+                    val errText = "Failed to send voice note"
+                    messages = messages.map { m ->
+                        if (m.id == clientMsgId) m.copy(isPending = false, sendError = errText) else m
+                    }
+                    Toast.makeText(context, errText, Toast.LENGTH_SHORT).show()
                 }
             }
             isSendingVn = false
@@ -1192,40 +1213,68 @@ fun DriveChatDialog(
             runCatching { telegramClient.openChat(sharedChatId) }
             telegramClient.messageChanges(sharedChatId).collect {
                 val firstPage = DriveChatStorage.syncPullPage(telegramClient, sharedChatId, target, fromMessageId = 0L, batchSize = 50)
-        messages = firstPage.messages
-        oldestMessageId = firstPage.oldestMessageId
-        hasMoreMessages = firstPage.hasMore
+                messages = DriveChatStorage.mergeWithPending(firstPage.messages, messages)
+                oldestMessageId = firstPage.oldestMessageId
+                hasMoreMessages = firstPage.hasMore
                 DriveChatStorage.markRead(context, roomKey)
             }
         }
     }
 
-    // Realtime Telegram typing indicator listener
+    // Realtime Telegram typing indicator listener (native UpdateChatAction with auto-expiry)
+    val activeTyperTimestamps = remember(roomKey) { mutableMapOf<Long, Long>() }
     LaunchedEffect(roomKey, sharedChatId) {
         if (telegramClient != null && sharedChatId != null && sharedChatId != 0L) {
-            val activeTypers = mutableSetOf<Long>()
             telegramClient.typingUpdates(sharedChatId).collect { (uid, isTyping) ->
                 if (uid == currentUserId) return@collect
-                if (isTyping) activeTypers.add(uid) else activeTypers.remove(uid)
-                typingUsers = activeTypers.map { resolveSenderName(it, "") }
+                if (isTyping) {
+                    activeTyperTimestamps[uid] = System.currentTimeMillis()
+                } else {
+                    activeTyperTimestamps.remove(uid)
+                }
+                val now = System.currentTimeMillis()
+                activeTyperTimestamps.entries.removeAll { now - it.value > 3500L }
+                typingUsers = activeTyperTimestamps.keys.map { resolveSenderName(it, "") }
             }
         }
     }
 
-    // Periodic fallback sync (ensures messages & typing stay realtime even on broadcast channels)
+    // Auto-clear stale typing indicators when no cancel update arrives
+    LaunchedEffect(roomKey) {
+        while (true) {
+            delay(1000L)
+            if (activeTyperTimestamps.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                val removed = activeTyperTimestamps.entries.removeAll { now - it.value > 3500L }
+                if (removed) {
+                    typingUsers = activeTyperTimestamps.keys.map { resolveSenderName(it, "") }
+                }
+            }
+        }
+    }
+
+    // Periodic fallback sync (merge-safe, never deletes pending/failed local messages)
     LaunchedEffect(roomKey, sharedChatId) {
         while (true) {
             delay(3200L)
             val pulled = DriveChatStorage.syncPull(context, telegramClient, sharedChatId, target)
-            if (pulled != messages) {
-                messages = pulled
+            val merged = DriveChatStorage.mergeWithPending(pulled, messages)
+            if (merged != messages) {
+                messages = merged
                 DriveChatStorage.markRead(context, roomKey)
             }
-            val captionTypers = DriveChatStorage.syncTypingPull(telegramClient, sharedChatId, target, currentUserId)
-            if (captionTypers.isNotEmpty() || typingUsers.isNotEmpty()) {
-                typingUsers = captionTypers
-            }
         }
+    }
+
+    // Auto-stop typing after 1.5s of inactivity, when cleared, or on close
+    LaunchedEffect(inputText, canSend, sharedChatId) {
+        if (telegramClient == null || sharedChatId == null || sharedChatId == 0L || !canSend) return@LaunchedEffect
+        if (inputText.isBlank()) {
+            runCatching { telegramClient.sendStopTypingAction(sharedChatId) }
+            return@LaunchedEffect
+        }
+        delay(1500L)
+        runCatching { telegramClient.sendStopTypingAction(sharedChatId) }
     }
 
     LaunchedEffect(roomKey, sharedChatId) {
@@ -1297,7 +1346,9 @@ fun DriveChatDialog(
                 timestamp = System.currentTimeMillis(),
                 replyToId = replyTarget?.id,
                 replyToSender = replyTarget?.senderName,
-                replyToText = if (replyTarget?.isVoiceNote == true) "Voice note • ${formatDurationSec(replyTarget?.audioDurationSec ?: 0)}" else replyTarget?.text?.take(90)
+                replyToText = if (replyTarget?.isVoiceNote == true) "Voice note • ${formatDurationSec(replyTarget?.audioDurationSec ?: 0)}" else replyTarget?.text?.take(90),
+                isPending = true,
+                sendError = null
             )
             messages + newMsg
         }
@@ -1330,9 +1381,16 @@ fun DriveChatDialog(
                         )
                         sentRes.onSuccess { tgMsgId ->
                             messages = messages.map { m ->
-                                if (m.id == created.id) m.copy(id = "tg_$tgMsgId") else m
+                                if (m.id == created.id) m.copy(id = "tg_$tgMsgId", isPending = false, sendError = null) else m
                             }
+                        }.onFailure { err ->
+                            val reason = err.message?.take(80) ?: "Failed to send"
+                            messages = messages.map { m ->
+                                if (m.id == created.id) m.copy(isPending = false, sendError = reason) else m
+                            }
+                            Toast.makeText(context, "Send failed: $reason", Toast.LENGTH_LONG).show()
                         }
+                        runCatching { telegramClient.sendStopTypingAction(sharedChatId) }
                     }
                 }
             }
@@ -2283,16 +2341,10 @@ fun DriveChatDialog(
                                     onValueChange = { newVal ->
                                         inputText = newVal
                                         val now = System.currentTimeMillis()
-                                        if (newVal.isNotBlank() && canSend && now - lastTypingPing > 3500L) {
+                                        if (newVal.isNotBlank() && canSend && telegramClient != null && sharedChatId != null && sharedChatId != 0L && now - lastTypingPing > 2500L) {
                                             lastTypingPing = now
                                             scope.launch {
-                                                DriveChatStorage.broadcastTyping(
-                                                    telegramClient = telegramClient,
-                                                    chatId = sharedChatId,
-                                                    target = target,
-                                                    userId = currentUserId,
-                                                    userName = currentUserName.ifBlank { "Member" }
-                                                )
+                                                runCatching { telegramClient.sendTypingAction(sharedChatId) }
                                             }
                                         }
                                     },
@@ -2628,7 +2680,7 @@ fun DriveChatDialog(
     }
 
     // Admin Chat Mode Settings Dialog
-    if (showSettingsDialog) {
+    if (showSettingsDialog && isAdminOrOwner) {
         val modes = listOf(
             "ACTIVE" to "Active — Everyone can chat",
             "READ_ONLY" to "Read-only — Admins/Owners only",

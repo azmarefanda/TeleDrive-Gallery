@@ -306,7 +306,7 @@ fun DriveScreen(
 
     var currentUserId by remember { mutableStateOf(1001L) }
     var myDriveProfile by remember(currentUserId) { mutableStateOf(DriveProfileStorage.loadLocal(context, currentUserId)) }
-    val isCurrentUserAdmin = true
+    val isCurrentUserAdmin = false
 
     LaunchedEffect(telegramClient) {
         if (telegramClient != null) {
@@ -2394,6 +2394,7 @@ fun DriveScreen(
             currentUserName = myDriveProfile.nickname.ifBlank { "Member" },
             isAdminOrOwner = isAdminForChat,
             onUpdateChatMode = { newMode ->
+                if (!isAdminForChat) return@DriveChatDialog
                 val updated = entries.map {
                     if (it.id == target.id) it.copy(chatMode = newMode) else it
                 }
@@ -2542,11 +2543,34 @@ fun DriveScreen(
                 emptyList()
             }
             val latestFolder = store.loadEntries().firstOrNull { it.id == folder.id } ?: folder
-            membersList = rawMembers.filter { m ->
+            val fromTelegram = rawMembers.filter { m ->
                 m.isCreator ||
                     m.userId == latestFolder.uploaderUserId ||
                     m.userId in latestFolder.sharedMemberIds ||
                     latestFolder.memberRoles.containsKey(m.userId)
+            }
+            membersList = if (fromTelegram.isNotEmpty()) {
+                fromTelegram
+            } else {
+                val fallbackIds = linkedSetOf<Long>()
+                if (latestFolder.uploaderUserId != 0L) fallbackIds.add(latestFolder.uploaderUserId)
+                fallbackIds.addAll(latestFolder.sharedMemberIds)
+                fallbackIds.addAll(latestFolder.memberRoles.keys)
+                fallbackIds.map { uid ->
+                    val isOwner = uid == latestFolder.uploaderUserId || latestFolder.memberRoles[uid] == "OWNER"
+                    val display = when {
+                        uid == currentUserId -> myDriveProfile.nickname.ifBlank { "You" }
+                        uid == latestFolder.uploaderUserId -> latestFolder.uploaderName.ifBlank { "Owner" }
+                        else -> "Member $uid"
+                    }
+                    SharedMemberInfo(
+                        userId = uid,
+                        firstName = display,
+                        username = null,
+                        isCreator = isOwner,
+                        isAdmin = isOwner || latestFolder.memberRoles[uid] == "ADMIN"
+                    )
+                }
             }
             isLoadingMembers = false
         }

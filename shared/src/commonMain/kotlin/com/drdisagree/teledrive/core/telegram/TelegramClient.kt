@@ -204,6 +204,9 @@ interface TelegramClient {
     /** Emits a Telegram typing indicator in the chat (best-effort). */
     suspend fun sendTypingAction(chatId: Long) = Unit
 
+    /** Cancels an active Telegram typing indicator in the chat (best-effort). */
+    suspend fun sendStopTypingAction(chatId: Long) = Unit
+
     /** Realtime stream of (userId, isTyping) in the chat. */
     fun typingUpdates(chatId: Long): Flow<Pair<Long, Boolean>> = kotlinx.coroutines.flow.emptyFlow()
 }

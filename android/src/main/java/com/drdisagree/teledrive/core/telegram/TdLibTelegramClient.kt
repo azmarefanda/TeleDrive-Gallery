@@ -1502,6 +1502,12 @@ class TdLibTelegramClient(
         }
     }
 
+    override suspend fun sendStopTypingAction(chatId: Long) {
+        runCatching {
+            send<TdApi.Ok>(TdApi.SendChatAction(chatId, null, null, TdApi.ChatActionCancel()))
+        }
+    }
+
     override fun typingUpdates(chatId: Long): Flow<Pair<Long, Boolean>> = updates.mapNotNull { update ->
         when (update) {
             is TdApi.UpdateChatAction -> {

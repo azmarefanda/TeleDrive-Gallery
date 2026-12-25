@@ -191,7 +191,9 @@ data class DriveChatMessage(
     val reactions: Map<String, List<Long>> = emptyMap(),
     val audioRemoteFileId: String? = null,
     val audioLocalPath: String? = null,
-    val audioDurationSec: Int = 0
+    val audioDurationSec: Int = 0,
+    val isPending: Boolean = false,
+    val sendError: String? = null
 ) {
     val isVoiceNote: Boolean
         get() = !audioRemoteFileId.isNullOrBlank() || !audioLocalPath.isNullOrBlank() || audioDurationSec > 0
