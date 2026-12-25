@@ -79,7 +79,9 @@ data class DriveEntry(
     val inviteLink: String? = null,
     val trashedAt: Long? = null,
     val originalParentId: String? = null,
-    val chatMode: String = "ACTIVE"
+    val chatMode: String = "ACTIVE",
+    val forumTopicId: Long = 0L,
+    val memberProfiles: Map<Long, String> = emptyMap()
 ) {
     val isFolder: Boolean get() = kind == DriveItemKind.FOLDER
     val isTrashed: Boolean get() = trashedAt != null

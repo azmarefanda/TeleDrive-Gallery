@@ -209,6 +209,16 @@ interface TelegramClient {
 
     /** Realtime stream of (userId, isTyping) in the chat. */
     fun typingUpdates(chatId: Long): Flow<Pair<Long, Boolean>> = kotlinx.coroutines.flow.emptyFlow()
+
+    /** Creates a new Telegram Supergroup with Topics (Forum) enabled for Shared Drive. */
+    suspend fun createSharedForumSupergroup(label: String = "Shared"): StorageChannel =
+        createStorageChannel(label)
+
+    /** Creates a Forum Topic inside a Supergroup and returns its topic/thread ID (0 on failure). */
+    suspend fun createForumTopic(chatId: Long, name: String): Long = 0L
+
+    /** Renames an existing Forum Topic inside a Supergroup. */
+    suspend fun editForumTopic(chatId: Long, messageThreadId: Long, name: String): Boolean = false
 }
 
 data class TelegramTextMessage(

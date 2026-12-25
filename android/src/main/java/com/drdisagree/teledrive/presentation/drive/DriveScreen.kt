@@ -423,6 +423,9 @@ fun DriveScreen(
                 put("coverChatId", e.coverChatId ?: JSONObject.NULL)
                 put("membersCanChangeCover", e.membersCanChangeCover)
                 put("sharedChatId", e.sharedChatId ?: JSONObject.NULL)
+                put("forumTopicId", e.forumTopicId)
+                val profObj = JSONObject().apply { e.memberProfiles.forEach { (k, v) -> put(k.toString(), v) } }
+                put("memberProfiles", profObj)
                 val mArr = JSONArray().apply { e.sharedMemberIds.forEach { put(it) } }
                 put("sharedMemberIds", mArr)
                 val rObj = JSONObject().apply { e.memberRoles.forEach { (k, v) -> put(k.toString(), v) } }
@@ -583,6 +586,16 @@ fun DriveScreen(
                         memberRoles = roles,
                         memberRenameRights = renames,
                         sharedChatId = if (obj.isNull("sharedChatId")) chatId else obj.optLong("sharedChatId"),
+                        forumTopicId = obj.optLong("forumTopicId", existing?.forumTopicId ?: 0L),
+                        memberProfiles = obj.optJSONObject("memberProfiles")?.let { po ->
+                            buildMap {
+                                val keys = po.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    k.toLongOrNull()?.let { uid -> put(uid, po.optString(k, "")) }
+                                }
+                            }
+                        } ?: existing?.memberProfiles.orEmpty(),
                         mirroredToShared = true
                     )
                     currentLocal[id] = remoteEntry
@@ -648,7 +661,7 @@ fun DriveScreen(
         if (telegramClient == null) return null
         store.setSharedChannelId(0L)
         return runCatching {
-            telegramClient.createStorageChannel("Shared").chatId
+            telegramClient.createSharedForumSupergroup("Shared").chatId
         }.onSuccess { newId ->
             store.setSharedChannelId(newId)
         }.onFailure { err ->
@@ -2334,11 +2347,11 @@ fun DriveScreen(
                                     val chatId = if (savedId != 0L) {
                                         savedId
                                     } else {
-                                        val createdResult = runCatching { telegramClient.createStorageChannel("Shared") }
+                                        val createdResult = runCatching { telegramClient.createSharedForumSupergroup("Shared") }
                                         val created = createdResult.getOrNull()
                                         if (created != null) {
                                             store.setSharedChannelId(created.chatId)
-                                            Toast.makeText(context, "Channel 'TeleDrive Shared' created", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Supergroup 'TeleDrive Shared' created", Toast.LENGTH_SHORT).show()
                                             created.chatId
                                         } else {
                                             val msg = createdResult.exceptionOrNull()?.message ?: "Unknown error"
@@ -2350,9 +2363,19 @@ fun DriveScreen(
                                         val realLink = runCatching {
                                             telegramClient.createChatInviteLink(chatId, trimmed)
                                         }.getOrNull()
+                                        val topicId = runCatching {
+                                            telegramClient.createForumTopic(chatId, trimmed)
+                                        }.getOrDefault(0L)
+                                        val ownerName = myDriveProfile.nickname.ifBlank { "Owner" }
                                         val updatedAfterCreate = store.loadEntries().map {
                                             if (it.id == newFolder.id) {
-                                                it.copy(sharedChatId = chatId, inviteLink = realLink)
+                                                it.copy(
+                                                    sharedChatId = chatId,
+                                                    inviteLink = realLink,
+                                                    forumTopicId = topicId,
+                                                    uploaderName = ownerName,
+                                                    memberProfiles = it.memberProfiles + (currentUserId to ownerName)
+                                                )
                                             } else it
                                         }
                                         persist(updatedAfterCreate)
@@ -2438,7 +2461,12 @@ fun DriveScreen(
                             persist(updatedAfterRename)
                             val chId = target.sharedChatId ?: store.sharedChannelId().takeIf { it != 0L }
                             if (target.channelType == DriveChannelType.SHARED && chId != null) {
-                                scope.launch { publishSharedManifest(chId, updatedAfterRename) }
+                                scope.launch {
+                                    if (target.forumTopicId != 0L && telegramClient != null) {
+                                        runCatching { telegramClient.editForumTopic(chId, target.forumTopicId, trimmed) }
+                                    }
+                                    publishSharedManifest(chId, updatedAfterRename)
+                                }
                             }
                             renameTarget = null
                             selectedIds = emptySet()
@@ -2558,9 +2586,11 @@ fun DriveScreen(
                 fallbackIds.addAll(latestFolder.memberRoles.keys)
                 fallbackIds.map { uid ->
                     val isOwner = uid == latestFolder.uploaderUserId || latestFolder.memberRoles[uid] == "OWNER"
+                    val profileName = latestFolder.memberProfiles[uid]?.substringBefore("|")?.takeIf { it.isNotBlank() }
                     val display = when {
-                        uid == currentUserId -> myDriveProfile.nickname.ifBlank { "You" }
-                        uid == latestFolder.uploaderUserId -> latestFolder.uploaderName.ifBlank { "Owner" }
+                        uid == currentUserId -> myDriveProfile.nickname.ifBlank { profileName ?: "You" }
+                        profileName != null -> profileName
+                        uid == latestFolder.uploaderUserId -> latestFolder.uploaderName.takeIf { it.isNotBlank() && it != "Me" } ?: "Owner"
                         else -> "Member $uid"
                     }
                     SharedMemberInfo(

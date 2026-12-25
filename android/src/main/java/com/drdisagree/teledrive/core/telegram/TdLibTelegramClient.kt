@@ -673,6 +673,51 @@ class TdLibTelegramClient(
         return StorageChannel(chatId = chat.id, title = title, documentCount = 0)
     }
 
+    override suspend fun createSharedForumSupergroup(label: String): StorageChannel {
+        awaitAuthorized()
+        val title = driveTitle(label)
+        val chat = send(
+            TdApi.CreateNewSupergroupChat(
+                title,
+                true,
+                false,
+                STORAGE_CHAT_MARKER,
+                null,
+                0,
+                false
+            )
+        )
+        SafeLog.d(TAG, "Created a new shared forum supergroup")
+        return StorageChannel(chatId = chat.id, title = title, documentCount = 0)
+    }
+
+    override suspend fun createForumTopic(chatId: Long, name: String): Long = runCatching {
+        awaitAuthorized()
+        val topic = send<TdApi.ForumTopicInfo>(
+            TdApi.CreateForumTopic(
+                chatId,
+                name.trim().ifEmpty { "Folder" }.take(128),
+                false,
+                TdApi.ForumTopicIcon(0x6FB9F0, 0L)
+            )
+        )
+        topic.forumTopicId.toLong()
+    }.getOrDefault(0L)
+
+    override suspend fun editForumTopic(chatId: Long, messageThreadId: Long, name: String): Boolean = runCatching {
+        awaitAuthorized()
+        send<TdApi.Ok>(
+            TdApi.EditForumTopic(
+                chatId,
+                messageThreadId.toInt(),
+                name.trim().ifEmpty { "Folder" }.take(128),
+                true,
+                0L
+            )
+        )
+        true
+    }.getOrDefault(false)
+
     override suspend fun editDocument(
         chatId: Long,
         messageId: Long,
@@ -832,7 +877,6 @@ class TdLibTelegramClient(
             runCatching {
                 val chat = send<TdApi.Chat>(TdApi.GetChat(chatId))
                 val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching null
-                if (!type.isChannel) return@runCatching null
                 val title = chat.title.orEmpty()
                 val matchesShared = title.contains("Shared", ignoreCase = true) && isDriveTitle(title)
                 if (!matchesShared && !isDriveTitle(title) && !hasStorageMarker(type.supergroupId)) {
