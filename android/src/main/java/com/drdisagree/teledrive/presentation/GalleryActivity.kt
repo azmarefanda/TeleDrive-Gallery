@@ -72,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import com.drdisagree.teledrive.presentation.drive.DriveHaptics
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -135,6 +136,90 @@ private fun savePermanentlyDeleted(context: Context, keys: Set<String>) {
     val prefs = context.getSharedPreferences("miui_gallery_trash", Context.MODE_PRIVATE)
     prefs.edit().putString("permanently_deleted_keys", keys.joinToString("\n")).apply()
 }
+
+internal enum class GalleryDeleteScope {
+    LOCAL_ONLY,
+    CLOUD_ONLY,
+    BOTH
+}
+
+private const val SHARED_TEMP_DIR_NAME = "shared_temp"
+private const val SHARED_TEMP_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+private const val PREF_SKIP_BACKUP_KEYS = "skip_backup_local_keys"
+
+internal fun sharedTempDir(context: Context): File {
+    val dir = File(context.cacheDir, SHARED_TEMP_DIR_NAME)
+    if (!dir.exists()) dir.mkdirs()
+    runCatching {
+        val nomedia = File(dir, ".nomedia")
+        if (!nomedia.exists()) nomedia.createNewFile()
+    }
+    return dir
+}
+
+internal fun cleanupSharedTempOlderThan(
+    context: Context,
+    maxAgeMs: Long = SHARED_TEMP_MAX_AGE_MS
+): Int {
+    val dir = File(context.cacheDir, SHARED_TEMP_DIR_NAME)
+    if (!dir.exists()) return 0
+    val now = System.currentTimeMillis()
+    var removed = 0
+    dir.listFiles()?.forEach { f ->
+        if (f.name == ".nomedia") return@forEach
+        if (f.isFile && (now - f.lastModified()) > maxAgeMs) {
+            if (runCatching { f.delete() }.getOrDefault(false)) removed++
+        }
+    }
+    return removed
+}
+
+internal fun clearAllSharedTemp(context: Context): Int {
+    val dir = File(context.cacheDir, SHARED_TEMP_DIR_NAME)
+    if (!dir.exists()) return 0
+    var removed = 0
+    dir.listFiles()?.forEach { f ->
+        if (f.name == ".nomedia") return@forEach
+        if (f.isFile && runCatching { f.delete() }.getOrDefault(false)) removed++
+    }
+    return removed
+}
+
+internal fun sharedTempSizeBytes(context: Context): Long {
+    val dir = File(context.cacheDir, SHARED_TEMP_DIR_NAME)
+    if (!dir.exists()) return 0L
+    return dir.listFiles()?.filter { it.isFile && it.name != ".nomedia" }?.sumOf { it.length() } ?: 0L
+}
+
+private fun loadSkipBackupKeys(context: Context): Set<String> {
+    val prefs = context.getSharedPreferences("teledrive_gallery_prefs", Context.MODE_PRIVATE)
+    return prefs.getStringSet(PREF_SKIP_BACKUP_KEYS, emptySet())?.toSet().orEmpty()
+}
+
+private fun saveSkipBackupKeys(context: Context, keys: Set<String>) {
+    val prefs = context.getSharedPreferences("teledrive_gallery_prefs", Context.MODE_PRIVATE)
+    prefs.edit().putStringSet(PREF_SKIP_BACKUP_KEYS, keys).apply()
+}
+
+private fun pruneMissingSkipBackupKeys(context: Context) {
+    val current = loadSkipBackupKeys(context)
+    if (current.isEmpty()) return
+    val kept = current.filter { key ->
+        runCatching {
+            when {
+                key.startsWith("content://") -> {
+                    context.contentResolver.openAssetFileDescriptor(Uri.parse(key), "r")?.use { true } ?: false
+                }
+                key.startsWith("/") -> File(key).exists()
+                else -> true
+            }
+        }.getOrDefault(false)
+    }.toSet()
+    if (kept.size != current.size) {
+        saveSkipBackupKeys(context, kept)
+    }
+}
+
 private var showAddToAlbumDialog by mutableStateOf(false)
 private var onFreeUpSpace: () -> Unit = {}
 
@@ -255,6 +340,9 @@ private var albumActionTarget by mutableStateOf<String?>(null)
 private var albumRenameTarget by mutableStateOf<String?>(null)
 private var albumCoverPickerTarget by mutableStateOf<String?>(null)
 private var confirmDeleteAlbumTarget by mutableStateOf<String?>(null)
+private var skipBackupKeys by mutableStateOf<Set<String>>(emptySet())
+private var pendingDeletePicks by mutableStateOf<List<Pick>?>(null)
+private var confirmDeleteScope by mutableStateOf<Pair<List<Pick>, GalleryDeleteScope>?>(null)
 private var deletedAlbumKeys by mutableStateOf<Set<String>>(emptySet())
 private var smartSearchFilter by mutableStateOf("All")
 private var albumInnerSortMode by mutableStateOf("Capture date")
@@ -322,6 +410,11 @@ class GalleryActivity : ComponentActivity() {
         settingConvertHeif = prefs.getBoolean("settingConvertHeif", false)
         recentlyDeletedItems = loadRecentlyDeleted(this)
         permanentlyDeletedKeys = loadPermanentlyDeleted(this)
+        skipBackupKeys = loadSkipBackupKeys(this)
+        lifecycleScope.launch(Dispatchers.IO) {
+            cleanupSharedTempOlderThan(this@GalleryActivity)
+            pruneMissingSkipBackupKeys(this@GalleryActivity)
+        }
         onFreeUpSpace = {
             window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
             android.app.AlertDialog.Builder(this@GalleryActivity)
@@ -605,18 +698,43 @@ class GalleryActivity : ComponentActivity() {
     }
 
     private fun finishDeliver(chosen: List<Pick>) {
-        val uris = chosen.map { pick ->
-            pick.cloud?.let { DocumentsContract.buildDocumentUri("$packageName.cloudocs", "f:${it.id}") } ?: pick.uri
+        if (chosen.isEmpty()) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            val tempDir = sharedTempDir(this@GalleryActivity)
+            val uris = chosen.mapNotNull { pick ->
+                val cloud = pick.cloud
+                val localPath = cloud?.localPath?.takeIf { File(it).isFile }
+                if (cloud != null && localPath != null) {
+                    val src = File(localPath)
+                    val safeName = cloud.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "media_${cloud.id}" }
+                    val dst = File(tempDir, "${cloud.id}_$safeName")
+                    runCatching {
+                        if (!dst.exists() || dst.length() != src.length()) {
+                            src.copyTo(dst, overwrite = true)
+                        }
+                        dst.setLastModified(System.currentTimeMillis())
+                        FileProvider.getUriForFile(this@GalleryActivity, "$packageName.fileprovider", dst)
+                    }.getOrElse {
+                        DocumentsContract.buildDocumentUri("$packageName.cloudocs", "f:${cloud.id}")
+                    }
+                } else if (cloud != null) {
+                    DocumentsContract.buildDocumentUri("$packageName.cloudocs", "f:${cloud.id}")
+                } else {
+                    pick.uri
+                }
+            }
+            if (uris.isEmpty()) return@launch
+            withContext(Dispatchers.Main) {
+                val result = Intent().addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                result.data = uris[0]
+                result.clipData = ClipData.newRawUri("Gallery", uris[0]).apply {
+                    uris.drop(1).forEach { addItem(ClipData.Item(it)) }
+                }
+                setResult(RESULT_OK, result)
+                picks.clear()
+                finish()
+            }
         }
-        if (uris.isEmpty()) return
-        val result = Intent().addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        result.data = uris[0]
-        result.clipData = ClipData.newRawUri("Gallery", uris[0]).apply {
-            uris.drop(1).forEach { addItem(ClipData.Item(it)) }
-        }
-        setResult(RESULT_OK, result)
-        picks.clear()
-        finish()
     }
 
     private suspend fun runSync() {
@@ -1156,19 +1274,9 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                     }
                     MiuiBottomAction(Icons.Rounded.DeleteOutline, "Delete") {
                         val toDelete = picks.values.toList()
-                        toDelete.forEach { pick ->
-                            val c = pick.cloud
-                            addToRecentlyDeleted(
-                                context = context,
-                                cloudId = c?.id,
-                                name = c?.name ?: pick.uri.lastPathSegment.orEmpty(),
-                                sizeBytes = c?.sizeBytes ?: 0L,
-                                isVideo = pick.video,
-                                localUri = if (c == null) pick.uri.toString() else null
-                            )
+                        if (toDelete.isNotEmpty()) {
+                            pendingDeletePicks = toDelete
                         }
-                        picks.clear()
-                        Toast.makeText(context, "Moved ${toDelete.size} item(s) to Recently deleted", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -1316,6 +1424,197 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                     }
                 ) {
                     Text("Delete", color = Color(0xFFFF453A), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
+    }
+
+    pendingDeletePicks?.let { targetList ->
+        val viewLocal = androidx.compose.ui.platform.LocalView.current
+        val hasLocal = targetList.any { it.cloud == null || it.cloud.localPath?.let { p -> File(p).isFile } == true }
+        val hasCloud = targetList.any { it.cloud != null }
+        AlertDialog(
+            onDismissRequest = { pendingDeletePicks = null },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = Color(0xFF1C1C1E),
+            title = {
+                Text(
+                    text = if (targetList.size == 1) "Delete item" else "Delete ${targetList.size} items",
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 17.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Choose where to delete the selected media:",
+                        color = Color(0xFFB0B0B8),
+                        fontSize = 13.sp
+                    )
+                    if (hasLocal) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF28282E))
+                                .clickable {
+                                    DriveHaptics.tap(viewLocal)
+                                    pendingDeletePicks = null
+                                    confirmDeleteScope = targetList to GalleryDeleteScope.LOCAL_ONLY
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Text("Delete from device only", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    if (hasCloud) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF28282E))
+                                .clickable {
+                                    DriveHaptics.tap(viewLocal)
+                                    pendingDeletePicks = null
+                                    confirmDeleteScope = targetList to GalleryDeleteScope.CLOUD_ONLY
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Column {
+                                Text("Delete from cloud only", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text(
+                                    "Local copy stays on device and won't auto-backup again",
+                                    color = Color(0xFF8E8E98),
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                    if (hasLocal && hasCloud) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF332022))
+                                .clickable {
+                                    DriveHaptics.tap(viewLocal)
+                                    pendingDeletePicks = null
+                                    confirmDeleteScope = targetList to GalleryDeleteScope.BOTH
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Text("Delete from both (device & cloud)", color = Color(0xFFFF453A), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { pendingDeletePicks = null }) {
+                    Text("Cancel", color = Color.White)
+                }
+            }
+        )
+    }
+
+    confirmDeleteScope?.let { (targetList, scope) ->
+        val scopeLabel = when (scope) {
+            GalleryDeleteScope.LOCAL_ONLY -> "from device only"
+            GalleryDeleteScope.CLOUD_ONLY -> "from cloud only"
+            GalleryDeleteScope.BOTH -> "from both device and cloud"
+        }
+        AlertDialog(
+            onDismissRequest = { confirmDeleteScope = null },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = Color(0xFF1C1C1E),
+            title = {
+                Text(
+                    text = "Confirm delete",
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 17.sp
+                )
+            },
+            text = {
+                Text(
+                    text = "Delete ${targetList.size} item(s) $scopeLabel?" +
+                        if (scope == GalleryDeleteScope.CLOUD_ONLY) " Local copies will be skipped by auto-backup." else "",
+                    color = Color(0xFFB0B0B8),
+                    fontSize = 14.sp
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteScope = null }) {
+                    Text("Cancel", color = Color.White)
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFFF453A),
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    onClick = {
+                        DriveHaptics.deleteWarning(context)
+                        val newSkip = skipBackupKeys.toMutableSet()
+                        targetList.forEach { pick ->
+                            val c = pick.cloud
+                            when (scope) {
+                                GalleryDeleteScope.LOCAL_ONLY -> {
+                                    if (c == null) {
+                                        addToRecentlyDeleted(
+                                            context = context,
+                                            cloudId = null,
+                                            name = pick.uri.lastPathSegment.orEmpty(),
+                                            sizeBytes = 0L,
+                                            isVideo = pick.video,
+                                            localUri = pick.uri.toString()
+                                        )
+                                    } else {
+                                        c.localPath?.let { p ->
+                                            runCatching { File(p).delete() }
+                                        }
+                                    }
+                                }
+                                GalleryDeleteScope.CLOUD_ONLY -> {
+                                    if (c != null) {
+                                        c.localPath?.let { p -> newSkip.add(p) }
+                                        newSkip.add(pick.uri.toString())
+                                        addToRecentlyDeleted(
+                                            context = context,
+                                            cloudId = c.id,
+                                            name = c.name,
+                                            sizeBytes = c.sizeBytes,
+                                            isVideo = pick.video,
+                                            localUri = null
+                                        )
+                                    }
+                                }
+                                GalleryDeleteScope.BOTH -> {
+                                    c?.localPath?.let { p -> runCatching { File(p).delete() } }
+                                    addToRecentlyDeleted(
+                                        context = context,
+                                        cloudId = c?.id,
+                                        name = c?.name ?: pick.uri.lastPathSegment.orEmpty(),
+                                        sizeBytes = c?.sizeBytes ?: 0L,
+                                        isVideo = pick.video,
+                                        localUri = if (c == null) pick.uri.toString() else null
+                                    )
+                                }
+                            }
+                        }
+                        if (newSkip != skipBackupKeys) {
+                            skipBackupKeys = newSkip
+                            saveSkipBackupKeys(context, newSkip)
+                        }
+                        picks.clear()
+                        confirmDeleteScope = null
+                        Toast.makeText(context, "Deleted ${targetList.size} item(s) $scopeLabel", Toast.LENGTH_SHORT).show()
+                    }
+                ) {
+                    Text("Delete", fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -2152,6 +2451,27 @@ private fun Albums(
                 Text("Temporary Share Files", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(6.dp))
                 CleanButton()
+                Spacer(Modifier.height(6.dp))
+                val tempContext = LocalContext.current
+                var tempBytes by remember { mutableStateOf(sharedTempSizeBytes(tempContext)) }
+                val tempMb = remember(tempBytes) { String.format(java.util.Locale.US, "%.2f MB", tempBytes / (1024.0 * 1024.0)) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF23232A))
+                        .clickable {
+                            val removed = clearAllSharedTemp(tempContext)
+                            tempBytes = sharedTempSizeBytes(tempContext)
+                            Toast.makeText(tempContext, "Cleared $removed temp picker file(s)", Toast.LENGTH_SHORT).show()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Clear picker temp cache (auto >24h)", color = fg, fontSize = 12.sp)
+                    Text(tempMb, color = Color(0xFF9A9AA3), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
             }
         }
         item(span = Full) {
