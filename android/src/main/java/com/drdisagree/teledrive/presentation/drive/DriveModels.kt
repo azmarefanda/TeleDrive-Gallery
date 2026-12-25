@@ -190,3 +190,51 @@ data class DriveChatMessage(
     val pinned: Boolean = false,
     val reactions: Map<String, List<Long>> = emptyMap()
 )
+
+data class DriveProfileMediaItem(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val mimeType: String = "image/jpeg",
+    val localPath: String? = null,
+    val cloudFileId: String? = null,
+    val sourceDriveId: String? = null,
+    val caption: String = "",
+    val isPinned: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    val isVideo: Boolean get() = mimeType.lowercase().startsWith("video/")
+}
+
+data class DriveUserProfile(
+    val userId: Long,
+    val nickname: String = "",
+    val username: String? = null,
+    val bio: String = "",
+    val avatarPath: String? = null,
+    val avatarColorHex: String? = null,
+    val mediaItems: List<DriveProfileMediaItem> = emptyList(),
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    fun effectiveDisplayName(fallback: String = "User"): String =
+        nickname.trim().ifEmpty { fallback.trim().ifEmpty { "User" } }
+
+    fun visibleMedia(trashedDriveIds: Set<String> = emptySet()): List<DriveProfileMediaItem> =
+        mediaItems.filter { it.sourceDriveId == null || it.sourceDriveId !in trashedDriveIds }
+
+    fun mainThreeMedia(trashedDriveIds: Set<String> = emptySet()): List<DriveProfileMediaItem> {
+        val visible = visibleMedia(trashedDriveIds)
+        val pinned = visible.filter { it.isPinned }.sortedByDescending { it.createdAt }
+        return if (pinned.isNotEmpty()) {
+            pinned.take(MAX_PINNED_PROFILE_MEDIA)
+        } else {
+            visible.sortedByDescending { it.createdAt }.take(MAX_PINNED_PROFILE_MEDIA)
+        }
+    }
+
+    companion object {
+        const val MAX_NICKNAME_LENGTH = 32
+        const val MAX_BIO_LENGTH = 190
+        const val MAX_MEDIA_CAPTION_LENGTH = 100
+        const val MAX_PINNED_PROFILE_MEDIA = 3
+    }
+}

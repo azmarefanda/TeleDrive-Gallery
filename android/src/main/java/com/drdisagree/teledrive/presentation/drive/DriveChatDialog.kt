@@ -405,6 +405,7 @@ fun DriveChatDialog(
     var showCustomEmojiDialog by remember { mutableStateOf<DriveChatMessage?>(null) }
     var showPinnedDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var profileCardTarget by remember { mutableStateOf<Triple<Long, String, Pair<String?, String?>>?>(null) }
     var isSyncing by remember { mutableStateOf(false) }
     var currentMode by remember(target.id, target.chatMode) { mutableStateOf(target.chatMode) }
 
@@ -763,7 +764,22 @@ fun DriveChatDialog(
                                 Row(verticalAlignment = Alignment.Top) {
                                     if (!grouped) {
                                         // Circular Profile Photo (PP bulat)
-                                        ChatAvatar(name = msg.senderName, photoPath = avatarPath)
+                                        val localProf = remember(msg.senderId) { DriveProfileStorage.loadLocal(context, msg.senderId) }
+                                        ProfileAvatarView(
+                                            userId = msg.senderId,
+                                            name = localProf.effectiveDisplayName(msg.senderName),
+                                            photoPath = localProf.avatarPath ?: avatarPath,
+                                            customColorHex = localProf.avatarColorHex,
+                                            size = 38.dp,
+                                            modifier = Modifier.clickable {
+                                                DriveHaptics.tap(view)
+                                                profileCardTarget = Triple(
+                                                    msg.senderId,
+                                                    msg.senderName,
+                                                    memberInfo?.username to avatarPath
+                                                )
+                                            }
+                                        )
                                     } else {
                                         Spacer(Modifier.width(38.dp))
                                     }
@@ -1238,6 +1254,19 @@ fun DriveChatDialog(
             confirmButton = {
                 TextButton(onClick = { showPinnedDialog = false }) { Text("Close", color = ChatAccentWhite) }
             }
+        )
+    }
+
+    // Discord-mobile-style User Profile Card Dialog
+    profileCardTarget?.let { (uid, fallbackName, extra) ->
+        DriveUserProfileCardDialog(
+            userId = uid,
+            fallbackName = fallbackName,
+            fallbackUsername = extra.first,
+            fallbackPhotoPath = extra.second,
+            sharedChatId = sharedChatId,
+            telegramClient = telegramClient,
+            onDismiss = { profileCardTarget = null }
         )
     }
 

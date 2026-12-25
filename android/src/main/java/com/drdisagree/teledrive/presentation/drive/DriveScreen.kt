@@ -144,6 +144,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.domain.model.TransferSection
 import com.drdisagree.teledrive.domain.model.TransferTask
@@ -195,7 +196,8 @@ private enum class DriveNavTab {
     HOME,
     RECENT,
     STARRED,
-    TRASH
+    TRASH,
+    PROFILE
 }
 
 @Composable
@@ -268,6 +270,7 @@ fun DriveScreen(
     val activeTransferCount = activeTransfers.size
     var currentFolderId by remember { mutableStateOf<String?>(null) }
     var activeTab by remember { mutableStateOf(DriveNavTab.HOME) }
+    var myDriveProfile by remember(currentUserId) { mutableStateOf(DriveProfileStorage.loadLocal(context, currentUserId)) }
     var searchQuery by remember { mutableStateOf("") }
     var viewMode by remember { mutableStateOf(DriveViewMode.GRID) }
     var sortField by remember { mutableStateOf(DriveSortField.NAME) }
@@ -1012,6 +1015,7 @@ fun DriveScreen(
                     if (!item.isStarred) return@filter false
                 }
                 DriveNavTab.TRASH -> Unit
+                DriveNavTab.PROFILE -> Unit
             }
             if (searchQuery.isNotBlank() && !item.name.contains(searchQuery.trim(), ignoreCase = true)) return@filter false
             if (activeTypeFilter != DriveTypeFilter.ALL) {
@@ -1825,6 +1829,34 @@ fun DriveScreen(
                                 currentFolderId = null
                             }
                         )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    DriveHaptics.tap(view)
+                                    activeTab = DriveNavTab.PROFILE
+                                    currentFolderId = null
+                                }
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            ProfileAvatarView(
+                                userId = currentUserId,
+                                name = myDriveProfile.effectiveDisplayName("Me"),
+                                photoPath = myDriveProfile.avatarPath,
+                                customColorHex = myDriveProfile.avatarColorHex,
+                                size = 24.dp,
+                                borderWidth = if (activeTab == DriveNavTab.PROFILE) 2.dp else 1.dp,
+                                borderColor = if (activeTab == DriveNavTab.PROFILE) DarkTextPrimary else DarkBorder
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "Profile",
+                                color = if (activeTab == DriveNavTab.PROFILE) DarkTextPrimary else DarkTextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = if (activeTab == DriveNavTab.PROFILE) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
                     }
                 }
             }
@@ -1836,6 +1868,20 @@ fun DriveScreen(
                 .background(DarkBg)
                 .padding(innerPadding)
         ) {
+            if (activeTab == DriveNavTab.PROFILE) {
+                val activeSharedId = store.sharedChannelId().takeIf { it != 0L }
+                val trashedSet = remember(entries) { entries.filter { it.isTrashed }.map { it.id }.toSet() }
+                Box(modifier = Modifier.fillMaxSize().background(DarkBg).zIndex(20f)) {
+                    DriveProfileTabContent(
+                        currentUserId = currentUserId,
+                        currentUsername = myDriveProfile.username,
+                        sharedChatId = activeSharedId,
+                        telegramClient = telegramClient,
+                        trashedDriveIds = trashedSet,
+                        onProfileUpdated = { myDriveProfile = it }
+                    )
+                }
+            }
             if (visibleItems.isEmpty()) {
                 Column(
                     modifier = Modifier
@@ -1853,6 +1899,7 @@ fun DriveScreen(
                         Icon(
                             imageVector = when (activeTab) {
                                 DriveNavTab.TRASH -> Icons.Rounded.DeleteOutline
+                                DriveNavTab.PROFILE -> Icons.Rounded.FolderOpen
                                 DriveNavTab.STARRED -> Icons.Rounded.StarOutline
                                 DriveNavTab.RECENT -> Icons.Rounded.History
                                 DriveNavTab.HOME -> Icons.Rounded.FolderOpen
@@ -1866,6 +1913,7 @@ fun DriveScreen(
                     Text(
                         text = when (activeTab) {
                             DriveNavTab.TRASH -> "Trash is empty"
+                            DriveNavTab.PROFILE -> "Profile"
                             DriveNavTab.STARRED -> "No starred items yet"
                             DriveNavTab.RECENT -> "No recent files"
                             DriveNavTab.HOME -> "No folders or files yet"
@@ -1879,6 +1927,7 @@ fun DriveScreen(
                     Text(
                         text = when (activeTab) {
                             DriveNavTab.TRASH -> "Deleted items stay here for 30 days before permanent removal."
+                            DriveNavTab.PROFILE -> ""
                             DriveNavTab.STARRED -> "Star important folders or files to find them quickly."
                             DriveNavTab.RECENT -> "Files you upload or open will appear here."
                             DriveNavTab.HOME -> "Tap the + button to create a folder or upload files."
