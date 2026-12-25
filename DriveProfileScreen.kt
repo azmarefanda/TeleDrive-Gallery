@@ -1,0 +1,1442 @@
+package com.drdisagree.teledrive.presentation.drive
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.widget.Toast
+import android.widget.VideoView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.drdisagree.teledrive.core.telegram.TelegramClient
+import com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent
+import com.drdisagree.teledrive.core.telegram.TelegramUploadEvent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.min
+
+private val ProfileBg = Color(0xFF09090B)
+private val ProfileCard = Color(0xFF141418)
+private val ProfileSurface = Color(0xFF1C1C22)
+private val ProfileBorder = Color(0xFF282830)
+private val ProfileTextPrimary = Color(0xFFF5F5F7)
+private val ProfileTextMuted = Color(0xFF8E8E98)
+private val ProfileAccentWhite = Color(0xFFFFFFFF)
+private val ProfileDanger = Color(0xFFFF453A)
+
+@Composable
+private fun profileDarkTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = ProfileTextPrimary,
+    unfocusedTextColor = ProfileTextPrimary,
+    cursorColor = ProfileAccentWhite,
+    focusedBorderColor = ProfileAccentWhite,
+    unfocusedBorderColor = ProfileBorder,
+    focusedLabelColor = ProfileTextPrimary,
+    unfocusedLabelColor = ProfileTextMuted,
+    focusedPlaceholderColor = ProfileTextMuted,
+    unfocusedPlaceholderColor = ProfileTextMuted,
+    focusedContainerColor = ProfileSurface,
+    unfocusedContainerColor = ProfileSurface
+)
+
+val ElegantAvatarPalette = listOf(
+    "#26262E", "#3B3B46", "#52525E", "#D4D4DC",
+    "#2C3E50", "#3D5A80", "#4A4E69", "#5C5470",
+    "#2F4F4F", "#3A5A40", "#7F5539", "#6D2E46"
+)
+
+object DriveProfileStorage {
+    private fun profileFile(context: Context, userId: Long): File {
+        val dir = File(context.filesDir, "drive_profiles").apply { mkdirs() }
+        return File(dir, "profile_$userId.json")
+    }
+
+    fun avatarFile(context: Context, userId: Long): File {
+        val dir = File(context.filesDir, "drive_profiles").apply { mkdirs() }
+        return File(dir, "avatar_$userId.jpg")
+    }
+
+    fun loadLocal(context: Context, userId: Long): DriveUserProfile {
+        val file = profileFile(context, userId)
+        if (!file.exists()) return DriveUserProfile(userId = userId)
+        return runCatching { decodeProfile(file.readText(), userId) }
+            .getOrDefault(DriveUserProfile(userId = userId))
+    }
+
+    fun saveLocal(context: Context, profile: DriveUserProfile) {
+        runCatching {
+            profileFile(context, profile.userId).writeText(encodeProfile(profile))
+        }
+    }
+
+    fun tagFor(userId: Long): String = "#profile:$userId"
+    fun fileNameFor(userId: Long): String = "td_profile_$userId.json"
+
+    fun parseColorOrNull(hex: String?): Color? {
+        if (hex.isNullOrBlank()) return null
+        val normalized = if (hex.startsWith("#")) hex.trim() else "#${hex.trim()}"
+        if (normalized.length != 7 && normalized.length != 9) return null
+        return runCatching { Color(android.graphics.Color.parseColor(normalized)) }.getOrNull()
+    }
+
+    fun autoAvatarColor(userId: Long, name: String): Color {
+        val seed = abs((userId * 31L + name.hashCode()).toInt())
+        val hex = ElegantAvatarPalette[seed % ElegantAvatarPalette.size]
+        return parseColorOrNull(hex) ?: Color(0xFF26262E)
+    }
+
+    fun resolveAvatarBg(userId: Long, name: String, customHex: String?): Color =
+        parseColorOrNull(customHex) ?: autoAvatarColor(userId, name)
+
+    fun contrastTextColor(bg: Color): Color =
+        if (bg.luminance() > 0.52f) Color(0xFF09090B) else Color(0xFFF5F5F7)
+
+    fun encodeProfile(p: DriveUserProfile): String {
+        val obj = JSONObject()
+        obj.put("userId", p.userId)
+        obj.put("nickname", p.nickname.take(DriveUserProfile.MAX_NICKNAME_LENGTH))
+        if (p.username != null) obj.put("username", p.username)
+        obj.put("bio", p.bio.take(DriveUserProfile.MAX_BIO_LENGTH))
+        if (p.avatarPath != null) obj.put("avatarPath", p.avatarPath)
+        if (p.avatarColorHex != null) obj.put("avatarColorHex", p.avatarColorHex)
+        obj.put("updatedAt", p.updatedAt)
+        val arr = JSONArray()
+        for (m in p.mediaItems) {
+            val mo = JSONObject()
+            mo.put("id", m.id)
+            mo.put("name", m.name)
+            mo.put("mimeType", m.mimeType)
+            if (m.localPath != null) mo.put("localPath", m.localPath)
+            if (m.cloudFileId != null) mo.put("cloudFileId", m.cloudFileId)
+            if (m.sourceDriveId != null) mo.put("sourceDriveId", m.sourceDriveId)
+            mo.put("caption", m.caption.take(DriveUserProfile.MAX_MEDIA_CAPTION_LENGTH))
+            mo.put("isPinned", m.isPinned)
+            mo.put("createdAt", m.createdAt)
+            arr.put(mo)
+        }
+        obj.put("mediaItems", arr)
+        return obj.toString()
+    }
+
+    fun decodeProfile(raw: String, fallbackUserId: Long): DriveUserProfile {
+        val obj = JSONObject(raw)
+        val media = mutableListOf<DriveProfileMediaItem>()
+        val arr = obj.optJSONArray("mediaItems")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val mo = arr.optJSONObject(i) ?: continue
+                media.add(
+                    DriveProfileMediaItem(
+                        id = mo.optString("id", UUID.randomUUID().toString()),
+                        name = mo.optString("name", "Media"),
+                        mimeType = mo.optString("mimeType", "image/jpeg"),
+                        localPath = mo.optString("localPath").takeIf { it.isNotBlank() },
+                        cloudFileId = mo.optString("cloudFileId").takeIf { it.isNotBlank() },
+                        sourceDriveId = mo.optString("sourceDriveId").takeIf { it.isNotBlank() },
+                        caption = mo.optString("caption", ""),
+                        isPinned = mo.optBoolean("isPinned", false),
+                        createdAt = mo.optLong("createdAt", System.currentTimeMillis())
+                    )
+                )
+            }
+        }
+        return DriveUserProfile(
+            userId = obj.optLong("userId", fallbackUserId),
+            nickname = obj.optString("nickname", "").take(DriveUserProfile.MAX_NICKNAME_LENGTH),
+            username = obj.optString("username").takeIf { it.isNotBlank() },
+            bio = obj.optString("bio", "").take(DriveUserProfile.MAX_BIO_LENGTH),
+            avatarPath = obj.optString("avatarPath").takeIf { it.isNotBlank() },
+            avatarColorHex = obj.optString("avatarColorHex").takeIf { it.isNotBlank() },
+            mediaItems = media,
+            updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
+        )
+    }
+
+    suspend fun syncPull(
+        context: Context,
+        telegramClient: TelegramClient?,
+        sharedChatId: Long?,
+        userId: Long
+    ): DriveUserProfile {
+        val local = loadLocal(context, userId)
+        if (telegramClient == null || sharedChatId == null || sharedChatId == 0L) return local
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val tag = tagFor(userId)
+                val targetName = fileNameFor(userId)
+                val page = telegramClient.fetchDocuments(sharedChatId, 0L, 60)
+                val doc = page.documents.firstOrNull {
+                    it.caption.trim().startsWith(tag) || it.fileName == targetName
+                } ?: return@withContext local
+                var downloadedPath: String? = null
+                telegramClient.downloadDocument(doc.remoteFileId).collect { ev ->
+                    if (ev is TelegramDownloadEvent.Completed) downloadedPath = ev.localPath
+                }
+                val path = downloadedPath ?: return@withContext local
+                val rawJson = File(path).readText()
+                val rawObj = JSONObject(rawJson)
+                val avatarRemoved = rawObj.optBoolean("avatarRemoved", false)
+                var remote = decodeProfile(rawJson, userId)
+                val localAvatarTarget = avatarFile(context, userId)
+                if (avatarRemoved) {
+                    runCatching { if (localAvatarTarget.exists()) localAvatarTarget.delete() }
+                    remote = remote.copy(avatarPath = null)
+                } else {
+                    val avatarTag = "#profile_avatar:$userId"
+                    val avatarFileName = "profile_avatar_$userId.jpg"
+                    val avatarDoc = page.documents.firstOrNull {
+                        it.caption.trim().startsWith(avatarTag) || it.fileName == avatarFileName
+                    }
+                    val needDownloadAvatar = avatarDoc != null &&
+                        (!localAvatarTarget.isFile || remote.updatedAt >= local.updatedAt)
+                    if (needDownloadAvatar && avatarDoc != null) {
+                        var downloadedAvatarPath: String? = null
+                        telegramClient.downloadDocument(avatarDoc.remoteFileId).collect { ev ->
+                            if (ev is TelegramDownloadEvent.Completed) downloadedAvatarPath = ev.localPath
+                        }
+                        if (downloadedAvatarPath != null) {
+                            runCatching {
+                                File(downloadedAvatarPath!!).copyTo(localAvatarTarget, overwrite = true)
+                            }
+                        }
+                    }
+                    remote = if (localAvatarTarget.isFile) {
+                        remote.copy(avatarPath = localAvatarTarget.absolutePath)
+                    } else {
+                        val validLocal = local.avatarPath?.takeIf { File(it).isFile }
+                        remote.copy(avatarPath = validLocal)
+                    }
+                }
+                if (remote.updatedAt >= local.updatedAt ||
+                    (local.avatarPath.isNullOrBlank() && !remote.avatarPath.isNullOrBlank())
+                ) {
+                    saveLocal(context, remote)
+                    remote
+                } else local
+            }.getOrDefault(local)
+        }
+    }
+
+    suspend fun syncPush(
+        context: Context,
+        telegramClient: TelegramClient?,
+        sharedChatId: Long?,
+        profile: DriveUserProfile
+    ) {
+        val stamped = profile.copy(updatedAt = System.currentTimeMillis())
+        saveLocal(context, stamped)
+        if (telegramClient == null || sharedChatId == null || sharedChatId == 0L) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val page = telegramClient.fetchDocuments(sharedChatId, 0L, 60)
+                val avatarTag = "#profile_avatar:${stamped.userId}"
+                val avatarFileName = "profile_avatar_${stamped.userId}.jpg"
+                val localAvatar = stamped.avatarPath?.let { File(it) }?.takeIf { it.isFile }
+                val existingAvatar = page.documents.firstOrNull {
+                    it.caption.trim().startsWith(avatarTag) || it.fileName == avatarFileName
+                }
+                if (localAvatar != null) {
+                    if (existingAvatar != null) {
+                        runCatching {
+                            telegramClient.editDocument(sharedChatId, existingAvatar.messageId, localAvatar.absolutePath, avatarTag)
+                        }
+                    } else {
+                        runCatching {
+                            telegramClient.uploadDocument(
+                                chatId = sharedChatId,
+                                localPath = localAvatar.absolutePath,
+                                fileName = avatarFileName,
+                                mimeType = "image/jpeg",
+                                caption = avatarTag
+                            ).collect { ev ->
+                                if (ev is TelegramUploadEvent.Completed) Unit
+                            }
+                        }
+                    }
+                }
+
+                val tag = tagFor(stamped.userId)
+                val targetName = fileNameFor(stamped.userId)
+                val tmp = File(context.cacheDir, targetName)
+                val jsonObj = JSONObject(encodeProfile(stamped))
+                jsonObj.put("avatarRemoved", localAvatar == null)
+                tmp.writeText(jsonObj.toString())
+                val existing = page.documents.firstOrNull {
+                    it.caption.trim().startsWith(tag) || it.fileName == targetName
+                }
+                if (existing != null) {
+                    telegramClient.editDocument(sharedChatId, existing.messageId, tmp.absolutePath, tag)
+                } else {
+                    telegramClient.uploadDocument(
+                        chatId = sharedChatId,
+                        localPath = tmp.absolutePath,
+                        fileName = targetName,
+                        mimeType = "application/json",
+                        caption = tag
+                    ).collect { ev ->
+                        if (ev is TelegramUploadEvent.Completed) Unit
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ProfileAvatarView(
+    userId: Long,
+    name: String,
+    photoPath: String?,
+    customColorHex: String? = null,
+    size: Dp = 38.dp,
+    borderWidth: Dp = 1.dp,
+    borderColor: Color = Color(0xFF3A3A44),
+    modifier: Modifier = Modifier
+) {
+    val bmp = remember(photoPath) {
+        if (!photoPath.isNullOrBlank() && File(photoPath).exists()) {
+            runCatching { BitmapFactory.decodeFile(photoPath) }.getOrNull()
+        } else null
+    }
+    val bgColor = remember(userId, name, customColorHex) {
+        DriveProfileStorage.resolveAvatarBg(userId, name, customColorHex)
+    }
+    val fgColor = remember(bgColor) {
+        DriveProfileStorage.contrastTextColor(bgColor)
+    }
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(bgColor)
+            .border(borderWidth, borderColor, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            val initial = name.trim().firstOrNull()?.uppercase() ?: "?"
+            Text(
+                text = initial,
+                color = fgColor,
+                fontSize = (size.value * 0.4f).sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+fun ProfileAvatarColorDialog(
+    userId: Long,
+    displayName: String,
+    currentHex: String?,
+    onSaveHex: (String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedHex by remember { mutableStateOf(currentHex.orEmpty()) }
+    var hexInput by remember { mutableStateOf(currentHex.orEmpty()) }
+    val previewBg = remember(selectedHex, userId, displayName) {
+        DriveProfileStorage.resolveAvatarBg(userId, displayName, selectedHex.takeIf { it.isNotBlank() })
+    }
+    val previewFg = remember(previewBg) { DriveProfileStorage.contrastTextColor(previewBg) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ProfileCard,
+        shape = RoundedCornerShape(22.dp),
+        title = {
+            Text("Avatar Color", color = ProfileTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(previewBg)
+                            .border(1.5.dp, Color(0xFF454552), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = displayName.trim().firstOrNull()?.uppercase() ?: "?",
+                            color = previewFg,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                // Curated palette grid (4 x 3)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ElegantAvatarPalette.chunked(4).forEach { rowColors ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            rowColors.forEach { hex ->
+                                val c = DriveProfileStorage.parseColorOrNull(hex) ?: Color(0xFF26262E)
+                                val isSelected = selectedHex.equals(hex, ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(c)
+                                        .border(
+                                            width = if (isSelected) 2.5.dp else 1.dp,
+                                            color = if (isSelected) ProfileAccentWhite else Color(0xFF3A3A44),
+                                            shape = CircleShape
+                                        )
+                                        .clickable {
+                                            selectedHex = hex
+                                            hexInput = hex
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isSelected) {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = DriveProfileStorage.contrastTextColor(c),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Manual HEX input
+                OutlinedTextField(
+                    value = hexInput,
+                    onValueChange = { raw ->
+                        hexInput = raw.take(7)
+                        if (DriveProfileStorage.parseColorOrNull(hexInput) != null) {
+                            selectedHex = if (hexInput.startsWith("#")) hexInput else "#$hexInput"
+                        }
+                    },
+                    label = { Text("HEX Code (e.g. #3D5A80)", color = ProfileTextMuted, fontSize = 12.sp) },
+                    singleLine = true,
+                    colors = profileDarkTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                TextButton(
+                    onClick = {
+                        selectedHex = ""
+                        hexInput = ""
+                    }
+                ) {
+                    Text("Reset to auto color", color = ProfileTextMuted, fontSize = 12.sp)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = ProfileTextMuted) }
+        },
+        confirmButton = {
+            Button(
+                colors = ButtonDefaults.buttonColors(containerColor = ProfileAccentWhite, contentColor = ProfileBg),
+                onClick = {
+                    val finalHex = selectedHex.takeIf { it.isNotBlank() && DriveProfileStorage.parseColorOrNull(it) != null }
+                    onSaveHex(finalHex)
+                }
+            ) {
+                Text("Save")
+            }
+        }
+    )
+}
+
+@Composable
+fun ProfileAvatarCropDialog(
+    imageUri: Uri,
+    userId: Long,
+    onCropped: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val rawBitmap = remember(imageUri) {
+        runCatching {
+            context.contentResolver.openInputStream(imageUri)?.use { BitmapFactory.decodeStream(it) }
+        }.getOrNull()
+    }
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    var offsetY by remember { mutableFloatStateOf(0f) }
+    var saving by remember { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(0.9f)
+                .clip(RoundedCornerShape(24.dp))
+                .background(ProfileCard)
+                .border(1.dp, ProfileBorder, RoundedCornerShape(24.dp))
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "Crop Profile Photo",
+                color = ProfileTextPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Pinch to zoom · Drag to position",
+                color = ProfileTextMuted,
+                fontSize = 12.sp
+            )
+            Spacer(Modifier.height(14.dp))
+
+            Box(
+                modifier = Modifier
+                    .size(240.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF0A0A0D))
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            scale = (scale * zoom).coerceIn(1f, 4f)
+                            val nx = (offsetX + pan.x).coerceIn(-360f, 360f)
+                            val ny = (offsetY + pan.y).coerceIn(-360f, 360f)
+                            // Magnetic center snap
+                            offsetX = if (abs(nx) < 16f) 0f else nx
+                            offsetY = if (abs(ny) < 16f) 0f else ny
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (rawBitmap != null) {
+                    Image(
+                        bitmap = rawBitmap.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(
+                                scaleX = scale,
+                                scaleY = scale,
+                                translationX = offsetX,
+                                translationY = offsetY
+                            )
+                    )
+                }
+                // 3x3 Rule-of-thirds grid + circular crop guide
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val gridColor = Color.White.copy(alpha = 0.35f)
+                    val thirdW = size.width / 3f
+                    val thirdH = size.height / 3f
+                    drawLine(gridColor, Offset(thirdW, 0f), Offset(thirdW, size.height), strokeWidth = 1f)
+                    drawLine(gridColor, Offset(thirdW * 2, 0f), Offset(thirdW * 2, size.height), strokeWidth = 1f)
+                    drawLine(gridColor, Offset(0f, thirdH), Offset(size.width, thirdH), strokeWidth = 1f)
+                    drawLine(gridColor, Offset(0f, thirdH * 2), Offset(size.width, thirdH * 2), strokeWidth = 1f)
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.85f),
+                        radius = size.minDimension / 2f,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5f)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("Cancel", color = ProfileTextMuted) }
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    enabled = rawBitmap != null && !saving,
+                    colors = ButtonDefaults.buttonColors(containerColor = ProfileAccentWhite, contentColor = ProfileBg),
+                    onClick = {
+                        val bmp = rawBitmap ?: return@Button
+                        saving = true
+                        scope.launch(Dispatchers.IO) {
+                            val side = min(bmp.width, bmp.height)
+                            val cx = (bmp.width - side) / 2
+                            val cy = (bmp.height - side) / 2
+                            val cropped = Bitmap.createBitmap(bmp, cx, cy, side, side)
+                            val scaled = Bitmap.createScaledBitmap(cropped, 512, 512, true)
+                            val dest = DriveProfileStorage.avatarFile(context, userId)
+                            FileOutputStream(dest).use { fos ->
+                                scaled.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                            }
+                            withContext(Dispatchers.Main) {
+                                saving = false
+                                onCropped(dest.absolutePath)
+                            }
+                        }
+                    }
+                ) {
+                    if (saving) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = ProfileBg)
+                    } else {
+                        Text("Save Photo")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DriveProfileTabContent(
+    currentUserId: Long,
+    currentUsername: String?,
+    sharedChatId: Long?,
+    telegramClient: TelegramClient?,
+    trashedDriveIds: Set<String>,
+    onProfileUpdated: (DriveUserProfile) -> Unit
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+
+    var profile by remember(currentUserId) {
+        mutableStateOf(DriveProfileStorage.loadLocal(context, currentUserId).copy(username = currentUsername))
+    }
+    var isSyncing by remember { mutableStateOf(false) }
+    var showEditInfoDialog by remember { mutableStateOf(false) }
+    var showColorDialog by remember { mutableStateOf(false) }
+    var showRemovePhotoConfirm by remember { mutableStateOf(false) }
+    var cropSourceUri by remember { mutableStateOf<Uri?>(null) }
+    var showAllMediaDialog by remember { mutableStateOf(false) }
+    var previewMedia by remember { mutableStateOf<DriveProfileMediaItem?>(null) }
+    var captionTarget by remember { mutableStateOf<DriveProfileMediaItem?>(null) }
+
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) cropSourceUri = uri
+    }
+
+    val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch(Dispatchers.IO) {
+                val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+                val name = queryMediaFileName(context, uri)
+                val dir = File(context.filesDir, "profile_media").apply { mkdirs() }
+                val ext = name.substringAfterLast('.', if (mime.startsWith("video/")) "mp4" else "jpg")
+                val dest = File(dir, "pm_${UUID.randomUUID()}.$ext")
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { inp ->
+                        dest.outputStream().use { out -> inp.copyTo(out) }
+                    }
+                    val newItem = DriveProfileMediaItem(
+                        name = name,
+                        mimeType = mime,
+                        localPath = dest.absolutePath,
+                        createdAt = System.currentTimeMillis()
+                    )
+                    val updated = profile.copy(mediaItems = listOf(newItem) + profile.mediaItems)
+                    withContext(Dispatchers.Main) {
+                        profile = updated
+                        onProfileUpdated(updated)
+                        Toast.makeText(context, "Media added to profile", Toast.LENGTH_SHORT).show()
+                    }
+                    DriveProfileStorage.syncPush(context, telegramClient, sharedChatId, updated)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(currentUserId, sharedChatId) {
+        isSyncing = true
+        val remote = DriveProfileStorage.syncPull(context, telegramClient, sharedChatId, currentUserId)
+        profile = remote.copy(username = currentUsername ?: remote.username)
+        onProfileUpdated(profile)
+        isSyncing = false
+    }
+
+    val visibleMedia = remember(profile.mediaItems, trashedDriveIds) { profile.visibleMedia(trashedDriveIds) }
+    val mainThree = remember(profile.mediaItems, trashedDriveIds) { profile.mainThreeMedia(trashedDriveIds) }
+    val displayName = profile.effectiveDisplayName(currentUsername ?: "Me")
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ProfileBg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Profile Header Card (Discord-style)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(ProfileCard)
+                .border(1.dp, ProfileBorder, RoundedCornerShape(22.dp))
+                .padding(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "My Profile",
+                    color = ProfileTextMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                IconButton(
+                    enabled = !isSyncing,
+                    onClick = {
+                        DriveHaptics.tap(view)
+                        scope.launch {
+                            isSyncing = true
+                            val r = DriveProfileStorage.syncPull(context, telegramClient, sharedChatId, currentUserId)
+                            profile = r.copy(username = currentUsername ?: r.username)
+                            onProfileUpdated(profile)
+                            isSyncing = false
+                        }
+                    },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    if (isSyncing) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = ProfileAccentWhite)
+                    } else {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Sync profile", tint = ProfileTextPrimary, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+            ProfileAvatarView(
+                userId = currentUserId,
+                name = displayName,
+                photoPath = profile.avatarPath,
+                customColorHex = profile.avatarColorHex,
+                size = 86.dp,
+                borderWidth = 2.dp,
+                borderColor = Color(0xFF3E3E4A),
+                modifier = Modifier.clickable {
+                    DriveHaptics.tap(view)
+                    avatarPicker.launch("image/*")
+                }
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = displayName,
+                color = ProfileTextPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!profile.username.isNullOrBlank()) {
+                Text(
+                    text = "@${profile.username}",
+                    color = ProfileTextMuted,
+                    fontSize = 13.sp
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = profile.bio.ifBlank { "No bio yet" },
+                color = if (profile.bio.isBlank()) ProfileTextMuted else ProfileTextPrimary.copy(alpha = 0.9f),
+                fontSize = 13.sp,
+                fontStyle = if (profile.bio.isBlank()) FontStyle.Italic else FontStyle.Normal
+            )
+
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { DriveHaptics.tap(view); showEditInfoDialog = true },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null, tint = ProfileTextPrimary, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Edit Profile", color = ProfileTextPrimary, fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = { DriveHaptics.tap(view); showColorDialog = true },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Rounded.Palette, contentDescription = null, tint = ProfileTextPrimary, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Color", color = ProfileTextPrimary, fontSize = 12.sp)
+                }
+            }
+
+            if (!profile.avatarPath.isNullOrBlank()) {
+                TextButton(
+                    onClick = { DriveHaptics.tap(view); showRemovePhotoConfirm = true }
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = ProfileDanger, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Remove Photo", color = ProfileDanger, fontSize = 12.sp)
+                }
+            }
+        }
+
+        // Main 3 Bio Media Section (like Main Albums in Gallery)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(ProfileCard)
+                .border(1.dp, ProfileBorder, RoundedCornerShape(22.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Profile Media (${visibleMedia.size})",
+                    color = ProfileTextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            DriveHaptics.tap(view)
+                            mediaPicker.launch(arrayOf("image/*", "video/*"))
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Add media", tint = ProfileTextPrimary)
+                    }
+                    IconButton(
+                        onClick = {
+                            DriveHaptics.tap(view)
+                            showAllMediaDialog = true
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(Icons.Rounded.ArrowForward, contentDescription = "See all media", tint = ProfileTextPrimary)
+                    }
+                }
+            }
+
+            if (mainThree.isEmpty()) {
+                Text(
+                    text = "No bio media yet. Tap + to add photos or videos.",
+                    color = ProfileTextMuted,
+                    fontSize = 12.sp,
+                    fontStyle = FontStyle.Italic
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    mainThree.forEach { item ->
+                        ProfileMediaThumbCard(
+                            item = item,
+                            modifier = Modifier.weight(1f),
+                            onClick = { previewMedia = item }
+                        )
+                    }
+                    repeat((3 - mainThree.size).coerceAtLeast(0)) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+
+    // Edit Nickname & Bio dialog
+    if (showEditInfoDialog) {
+        var nick by remember { mutableStateOf(profile.nickname) }
+        var bio by remember { mutableStateOf(profile.bio) }
+        AlertDialog(
+            onDismissRequest = { showEditInfoDialog = false },
+            containerColor = ProfileCard,
+            shape = RoundedCornerShape(22.dp),
+            title = { Text("Edit Profile", color = ProfileTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = nick,
+                        onValueChange = { if (it.length <= DriveUserProfile.MAX_NICKNAME_LENGTH) nick = it },
+                        label = { Text("Nickname (${nick.length}/${DriveUserProfile.MAX_NICKNAME_LENGTH})", color = ProfileTextMuted, fontSize = 12.sp) },
+                        singleLine = true,
+                        colors = profileDarkTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = bio,
+                        onValueChange = { if (it.length <= DriveUserProfile.MAX_BIO_LENGTH) bio = it },
+                        label = { Text("Bio (${bio.length}/${DriveUserProfile.MAX_BIO_LENGTH})", color = ProfileTextMuted, fontSize = 12.sp) },
+                        maxLines = 4,
+                        colors = profileDarkTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditInfoDialog = false }) { Text("Cancel", color = ProfileTextMuted) }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = ProfileAccentWhite, contentColor = ProfileBg),
+                    onClick = {
+                        val updated = profile.copy(nickname = nick.trim(), bio = bio.trim())
+                        profile = updated
+                        onProfileUpdated(updated)
+                        showEditInfoDialog = false
+                        scope.launch { DriveProfileStorage.syncPush(context, telegramClient, sharedChatId, updated) }
+                    }
+                ) { Text("Save") }
+            }
+        )
+    }
+
+    // Confirm Remove PP dialog
+    if (showRemovePhotoConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRemovePhotoConfirm = false },
+            containerColor = ProfileCard,
+            shape = RoundedCornerShape(22.dp),
+            title = { Text("Remove profile photo?", color = ProfileTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            text = { Text("Your avatar will return to your initial letter for everyone.", color = ProfileTextMuted, fontSize = 13.sp) },
+            dismissButton = {
+                TextButton(onClick = { showRemovePhotoConfirm = false }) { Text("Cancel", color = ProfileTextMuted) }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = ProfileDanger, contentColor = Color.White),
+                    onClick = {
+                        profile.avatarPath?.let { runCatching { File(it).delete() } }
+                        val updated = profile.copy(avatarPath = null)
+                        profile = updated
+                        onProfileUpdated(updated)
+                        showRemovePhotoConfirm = false
+                        scope.launch { DriveProfileStorage.syncPush(context, telegramClient, sharedChatId, updated) }
+                    }
+                ) { Text("Remove") }
+            }
+        )
+    }
+
+    if (showColorDialog) {
+        ProfileAvatarColorDialog(
+            userId = currentUserId,
+            displayName = displayName,
+            currentHex = profile.avatarColorHex,
+            onSaveHex = { newHex ->
+                val updated = profile.copy(avatarColorHex = newHex)
+                profile = updated
+                onProfileUpdated(updated)
+                showColorDialog = false
+                scope.launch { DriveProfileStorage.syncPush(context, telegramClient, sharedChatId, updated) }
+            },
+            onDismiss = { showColorDialog = false }
+        )
+    }
+
+    cropSourceUri?.let { uri ->
+        ProfileAvatarCropDialog(
+            imageUri = uri,
+            userId = currentUserId,
+            onCropped = { savedPath ->
+                val updated = profile.copy(avatarPath = savedPath)
+                profile = updated
+                onProfileUpdated(updated)
+                cropSourceUri = null
+                scope.launch { DriveProfileStorage.syncPush(context, telegramClient, sharedChatId, updated) }
+            },
+            onDismiss = { cropSourceUri = null }
+        )
+    }
+
+    if (showAllMediaDialog) {
+        ProfileAllMediaDialog(
+            title = "$displayName's Media",
+            items = visibleMedia,
+            canManage = true,
+            onPreview = { previewMedia = it },
+            onTogglePin = { item ->
+                val curPinned = profile.mediaItems.count { it.isPinned }
+                if (!item.isPinned && curPinned >= DriveUserProfile.MAX_PINNED_PROFILE_MEDIA) {
+                    Toast.makeText(context, "Max 3 pinned media. Unpin one first.", Toast.LENGTH_SHORT).show()
+                } else {
+                    val updated = profile.copy(
+                        mediaItems = profile.mediaItems.map {
+                            if (it.id == item.id) it.copy(isPinned = !it.isPinned) else it
+                        }
+                    )
+                    profile = updated
+                    onProfileUpdated(updated)
+                    scope.launch { DriveProfileStorage.syncPush(context, telegramClient, sharedChatId, updated) }
+                }
+            },
+            onEditCaption = { captionTarget = it },
+            onDelete = { item ->
+                item.localPath?.let { runCatching { File(it).delete() } }
+                val updated = profile.copy(mediaItems = profile.mediaItems.filterNot { it.id == item.id })
+                profile = updated
+                onProfileUpdated(updated)
+                scope.launch { DriveProfileStorage.syncPush(context, telegramClient, sharedChatId, updated) }
+            },
+            onDismiss = { showAllMediaDialog = false }
+        )
+    }
+
+    captionTarget?.let { item ->
+        var cap by remember { mutableStateOf(item.caption) }
+        AlertDialog(
+            onDismissRequest = { captionTarget = null },
+            containerColor = ProfileCard,
+            title = { Text("Media Caption", color = ProfileTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+                OutlinedTextField(
+                    value = cap,
+                    onValueChange = { if (it.length <= DriveUserProfile.MAX_MEDIA_CAPTION_LENGTH) cap = it },
+                    label = { Text("${cap.length}/${DriveUserProfile.MAX_MEDIA_CAPTION_LENGTH}", color = ProfileTextMuted, fontSize = 11.sp) },
+                    maxLines = 3,
+                    colors = profileDarkTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { captionTarget = null }) { Text("Cancel", color = ProfileTextMuted) }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = ProfileAccentWhite, contentColor = ProfileBg),
+                    onClick = {
+                        val updated = profile.copy(
+                            mediaItems = profile.mediaItems.map {
+                                if (it.id == item.id) it.copy(caption = cap.trim()) else it
+                            }
+                        )
+                        profile = updated
+                        onProfileUpdated(updated)
+                        captionTarget = null
+                        scope.launch { DriveProfileStorage.syncPush(context, telegramClient, sharedChatId, updated) }
+                    }
+                ) { Text("Save") }
+            }
+        )
+    }
+
+    previewMedia?.let { item ->
+        ProfileMediaPreviewDialog(item = item, onDismiss = { previewMedia = null })
+    }
+}
+
+@Composable
+fun DriveUserProfileCardDialog(
+    userId: Long,
+    fallbackName: String,
+    fallbackUsername: String?,
+    fallbackPhotoPath: String?,
+    sharedChatId: Long?,
+    telegramClient: TelegramClient?,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var profile by remember(userId) {
+        mutableStateOf(
+            DriveProfileStorage.loadLocal(context, userId).let { p ->
+                if (p.avatarPath == null && fallbackPhotoPath != null) p.copy(avatarPath = fallbackPhotoPath) else p
+            }
+        )
+    }
+    var showAllMedia by remember { mutableStateOf(false) }
+    var previewMedia by remember { mutableStateOf<DriveProfileMediaItem?>(null) }
+
+    LaunchedEffect(userId, sharedChatId) {
+        val remote = DriveProfileStorage.syncPull(context, telegramClient, sharedChatId, userId)
+        profile = remote.copy(
+            username = remote.username ?: fallbackUsername,
+            avatarPath = remote.avatarPath ?: fallbackPhotoPath
+        )
+    }
+
+    val displayName = profile.effectiveDisplayName(fallbackName)
+    val mainThree = remember(profile.mediaItems) { profile.mainThreeMedia() }
+    val allVisible = remember(profile.mediaItems) { profile.visibleMedia() }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(0.9f)
+                .clip(RoundedCornerShape(24.dp))
+                .background(ProfileCard)
+                .border(1.dp, ProfileBorder, RoundedCornerShape(24.dp))
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = ProfileTextMuted)
+                }
+            }
+            ProfileAvatarView(
+                userId = userId,
+                name = displayName,
+                photoPath = profile.avatarPath,
+                customColorHex = profile.avatarColorHex,
+                size = 76.dp,
+                borderWidth = 2.dp,
+                borderColor = Color(0xFF3E3E4A)
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(displayName, color = ProfileTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            if (!profile.username.isNullOrBlank()) {
+                Text("@${profile.username}", color = ProfileTextMuted, fontSize = 12.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = profile.bio.ifBlank { "No bio yet" },
+                color = if (profile.bio.isBlank()) ProfileTextMuted else ProfileTextPrimary.copy(alpha = 0.9f),
+                fontSize = 13.sp,
+                fontStyle = if (profile.bio.isBlank()) FontStyle.Italic else FontStyle.Normal
+            )
+
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Media (${allVisible.size})", color = ProfileTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                if (allVisible.isNotEmpty()) {
+                    IconButton(onClick = { showAllMedia = true }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.ArrowForward, contentDescription = "See all media", tint = ProfileTextPrimary, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            if (mainThree.isEmpty()) {
+                Text("No media yet", color = ProfileTextMuted, fontSize = 12.sp, fontStyle = FontStyle.Italic)
+            } else {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    mainThree.forEach { item ->
+                        ProfileMediaThumbCard(
+                            item = item,
+                            modifier = Modifier.weight(1f),
+                            onClick = { previewMedia = item }
+                        )
+                    }
+                    repeat((3 - mainThree.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = ProfileSurface, contentColor = ProfileTextPrimary),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Close") }
+        }
+    }
+
+    if (showAllMedia) {
+        ProfileAllMediaDialog(
+            title = "$displayName's Media",
+            items = allVisible,
+            canManage = false,
+            onPreview = { previewMedia = it },
+            onTogglePin = {},
+            onEditCaption = {},
+            onDelete = {},
+            onDismiss = { showAllMedia = false }
+        )
+    }
+
+    previewMedia?.let { ProfileMediaPreviewDialog(item = it, onDismiss = { previewMedia = null }) }
+}
+
+@Composable
+private fun ProfileMediaThumbCard(
+    item: DriveProfileMediaItem,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val bmp = remember(item.localPath) {
+        if (!item.isVideo && !item.localPath.isNullOrBlank() && File(item.localPath).exists()) {
+            runCatching { BitmapFactory.decodeFile(item.localPath) }.getOrNull()
+        } else null
+    }
+    Box(
+        modifier = modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(12.dp))
+            .background(ProfileSurface)
+            .border(1.dp, ProfileBorder, RoundedCornerShape(12.dp))
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = item.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Icon(
+                if (item.isVideo) Icons.Rounded.PlayArrow else Icons.Rounded.Add,
+                contentDescription = null,
+                tint = ProfileTextPrimary,
+                modifier = Modifier.size(26.dp)
+            )
+        }
+        if (item.isPinned) {
+            Icon(
+                Icons.Rounded.PushPin,
+                contentDescription = "Pinned",
+                tint = Color.White,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(5.dp)
+                    .size(14.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileAllMediaDialog(
+    title: String,
+    items: List<DriveProfileMediaItem>,
+    canManage: Boolean,
+    onPreview: (DriveProfileMediaItem) -> Unit,
+    onTogglePin: (DriveProfileMediaItem) -> Unit,
+    onEditCaption: (DriveProfileMediaItem) -> Unit,
+    onDelete: (DriveProfileMediaItem) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(modifier = Modifier.fillMaxSize().background(ProfileBg)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ProfileCard)
+                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = ProfileTextPrimary)
+                }
+                Text(title, color = ProfileTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
+            if (items.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("No media yet", color = ProfileTextMuted, fontSize = 13.sp)
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    contentPadding = PaddingValues(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(items, key = { it.id }) { item ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            ProfileMediaThumbCard(item = item, onClick = { onPreview(item) })
+                            if (canManage) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceEvenly
+                                ) {
+                                    IconButton(onClick = { onTogglePin(item) }, modifier = Modifier.size(26.dp)) {
+                                        Icon(
+                                            Icons.Rounded.PushPin,
+                                            contentDescription = "Pin",
+                                            tint = if (item.isPinned) ProfileAccentWhite else ProfileTextMuted,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                    IconButton(onClick = { onEditCaption(item) }, modifier = Modifier.size(26.dp)) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = "Caption", tint = ProfileTextMuted, modifier = Modifier.size(15.dp))
+                                    }
+                                    IconButton(onClick = { onDelete(item) }, modifier = Modifier.size(26.dp)) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = ProfileDanger, modifier = Modifier.size(15.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileMediaPreviewDialog(
+    item: DriveProfileMediaItem,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            if (item.isVideo && !item.localPath.isNullOrBlank() && File(item.localPath).exists()) {
+                AndroidView(
+                    factory = { ctx ->
+                        VideoView(ctx).apply {
+                            setVideoURI(Uri.fromFile(File(item.localPath)))
+                            setOnPreparedListener { mp -> mp.isLooping = true; start() }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().align(Alignment.Center)
+                )
+            } else if (!item.localPath.isNullOrBlank() && File(item.localPath).exists()) {
+                val bmp = remember(item.localPath) { BitmapFactory.decodeFile(item.localPath) }
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = item.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else {
+                Text("Preview unavailable", color = Color.White, modifier = Modifier.align(Alignment.Center))
+            }
+
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
+            }
+            if (item.caption.isNotBlank()) {
+                Surface(
+                    color = Color(0xAA09090B),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(20.dp)
+                ) {
+                    Text(
+                        text = item.caption,
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun queryMediaFileName(context: Context, uri: Uri): String {
+    var result = "media_${System.currentTimeMillis()}"
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) result = c.getString(idx) ?: result
+            }
+        }
+    }
+    return result
+}
