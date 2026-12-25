@@ -1284,7 +1284,7 @@ fun DriveScreen(
                             ) {
                                 Text(
                                     text = (if (activeTransferCount > 0) activeTransferCount else failedTransfers.size).coerceAtMost(9).toString(),
-                                    color = Color.White,
+                                    color = if (failedTransfers.isNotEmpty() && activeTransferCount == 0) Color.White else Color.Black,
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -1628,7 +1628,7 @@ fun DriveScreen(
                         ) {
                             Text(
                                 text = filter.label,
-                                color = if (selected) Color.White else DarkTextSecondary,
+                                color = if (selected) Color.Black else DarkTextSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                             )
@@ -1647,7 +1647,7 @@ fun DriveScreen(
                         },
                         shape = RoundedCornerShape(18.dp),
                         containerColor = DarkAccent,
-                        contentColor = Color.White,
+                        contentColor = Color.Black,
                         modifier = Modifier.size(56.dp)
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = "Add", modifier = Modifier.size(26.dp))
@@ -2208,7 +2208,7 @@ fun DriveScreen(
                 Button(
                     onClick = { showTransfersDialog = false },
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White)
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
                 ) { Text("Close") }
             },
             dismissButton = if (completedTransfers.isNotEmpty()) {
@@ -2366,7 +2366,7 @@ fun DriveScreen(
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White)
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
                 ) {
                     Text("Create")
                 }
@@ -2444,7 +2444,7 @@ fun DriveScreen(
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White)
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
                 ) { Text("Save") }
             },
             dismissButton = {
@@ -3086,7 +3086,7 @@ fun DriveScreen(
                 Button(
                     onClick = { showStorageInfoDialog = false },
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White)
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
                 ) { Text("OK") }
             }
         )
@@ -3151,7 +3151,7 @@ fun DriveScreen(
                 Button(
                     onClick = { showDriveSettingsDialog = false },
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White)
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
                 ) { Text("Done") }
             }
         )
@@ -3280,7 +3280,7 @@ fun DriveScreen(
                             }
                         },
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White),
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (isWorking) {
@@ -3297,7 +3297,7 @@ fun DriveScreen(
                 Button(
                     onClick = { shareTarget = null },
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White)
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
                 ) { Text("Done") }
             }
         )
@@ -3362,7 +3362,7 @@ fun DriveScreen(
                             coverPickerLauncher.launch("image/*")
                         },
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White),
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -3554,7 +3554,7 @@ fun DriveScreen(
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.White)
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
                 ) {
                     Text(if (savingCover) "Saving..." else "Save Cover")
                 }
@@ -4041,7 +4041,7 @@ private fun DriveGridCard(
                         Icon(
                             imageVector = Icons.Rounded.PushPin,
                             contentDescription = "Pinned",
-                            tint = Color.White,
+                            tint = Color.Black,
                             modifier = Modifier.size(13.dp)
                         )
                     }
