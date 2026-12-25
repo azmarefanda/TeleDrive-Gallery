@@ -1401,11 +1401,226 @@ class ViewerActivity : Activity() {
         heart?.setImageResource(if (isFavorite) R.drawable.ic_g_heart_fill else R.drawable.ic_g_heart)
     }
 
+    private fun makeRoundedBg(hex: String, radiusDp: Int = 14): android.graphics.drawable.GradientDrawable =
+        android.graphics.drawable.GradientDrawable().apply {
+            setColor(android.graphics.Color.parseColor(hex))
+            cornerRadius = dp(radiusDp).toFloat()
+        }
+
     private fun confirmTrash() {
-        AlertDialog.Builder(this).setTitle("Move to Recently deleted?")
-            .setMessage("This item will be kept in Recently deleted for 30 days before permanent deletion.")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Delete") { _, _ -> trash() }.show()
+        val c = cloud
+        val cloudLocalFile = c?.localPath?.let { java.io.File(it) }?.takeIf { it.isFile }
+        val hasLocal = (local != null) || (cloudLocalFile != null)
+        val hasCloud = c != null
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = dp(22)
+            setPadding(pad, pad, pad, dp(16))
+            background = makeRoundedBg("#1C1C1E", 24)
+        }
+        root.addView(TextView(this).apply {
+            text = "Delete media"
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        root.addView(TextView(this).apply {
+            text = "Choose where to remove this item:"
+            setTextColor(Color.parseColor("#9A9AA3"))
+            textSize = 13f
+            setPadding(0, dp(4), 0, dp(14))
+        })
+
+        var chooserDlg: AlertDialog? = null
+
+        fun addOptionRow(title: String, subtitle: String?, textColorHex: String, bgHex: String, onClick: () -> Unit) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(13), dp(16), dp(13))
+                background = makeRoundedBg(bgHex, 14)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+                setOnClickListener {
+                    DriveHaptics.tap(this)
+                    chooserDlg?.dismiss()
+                    onClick()
+                }
+            }
+            row.addView(TextView(this).apply {
+                text = title
+                setTextColor(Color.parseColor(textColorHex))
+                textSize = 14f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            })
+            if (!subtitle.isNullOrBlank()) {
+                row.addView(TextView(this).apply {
+                    text = subtitle
+                    setTextColor(Color.parseColor("#8E8E98"))
+                    textSize = 11.5f
+                    setPadding(0, dp(2), 0, 0)
+                })
+            }
+            root.addView(row)
+        }
+
+        if (hasLocal) {
+            addOptionRow(
+                title = "Delete from device only",
+                subtitle = if (hasCloud) "Cloud copy stays safe in TeleDrive" else "Moves item to Recently deleted",
+                textColorHex = "#FFFFFF",
+                bgHex = "#2C2C2E"
+            ) {
+                showDeleteScopeConfirm("from device only") {
+                    if (c == null) {
+                        trash()
+                    } else {
+                        cloudLocalFile?.let { runCatching { it.delete() } }
+                        local?.let { uri ->
+                            runCatching {
+                                if (Build.VERSION.SDK_INT >= 30) {
+                                    val req = MediaStore.createTrashRequest(contentResolver, listOf(uri), true)
+                                    startIntentSenderForResult(req.intentSender, 2, null, 0, 0, 0)
+                                } else {
+                                    contentResolver.delete(uri, null, null)
+                                }
+                            }
+                        }
+                        toast("Deleted local copy")
+                        finish()
+                    }
+                }
+            }
+        }
+
+        if (hasCloud) {
+            addOptionRow(
+                title = "Delete from cloud only",
+                subtitle = if (hasLocal) "Local copy stays and won't auto-backup again" else "Moves cloud item to Recently deleted",
+                textColorHex = "#FFFFFF",
+                bgHex = "#2C2C2E"
+            ) {
+                showDeleteScopeConfirm("from cloud only") {
+                    if (c != null) {
+                        val prefs = getSharedPreferences("teledrive_gallery_prefs", Context.MODE_PRIVATE)
+                        val skip = prefs.getStringSet("skip_backup_local_keys", emptySet())?.toMutableSet() ?: mutableSetOf()
+                        cloudLocalFile?.absolutePath?.let { skip.add(it) }
+                        local?.toString()?.let { skip.add(it) }
+                        prefs.edit().putStringSet("skip_backup_local_keys", skip).apply()
+                        addToRecentlyDeleted(this, c.id, c.name, c.sizeBytes, video, null)
+                        toast("Deleted from cloud only")
+                        finish()
+                    }
+                }
+            }
+        }
+
+        if (hasLocal && hasCloud) {
+            addOptionRow(
+                title = "Delete from both (device & cloud)",
+                subtitle = "Removes local copy and moves cloud item to Recently deleted",
+                textColorHex = "#FF453A",
+                bgHex = "#332022"
+            ) {
+                showDeleteScopeConfirm("from both device and cloud") {
+                    cloudLocalFile?.let { runCatching { it.delete() } }
+                    if (c != null) {
+                        addToRecentlyDeleted(this, c.id, c.name, c.sizeBytes, video, null)
+                    }
+                    local?.let { uri ->
+                        runCatching {
+                            if (Build.VERSION.SDK_INT >= 30) {
+                                val req = MediaStore.createTrashRequest(contentResolver, listOf(uri), true)
+                                startIntentSenderForResult(req.intentSender, 2, null, 0, 0, 0)
+                            } else {
+                                contentResolver.delete(uri, null, null)
+                            }
+                        }
+                    }
+                    toast("Deleted from device and cloud")
+                    finish()
+                }
+            }
+        }
+
+        val cancelBtn = TextView(this).apply {
+            text = "Cancel"
+            setTextColor(Color.parseColor("#E5E5EA"))
+            textSize = 14f
+            gravity = android.view.Gravity.END
+            setPadding(dp(12), dp(8), dp(8), dp(4))
+            setOnClickListener {
+                DriveHaptics.tap(this)
+                chooserDlg?.dismiss()
+            }
+        }
+        root.addView(cancelBtn)
+
+        chooserDlg = AlertDialog.Builder(this).setView(root).create()
+        chooserDlg.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        chooserDlg.show()
+    }
+
+    private fun showDeleteScopeConfirm(scopeText: String, onConfirm: () -> Unit) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = dp(22)
+            setPadding(pad, pad, pad, dp(16))
+            background = makeRoundedBg("#1C1C1E", 24)
+        }
+        box.addView(TextView(this).apply {
+            text = "Confirm delete"
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        box.addView(TextView(this).apply {
+            text = "Delete this item $scopeText?" +
+                if (scopeText.contains("cloud only")) " Local copy will be skipped by auto-backup." else ""
+            setTextColor(Color.parseColor("#B0B0B8"))
+            textSize = 13.5f
+            setPadding(0, dp(8), 0, dp(18))
+        })
+
+        var confirmDlg: AlertDialog? = null
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.END
+        }
+        btnRow.addView(TextView(this).apply {
+            text = "Cancel"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setOnClickListener {
+                DriveHaptics.tap(this)
+                confirmDlg?.dismiss()
+            }
+        })
+        btnRow.addView(TextView(this).apply {
+            text = "Delete"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            background = makeRoundedBg("#FF453A", 12)
+            setPadding(dp(20), dp(10), dp(20), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(8) }
+            setOnClickListener {
+                DriveHaptics.deleteWarning(this@ViewerActivity)
+                confirmDlg?.dismiss()
+                onConfirm()
+            }
+        })
+        box.addView(btnRow)
+
+        confirmDlg = AlertDialog.Builder(this).setView(box).create()
+        confirmDlg.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        confirmDlg.show()
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
