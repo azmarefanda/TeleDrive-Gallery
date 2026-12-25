@@ -2565,8 +2565,8 @@ fun DriveScreen(
                     }
                     SharedMemberInfo(
                         userId = uid,
-                        firstName = display,
                         username = null,
+                        displayName = display,
                         isCreator = isOwner,
                         isAdmin = isOwner || latestFolder.memberRoles[uid] == "ADMIN"
                     )
