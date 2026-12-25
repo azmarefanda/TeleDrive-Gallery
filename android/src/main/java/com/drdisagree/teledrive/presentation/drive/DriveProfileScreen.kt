@@ -57,6 +57,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -111,6 +112,21 @@ private val ProfileTextPrimary = Color(0xFFF5F5F7)
 private val ProfileTextMuted = Color(0xFF8E8E98)
 private val ProfileAccentWhite = Color(0xFFFFFFFF)
 private val ProfileDanger = Color(0xFFFF453A)
+
+@Composable
+private fun profileDarkTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = ProfileTextPrimary,
+    unfocusedTextColor = ProfileTextPrimary,
+    cursorColor = ProfileAccentWhite,
+    focusedBorderColor = ProfileAccentWhite,
+    unfocusedBorderColor = ProfileBorder,
+    focusedLabelColor = ProfileTextPrimary,
+    unfocusedLabelColor = ProfileTextMuted,
+    focusedPlaceholderColor = ProfileTextMuted,
+    unfocusedPlaceholderColor = ProfileTextMuted,
+    focusedContainerColor = ProfileSurface,
+    unfocusedContainerColor = ProfileSurface
+)
 
 val ElegantAvatarPalette = listOf(
     "#26262E", "#3B3B46", "#52525E", "#D4D4DC",
@@ -434,6 +450,7 @@ fun ProfileAvatarColorDialog(
                     },
                     label = { Text("HEX Code (e.g. #3D5A80)", color = ProfileTextMuted, fontSize = 12.sp) },
                     singleLine = true,
+                    colors = profileDarkTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -875,6 +892,7 @@ fun DriveProfileTabContent(
                         onValueChange = { if (it.length <= DriveUserProfile.MAX_NICKNAME_LENGTH) nick = it },
                         label = { Text("Nickname (${nick.length}/${DriveUserProfile.MAX_NICKNAME_LENGTH})", color = ProfileTextMuted, fontSize = 12.sp) },
                         singleLine = true,
+                        colors = profileDarkTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
@@ -882,6 +900,7 @@ fun DriveProfileTabContent(
                         onValueChange = { if (it.length <= DriveUserProfile.MAX_BIO_LENGTH) bio = it },
                         label = { Text("Bio (${bio.length}/${DriveUserProfile.MAX_BIO_LENGTH})", color = ProfileTextMuted, fontSize = 12.sp) },
                         maxLines = 4,
+                        colors = profileDarkTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1007,6 +1026,7 @@ fun DriveProfileTabContent(
                     onValueChange = { if (it.length <= DriveUserProfile.MAX_MEDIA_CAPTION_LENGTH) cap = it },
                     label = { Text("${cap.length}/${DriveUserProfile.MAX_MEDIA_CAPTION_LENGTH}", color = ProfileTextMuted, fontSize = 11.sp) },
                     maxLines = 3,
+                    colors = profileDarkTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
             },

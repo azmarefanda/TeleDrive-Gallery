@@ -513,6 +513,98 @@ class GalleryActivity : ComponentActivity() {
     }
 
     private fun deliver(chosen: List<Pick>) {
+        if (chosen.isEmpty()) return
+        val needDownload = chosen.any { p ->
+            val f = p.cloud
+            f != null && f.localPath?.let { File(it).isFile } != true
+        }
+        if (!needDownload) {
+            finishDeliver(chosen)
+            return
+        }
+        var cancelled = false
+        val rootLayout = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            val pad = (22 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad, pad, pad)
+            setBackgroundColor(android.graphics.Color.parseColor("#141418"))
+        }
+        val titleView = android.widget.TextView(this).apply {
+            text = "Preparing media..."
+            setTextColor(android.graphics.Color.WHITE)
+            textSize = 16f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        }
+        val subView = android.widget.TextView(this).apply {
+            text = "0 / ${chosen.size}"
+            setTextColor(android.graphics.Color.parseColor("#9A9AA3"))
+            textSize = 13f
+            setPadding(0, (6 * resources.displayMetrics.density).toInt(), 0, (14 * resources.displayMetrics.density).toInt())
+        }
+        val progressBar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = chosen.size.coerceAtLeast(1)
+            progress = 0
+            progressTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.parseColor("#2C2C34"))
+        }
+        val cancelBtn = android.widget.TextView(this).apply {
+            text = "Cancel"
+            setTextColor(android.graphics.Color.parseColor("#FF453A"))
+            textSize = 14f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            gravity = android.view.Gravity.END
+            setPadding(0, (18 * resources.displayMetrics.density).toInt(), 0, 0)
+        }
+        rootLayout.addView(titleView)
+        rootLayout.addView(subView)
+        rootLayout.addView(progressBar)
+        rootLayout.addView(cancelBtn)
+
+        val dlg = android.app.AlertDialog.Builder(this)
+            .setView(rootLayout)
+            .setCancelable(false)
+            .create()
+
+        cancelBtn.setOnClickListener {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Cancel preparing media?")
+                .setMessage("Are you sure you want to stop preparing the selected files?")
+                .setNegativeButton("Continue", null)
+                .setPositiveButton("Yes, cancel") { _, _ ->
+                    cancelled = true
+                    runCatching { dlg.dismiss() }
+                }
+                .show()
+        }
+        dlg.show()
+
+        lifecycleScope.launch {
+            var done = 0
+            for (p in chosen) {
+                if (cancelled) return@launch
+                val f = p.cloud
+                if (f != null && f.localPath?.let { File(it).isFile } != true) {
+                    runCatching {
+                        transfers.enqueueDownload(f.id)
+                        withTimeoutOrNull(180_000) {
+                            files.observeFile(f.id)
+                                .mapNotNull { df -> df?.localPath?.takeIf { File(it).isFile } }
+                                .first()
+                        }
+                    }
+                }
+                done++
+                progressBar.progress = done
+                subView.text = "$done / ${chosen.size}"
+            }
+            if (!cancelled) {
+                runCatching { dlg.dismiss() }
+                finishDeliver(chosen)
+            }
+        }
+    }
+
+    private fun finishDeliver(chosen: List<Pick>) {
         val uris = chosen.map { pick ->
             pick.cloud?.let { DocumentsContract.buildDocumentUri("$packageName.cloudocs", "f:${it.id}") } ?: pick.uri
         }

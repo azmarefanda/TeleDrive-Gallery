@@ -52,6 +52,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -108,6 +109,21 @@ private val ChatTextPrimary = Color(0xFFF5F5F7)
 private val ChatTextMuted = Color(0xFF8E8E98)
 private val ChatAccentWhite = Color(0xFFFFFFFF)
 private val ChatDanger = Color(0xFFFF453A)
+
+@Composable
+private fun chatDarkTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = ChatTextPrimary,
+    unfocusedTextColor = ChatTextPrimary,
+    cursorColor = ChatAccentWhite,
+    focusedBorderColor = ChatAccentWhite,
+    unfocusedBorderColor = ChatBorder,
+    focusedLabelColor = ChatTextPrimary,
+    unfocusedLabelColor = ChatTextMuted,
+    focusedPlaceholderColor = ChatTextMuted,
+    unfocusedPlaceholderColor = ChatTextMuted,
+    focusedContainerColor = ChatSurface,
+    unfocusedContainerColor = ChatSurface
+)
 
 private val QuickReactionEmojis = listOf("👍", "❤️", "😂", "😮", "😢", "🔥")
 
@@ -1200,6 +1216,7 @@ fun DriveChatDialog(
                     onValueChange = { if (it.length <= 4) customEmoji = it },
                     placeholder = { Text("Type any emoji", color = ChatTextMuted) },
                     singleLine = true,
+                    colors = chatDarkTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
             },
