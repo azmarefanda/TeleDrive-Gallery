@@ -842,13 +842,51 @@ class ViewerActivity : Activity() {
         }
 
         var draggingAudio = false
+        audioSeek.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+            }
+            false
+        }
         audioSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, value: Int, user: Boolean) {
-                if (user) videoView.seekTo(value)
+                if (user) {
+                    curTime.text = time(value)
+                }
             }
-            override fun onStartTrackingTouch(bar: SeekBar) { draggingAudio = true }
-            override fun onStopTrackingTouch(bar: SeekBar) { draggingAudio = false }
+            override fun onStartTrackingTouch(bar: SeekBar) {
+                draggingAudio = true
+                bar.parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            override fun onStopTrackingTouch(bar: SeekBar) {
+                draggingAudio = false
+                bar.parent?.requestDisallowInterceptTouchEvent(false)
+                videoView.seekTo(bar.progress)
+            }
         })
+
+        // Tactile scale-press animation for audio player control buttons
+        fun attachPressAnim(btn: View) {
+            btn.setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        v.animate().scaleX(0.88f).scaleY(0.88f).setDuration(80).start()
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.animate().scaleX(1.0f).scaleY(1.0f).setDuration(120)
+                            .setInterpolator(OvershootInterpolator(1.6f)).start()
+                    }
+                }
+                false
+            }
+        }
+        listOf<View>(prevBtn, rwBtn, mainPlayBtn, ffBtn, nextBtn, loopBtn, autoBtn, speedBtn, muteBtnAudio)
+            .forEach { attachPressAnim(it) }
 
         videoView.setOnPreparedListener { mp ->
             activePlayer = mp

@@ -414,6 +414,17 @@ fun DriveChatDialog(
 
     var messages by remember(roomKey) { mutableStateOf(DriveChatStorage.loadLocal(context, roomKey)) }
     var membersMap by remember(sharedChatId) { mutableStateOf<Map<Long, SharedMemberInfo>>(emptyMap()) }
+    var profilesMap by remember(sharedChatId) { mutableStateOf<Map<Long, DriveUserProfile>>(emptyMap()) }
+
+    fun resolveSenderName(senderId: Long, storedName: String): String {
+        val profNick = profilesMap[senderId]?.nickname?.trim().orEmpty()
+        if (profNick.isNotBlank()) return profNick
+        val memberDisplay = membersMap[senderId]?.displayName?.trim().orEmpty()
+        if (memberDisplay.isNotBlank()) return memberDisplay
+        val cleanStored = storedName.trim()
+        if (cleanStored.isNotBlank() && cleanStored != "Me") return cleanStored
+        return "Member"
+    }
     var inputText by remember { mutableStateOf("") }
     var replyTarget by remember { mutableStateOf<DriveChatMessage?>(null) }
     var editingTarget by remember { mutableStateOf<DriveChatMessage?>(null) }
@@ -449,6 +460,17 @@ fun DriveChatDialog(
             }
         }
         messages = DriveChatStorage.syncPull(context, telegramClient, sharedChatId, target)
+        val initialSenderIds = (messages.map { it.senderId } + currentUserId).filter { it != 0L }.distinct()
+        if (initialSenderIds.isNotEmpty()) {
+            val localLoaded = initialSenderIds.associateWith { DriveProfileStorage.loadLocal(context, it) }
+            profilesMap = profilesMap + localLoaded
+            initialSenderIds.forEach { uid ->
+                runCatching {
+                    val pulled = DriveProfileStorage.syncPull(context, telegramClient, sharedChatId, uid)
+                    profilesMap = profilesMap + (uid to pulled)
+                }
+            }
+        }
         isSyncing = false
         if (messages.isNotEmpty()) {
             listState.scrollToItem(messages.lastIndex)
@@ -468,7 +490,7 @@ fun DriveChatDialog(
             val newMsg = DriveChatMessage(
                 roomId = roomKey,
                 senderId = currentUserId,
-                senderName = currentUserName.ifBlank { "Me" },
+                senderName = resolveSenderName(currentUserId, currentUserName),
                 text = trimmed,
                 timestamp = System.currentTimeMillis(),
                 replyToId = replyTarget?.id,
@@ -646,7 +668,7 @@ fun DriveChatDialog(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "${currentPin.senderName}: ",
+                        text = "${resolveSenderName(currentPin.senderId, currentPin.senderName)}: ",
                         color = ChatTextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -779,20 +801,23 @@ fun DriveChatDialog(
 
                                 Row(verticalAlignment = Alignment.Top) {
                                     if (!grouped) {
-                                        // Circular Profile Photo (PP bulat)
-                                        val localProf = remember(msg.senderId) { DriveProfileStorage.loadLocal(context, msg.senderId) }
+                                        // Circular Profile Photo (PP bulat) with auto-synced profile & avatar
+                                        val syncedProf = profilesMap[msg.senderId]
+                                            ?: remember(msg.senderId) { DriveProfileStorage.loadLocal(context, msg.senderId) }
+                                        val resolvedName = resolveSenderName(msg.senderId, msg.senderName)
+                                        val resolvedPhoto = syncedProf.avatarPath?.takeIf { File(it).isFile } ?: avatarPath
                                         ProfileAvatarView(
                                             userId = msg.senderId,
-                                            name = localProf.effectiveDisplayName(msg.senderName),
-                                            photoPath = localProf.avatarPath ?: avatarPath,
-                                            customColorHex = localProf.avatarColorHex,
+                                            name = resolvedName,
+                                            photoPath = resolvedPhoto,
+                                            customColorHex = syncedProf.avatarColorHex,
                                             size = 38.dp,
                                             modifier = Modifier.clickable {
                                                 DriveHaptics.tap(view)
                                                 profileCardTarget = Triple(
                                                     msg.senderId,
-                                                    msg.senderName,
-                                                    memberInfo?.username to avatarPath
+                                                    resolvedName,
+                                                    memberInfo?.username to resolvedPhoto
                                                 )
                                             }
                                         )
@@ -804,7 +829,7 @@ fun DriveChatDialog(
                                         if (!grouped) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
-                                                    text = msg.senderName,
+                                                    text = resolveSenderName(msg.senderId, msg.senderName),
                                                     color = ChatTextPrimary,
                                                     fontSize = 14.sp,
                                                     fontWeight = FontWeight.SemiBold
@@ -1106,7 +1131,7 @@ fun DriveChatDialog(
             titleContentColor = ChatTextPrimary,
             textContentColor = ChatTextPrimary,
             shape = RoundedCornerShape(22.dp),
-            title = { Text(msg.senderName, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) },
+            title = { Text(resolveSenderName(msg.senderId, msg.senderName), fontSize = 15.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Quick emoji reaction bar + '+' button
@@ -1259,7 +1284,7 @@ fun DriveChatDialog(
                                     }
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
-                                    Text(pm.senderName, color = ChatTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(resolveSenderName(pm.senderId, pm.senderName), color = ChatTextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     Spacer(Modifier.height(2.dp))
                                     Text(pm.text, color = ChatTextMuted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }

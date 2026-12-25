@@ -2391,7 +2391,7 @@ fun DriveScreen(
             sharedChatId = chId,
             telegramClient = telegramClient,
             currentUserId = currentUserId,
-            currentUserName = "Me",
+            currentUserName = myDriveProfile.nickname.ifBlank { "Member" },
             isAdminOrOwner = isAdminForChat,
             onUpdateChatMode = { newMode ->
                 val updated = entries.map {
