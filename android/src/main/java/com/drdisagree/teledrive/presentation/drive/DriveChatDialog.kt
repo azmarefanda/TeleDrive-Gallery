@@ -1,11 +1,21 @@
 package com.drdisagree.teledrive.presentation.drive
 
 import android.content.Context
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import android.widget.Toast
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -15,6 +25,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,10 +37,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -39,10 +54,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.EmojiEmotions
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Reply
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
@@ -57,6 +77,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,9 +89,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -79,7 +105,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -315,37 +343,343 @@ object DriveChatStorage {
         return out.sortedBy { it.timestamp }
     }
 
+    fun roomTag(target: DriveEntry): String = "#tdc_${roomKey(target).take(16)}"
+
+    data class CloudPageResult(
+        val messages: List<DriveChatMessage>,
+        val oldestMessageId: Long,
+        val hasMore: Boolean
+    )
+
+    private fun cleanMetaValue(raw: String): String =
+        raw.replace("
+", " ").replace("
+", " ").trim()
+
+    fun formatForTelegram(
+        target: DriveEntry,
+        msg: DriveChatMessage,
+        role: String = "MEMBER"
+    ): String {
+        val tag = roomTag(target)
+        val replyLine = if (msg.replyToId != null) msg.replyToId else "none"
+        val replyPreview = if (!msg.replyToSender.isNullOrBlank() && !msg.replyToText.isNullOrBlank()) {
+            "${cleanMetaValue(msg.replyToSender)} — "${cleanMetaValue(msg.replyToText).take(60)}""
+        } else "none"
+        return buildString {
+            appendLine("Ver: 2")
+            appendLine("Type: CHAT")
+            appendLine("Room: ${roomKey(target)}")
+            appendLine("Folder: ${cleanMetaValue(target.name)}")
+            appendLine("UserID: ${msg.senderId}")
+            appendLine("Nick: ${cleanMetaValue(msg.senderName).ifBlank { "Member" }}")
+            appendLine("Role: ${cleanMetaValue(role).uppercase()}")
+            appendLine("MsgID: ${cleanMetaValue(msg.id)}")
+            appendLine("Reply: $replyLine")
+            appendLine("ReplyTo: $replyPreview")
+            appendLine("Time: ${msg.timestamp}")
+            appendLine("Edited: ${msg.edited}")
+            appendLine("Msg: ${msg.text}")
+            append(tag)
+        }
+    }
+
+    fun formatVoiceNoteCaption(
+        target: DriveEntry,
+        msg: DriveChatMessage,
+        role: String = "MEMBER"
+    ): String {
+        val tag = roomTag(target)
+        val replyLine = if (msg.replyToId != null) msg.replyToId else "none"
+        val replyPreview = if (!msg.replyToSender.isNullOrBlank() && !msg.replyToText.isNullOrBlank()) {
+            "${cleanMetaValue(msg.replyToSender)} — \"${cleanMetaValue(msg.replyToText).take(60)}\""
+        } else "none"
+        return buildString {
+            appendLine("Ver: 2")
+            appendLine("Type: VN")
+            appendLine("Room: ${roomKey(target)}")
+            appendLine("Folder: ${cleanMetaValue(target.name)}")
+            appendLine("UserID: ${msg.senderId}")
+            appendLine("Nick: ${cleanMetaValue(msg.senderName).ifBlank { "Member" }}")
+            appendLine("Role: ${cleanMetaValue(role).uppercase()}")
+            appendLine("MsgID: ${cleanMetaValue(msg.id)}")
+            appendLine("Duration: ${msg.audioDurationSec.coerceAtLeast(1)}")
+            appendLine("Reply: $replyLine")
+            appendLine("ReplyTo: $replyPreview")
+            appendLine("Time: ${msg.timestamp}")
+            append(tag)
+        }
+    }
+
+    fun formatHideEvent(target: DriveEntry, targetTgId: Long, actorId: Long, actorRole: String): String =
+        buildString {
+            appendLine("Ver: 2")
+            appendLine("Type: HIDE")
+            appendLine("Room: ${roomKey(target)}")
+            appendLine("TargetTgID: $targetTgId")
+            appendLine("UserID: $actorId")
+            appendLine("Role: ${cleanMetaValue(actorRole).uppercase()}")
+            appendLine("Time: ${System.currentTimeMillis()}")
+            append(roomTag(target))
+        }
+
+    fun formatReactionEvent(target: DriveEntry, targetTgId: Long, actorId: Long, emoji: String?): String =
+        buildString {
+            appendLine("Ver: 2")
+            appendLine("Type: REACT")
+            appendLine("Room: ${roomKey(target)}")
+            appendLine("TargetTgID: $targetTgId")
+            appendLine("UserID: $actorId")
+            appendLine("Emoji: ${emoji?.trim().takeUnless { it.isNullOrEmpty() } ?: "none"}")
+            appendLine("Time: ${System.currentTimeMillis()}")
+            append(roomTag(target))
+        }
+
+    fun formatPinEvent(target: DriveEntry, targetTgId: Long, actorId: Long, pinned: Boolean): String =
+        buildString {
+            appendLine("Ver: 2")
+            appendLine("Type: PIN")
+            appendLine("Room: ${roomKey(target)}")
+            appendLine("TargetTgID: $targetTgId")
+            appendLine("UserID: $actorId")
+            appendLine("Pinned: $pinned")
+            appendLine("Time: ${System.currentTimeMillis()}")
+            append(roomTag(target))
+        }
+
+    private fun parseV2Fields(target: DriveEntry, raw: String): Map<String, String>? {
+        val tag = roomTag(target)
+        if (!raw.contains(tag)) return null
+        val cleaned = raw.replace(tag, "").trimEnd()
+        val lines = cleaned.lines()
+        val fields = LinkedHashMap<String, String>()
+        var inMsgBody = false
+        val msgLines = mutableListOf<String>()
+        for (line in lines) {
+            if (inMsgBody) {
+                msgLines.add(line)
+            } else if (line.startsWith("Msg:")) {
+                inMsgBody = true
+                msgLines.add(line.removePrefix("Msg:").trimStart())
+            } else {
+                val sep = line.indexOf(':')
+                if (sep > 0) {
+                    val k = line.substring(0, sep).trim()
+                    val v = line.substring(sep + 1).trim()
+                    fields[k] = v
+                }
+            }
+        }
+        if (inMsgBody) fields["Msg"] = msgLines.joinToString("
+").trim()
+        if (fields["Ver"] != "2") return null
+        if (fields["Room"] != roomKey(target)) return null
+        return fields
+    }
+
+    fun applyCloudBatch(
+        target: DriveEntry,
+        tgMessages: List<com.drdisagree.teledrive.core.telegram.TelegramTextMessage>,
+        baseMessages: List<DriveChatMessage> = emptyList()
+    ): List<DriveChatMessage> {
+        val room = roomKey(target)
+        val hiddenTgIds = mutableSetOf<Long>()
+        val latestReactionByMsgUser = mutableMapOf<Pair<Long, Long>, Pair<Long, String>>()
+        val latestPinByMsg = mutableMapOf<Long, Pair<Long, Boolean>>()
+        val chatByTgId = LinkedHashMap<Long, DriveChatMessage>()
+        val seenClientIds = mutableSetOf<String>()
+
+        // Preserve any already-loaded messages first
+        for (bm in baseMessages) {
+            val tgId = bm.id.removePrefix("tg_").toLongOrNull()
+            if (tgId != null) {
+                chatByTgId[tgId] = bm
+            }
+        }
+
+        // Chronological order so HIDE/REACT/PIN events apply deterministically
+        val sortedTg = tgMessages.sortedBy { it.messageId }
+        for (tgMsg in sortedTg) {
+            val fields = parseV2Fields(target, tgMsg.text) ?: continue
+            val type = fields["Type"]?.uppercase().orEmpty()
+            val evTime = fields["Time"]?.toLongOrNull() ?: tgMsg.timestampMs
+            when (type) {
+                "HIDE" -> {
+                    val tId = fields["TargetTgID"]?.toLongOrNull() ?: continue
+                    hiddenTgIds.add(tId)
+                }
+                "REACT" -> {
+                    val tId = fields["TargetTgID"]?.toLongOrNull() ?: continue
+                    val uId = fields["UserID"]?.toLongOrNull() ?: tgMsg.senderId
+                    val em = fields["Emoji"].orEmpty()
+                    val key = tId to uId
+                    val prev = latestReactionByMsgUser[key]
+                    if (prev == null || evTime >= prev.first) {
+                        latestReactionByMsgUser[key] = evTime to em
+                    }
+                }
+                "PIN" -> {
+                    val tId = fields["TargetTgID"]?.toLongOrNull() ?: continue
+                    val pinned = fields["Pinned"]?.toBooleanStrictOrNull() ?: false
+                    val prev = latestPinByMsg[tId]
+                    if (prev == null || evTime >= prev.first) {
+                        latestPinByMsg[tId] = evTime to pinned
+                    }
+                }
+                "CHAT" -> {
+                    val clientMsgId = fields["MsgID"].orEmpty()
+                    if (clientMsgId.isNotBlank() && !seenClientIds.add(clientMsgId)) continue
+                    val body = fields["Msg"].orEmpty()
+                    if (body.isBlank()) continue
+                    val senderId = fields["UserID"]?.toLongOrNull() ?: tgMsg.senderId
+                    val nick = fields["Nick"]?.takeIf { it.isNotBlank() } ?: "Member"
+                    val replyIdRaw = fields["Reply"]?.takeIf { it.isNotBlank() && it != "none" }
+                    val replyToRaw = fields["ReplyTo"]?.takeIf { it.isNotBlank() && it != "none" }
+                    var rSender: String? = null
+                    var rText: String? = null
+                    if (replyToRaw != null) {
+                        val dashIdx = replyToRaw.indexOf(" — ")
+                        if (dashIdx > 0) {
+                            rSender = replyToRaw.substring(0, dashIdx).trim()
+                            rText = replyToRaw.substring(dashIdx + 3).trim().trim('"')
+                        } else {
+                            rText = replyToRaw
+                        }
+                    }
+                    val edited = tgMsg.isEdited || (fields["Edited"]?.toBooleanStrictOrNull() == true)
+                    chatByTgId[tgMsg.messageId] = DriveChatMessage(
+                        id = "tg_${tgMsg.messageId}",
+                        roomId = room,
+                        senderId = senderId,
+                        senderName = nick,
+                        text = body,
+                        timestamp = evTime,
+                        edited = edited,
+                        replyToId = replyIdRaw,
+                        replyToSender = rSender,
+                        replyToText = rText
+                    )
+                }
+            }
+        }
+
+        // Remove hidden messages & apply latest reactions (max 1 per user per msg) + pin state
+        val out = mutableListOf<DriveChatMessage>()
+        for ((tgId, msg) in chatByTgId) {
+            if (tgId in hiddenTgIds) continue
+            val userEmojis = mutableMapOf<Long, String>()
+            // Start with existing reactions in baseMessage
+            for ((em, users) in msg.reactions) {
+                for (u in users) userEmojis[u] = em
+            }
+            // Apply latest cloud reaction events
+            latestReactionByMsgUser.forEach { (k, v) ->
+                if (k.first == tgId) {
+                    val em = v.second
+                    if (em == "none" || em.isBlank()) userEmojis.remove(k.second)
+                    else userEmojis[k.second] = em
+                }
+            }
+            val reactMap = linkedMapOf<String, List<Long>>()
+            userEmojis.forEach { (uid, em) ->
+                reactMap[em] = reactMap[em].orEmpty() + uid
+            }
+            val pinState = latestPinByMsg[tgId]?.second ?: msg.pinned
+            out.add(msg.copy(reactions = reactMap, pinned = pinState))
+        }
+        return out.sortedBy { it.timestamp }
+    }
+
+    suspend fun syncPullPage(
+        telegramClient: TelegramClient?,
+        chatId: Long?,
+        target: DriveEntry,
+        fromMessageId: Long = 0L,
+        batchSize: Int = 50,
+        existing: List<DriveChatMessage> = emptyList()
+    ): CloudPageResult {
+        if (telegramClient == null || chatId == null || chatId == 0L) {
+            return CloudPageResult(existing, 0L, false)
+        }
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val rawBatch = telegramClient.fetchTextMessages(chatId, fromMessageId, batchSize)
+                val docPage = runCatching {
+                    telegramClient.fetchDocuments(chatId, fromMessageId, batchSize)
+                }.getOrNull()
+                val textOldest = rawBatch.minOfOrNull { it.messageId } ?: 0L
+                val docOldest = docPage?.documents?.minOfOrNull { it.messageId } ?: 0L
+                val oldestId = listOf(textOldest, docOldest).filter { it > 0L }.minOrNull() ?: 0L
+                val hasMore = (rawBatch.size >= batchSize || (docPage?.documents?.size ?: 0) >= batchSize) && oldestId > 0L
+
+                val baseList = if (fromMessageId == 0L) emptyList() else existing
+                val mergedText = applyCloudBatch(target, rawBatch, baseList)
+
+                val hiddenIds = mutableSetOf<Long>()
+                for (tgMsg in rawBatch) {
+                    val f = parseV2Fields(target, tgMsg.text) ?: continue
+                    if (f["Type"]?.uppercase() == "HIDE") {
+                        f["TargetTgID"]?.toLongOrNull()?.let { hiddenIds.add(it) }
+                    }
+                }
+
+                val room = roomKey(target)
+                val byId = LinkedHashMap<String, DriveChatMessage>()
+                for (m in mergedText) byId[m.id] = m
+                val seenClientIds = mutableSetOf<String>()
+
+                docPage?.documents?.forEach { doc ->
+                    if (doc.messageId in hiddenIds) return@forEach
+                    val fields = parseV2Fields(target, doc.caption) ?: return@forEach
+                    if (fields["Type"]?.uppercase() != "VN") return@forEach
+                    val cId = fields["MsgID"].orEmpty()
+                    if (cId.isNotBlank() && !seenClientIds.add(cId)) return@forEach
+                    val tgKey = "tg_${doc.messageId}"
+                    if (byId.containsKey(tgKey)) return@forEach
+                    val senderId = fields["UserID"]?.toLongOrNull() ?: 0L
+                    val nick = fields["Nick"]?.takeIf { it.isNotBlank() } ?: "Member"
+                    val dur = fields["Duration"]?.toIntOrNull() ?: 1
+                    val evTime = fields["Time"]?.toLongOrNull() ?: System.currentTimeMillis()
+                    val replyIdRaw = fields["Reply"]?.takeIf { it.isNotBlank() && it != "none" }
+                    val replyToRaw = fields["ReplyTo"]?.takeIf { it.isNotBlank() && it != "none" }
+                    var rSender: String? = null
+                    var rText: String? = null
+                    if (replyToRaw != null) {
+                        val dashIdx = replyToRaw.indexOf(" — ")
+                        if (dashIdx > 0) {
+                            rSender = replyToRaw.substring(0, dashIdx).trim()
+                            rText = replyToRaw.substring(dashIdx + 3).trim().trim('"')
+                        } else {
+                            rText = replyToRaw
+                        }
+                    }
+                    byId[tgKey] = DriveChatMessage(
+                        id = tgKey,
+                        roomId = room,
+                        senderId = senderId,
+                        senderName = nick,
+                        text = "",
+                        timestamp = evTime,
+                        replyToId = replyIdRaw,
+                        replyToSender = rSender,
+                        replyToText = rText,
+                        audioRemoteFileId = doc.remoteFileId,
+                        audioDurationSec = dur
+                    )
+                }
+
+                CloudPageResult(byId.values.sortedBy { it.timestamp }, oldestId, hasMore)
+            }.getOrDefault(CloudPageResult(existing, 0L, false))
+        }
+    }
+
     suspend fun syncPull(
         context: Context,
         telegramClient: TelegramClient?,
         chatId: Long?,
         target: DriveEntry
-    ): List<DriveChatMessage> {
-        val key = roomKey(target)
-        val local = loadLocal(context, key)
-        if (telegramClient == null || chatId == null || chatId == 0L) return local
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                val tag = tagFor(target)
-                val targetName = fileNameFor(target)
-                val page = telegramClient.fetchDocuments(chatId, 0L, 60)
-                val doc = page.documents.firstOrNull {
-                    it.caption.trim().startsWith(tag) || it.fileName == targetName
-                } ?: return@withContext local
-                var downloadedPath: String? = null
-                telegramClient.downloadDocument(doc.remoteFileId).collect { ev ->
-                    if (ev is TelegramDownloadEvent.Completed) {
-                        downloadedPath = ev.localPath
-                    }
-                }
-                val path = downloadedPath ?: return@withContext local
-                val remoteText = File(path).readText()
-                val remote = decodeMessages(remoteText)
-                saveLocal(context, key, remote)
-                remote
-            }.getOrDefault(local)
-        }
-    }
+    ): List<DriveChatMessage> =
+        syncPullPage(telegramClient, chatId, target, fromMessageId = 0L, batchSize = 50).messages
 
     suspend fun syncPush(
         context: Context,
@@ -354,36 +688,7 @@ object DriveChatStorage {
         target: DriveEntry,
         messages: List<DriveChatMessage>
     ) {
-        val key = roomKey(target)
-        saveLocal(context, key, messages)
-        if (telegramClient == null || chatId == null || chatId == 0L) return
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val tag = tagFor(target)
-                val targetName = fileNameFor(target)
-                val tmp = File(context.cacheDir, targetName)
-                tmp.writeText(encodeMessages(messages))
-                val page = telegramClient.fetchDocuments(chatId, 0L, 60)
-                val existing = page.documents.firstOrNull {
-                    it.caption.trim().startsWith(tag) || it.fileName == targetName
-                }
-                if (existing != null) {
-                    telegramClient.editDocument(chatId, existing.messageId, tmp.absolutePath, tag)
-                } else {
-                    telegramClient.uploadDocument(
-                        chatId = chatId,
-                        localPath = tmp.absolutePath,
-                        fileName = targetName,
-                        mimeType = "application/json",
-                        caption = tag
-                    ).collect { ev ->
-                        if (ev is TelegramUploadEvent.Completed) {
-                            // Uploaded successfully
-                        }
-                    }
-                }
-            }
-        }
+        // 100% cloud/stream mode: no local message history storage
     }
 }
 
@@ -393,6 +698,158 @@ private fun formatChatTime(ts: Long): String {
     }
     return sdf.format(Date(ts))
 }
+
+private fun formatChatDateKey(ts: Long): String {
+    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("Asia/Jakarta")
+    }
+    return sdf.format(Date(ts))
+}
+
+private fun formatChatDateLabel(ts: Long): String {
+    val sdf = SimpleDateFormat("MMMM d, yyyy", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("Asia/Jakarta")
+    }
+    return sdf.format(Date(ts))
+}
+
+private fun formatDurationSec(sec: Int): String {
+    val safe = sec.coerceAtLeast(0)
+    val m = safe / 60
+    val s = safe % 60
+    return "$m:${s.toString().padStart(2, '0')}"
+}
+
+private data class EmojiEntry(val emoji: String, val keywords: String)
+
+private val FullEmojiCatalog: List<EmojiEntry> = listOf(
+    EmojiEntry("👍", "thumbs up ok setuju mantap bagus"),
+    EmojiEntry("❤️", "heart love hati cinta merah"),
+    EmojiEntry("😂", "laugh cry ketawa ngakak funny"),
+    EmojiEntry("😮", "wow surprised kaget shock"),
+    EmojiEntry("😢", "sad cry sedih nangis"),
+    EmojiEntry("🔥", "fire api hot keren mantap"),
+    EmojiEntry("😀", "smile happy senyum"),
+    EmojiEntry("😃", "grin happy senyum lebar"),
+    EmojiEntry("😄", "smile eyes senang"),
+    EmojiEntry("😁", "grinning senyum gigi"),
+    EmojiEntry("😆", "laughing ketawa"),
+    EmojiEntry("😅", "sweat smile lega"),
+    EmojiEntry("🤣", "rofl ngakak guling"),
+    EmojiEntry("😊", "blush malu senang"),
+    EmojiEntry("😇", "angel halo baik"),
+    EmojiEntry("🙂", "slight smile senyum tipis"),
+    EmojiEntry("🙃", "upside down terbalik"),
+    EmojiEntry("😉", "wink kedip"),
+    EmojiEntry("😍", "heart eyes cinta suka"),
+    EmojiEntry("🥰", "love hearts sayang"),
+    EmojiEntry("😘", "kiss cium"),
+    EmojiEntry("😋", "yummy enak"),
+    EmojiEntry("😛", "tongue lidah"),
+    EmojiEntry("😜", "wink tongue bercanda"),
+    EmojiEntry("🤪", "zany gila lucu"),
+    EmojiEntry("🤨", "raised eyebrow curiga"),
+    EmojiEntry("🧐", "monocle teliti"),
+    EmojiEntry("🤓", "nerd pintar"),
+    EmojiEntry("😎", "cool keren kacamata"),
+    EmojiEntry("🤩", "star struck kagum"),
+    EmojiEntry("🥳", "party pesta ultah"),
+    EmojiEntry("😏", "smirk senyum miring"),
+    EmojiEntry("😒", "unamused bosan"),
+    EmojiEntry("😞", "disappointed kecewa"),
+    EmojiEntry("😔", "pensive murung"),
+    EmojiEntry("😟", "worried khawatir"),
+    EmojiEntry("😕", "confused bingung"),
+    EmojiEntry("🙁", "frown cemberut"),
+    EmojiEntry("😣", "persevere tahan"),
+    EmojiEntry("😖", "confounded pusing"),
+    EmojiEntry("😫", "tired capek lelah"),
+    EmojiEntry("😩", "weary lelah"),
+    EmojiEntry("🥺", "pleading mohon imut"),
+    EmojiEntry("😭", "loudly crying nangis"),
+    EmojiEntry("😤", "triumph kesal"),
+    EmojiEntry("😠", "angry marah"),
+    EmojiEntry("😡", "rage sangat marah"),
+    EmojiEntry("🤬", "swearing kesal"),
+    EmojiEntry("🤯", "mind blown kaget"),
+    EmojiEntry("😳", "flushed malu kaget"),
+    EmojiEntry("🥵", "hot panas"),
+    EmojiEntry("🥶", "cold dingin"),
+    EmojiEntry("😱", "scream takut kaget"),
+    EmojiEntry("😨", "fearful takut"),
+    EmojiEntry("😰", "anxious cemas"),
+    EmojiEntry("🤗", "hug peluk"),
+    EmojiEntry("🤔", "thinking mikir"),
+    EmojiEntry("🤭", "oops tutup mulut"),
+    EmojiEntry("🤫", "shush diam"),
+    EmojiEntry("🤥", "lying bohong"),
+    EmojiEntry("😶", "no mouth diam"),
+    EmojiEntry("😐", "neutral datar"),
+    EmojiEntry("😑", "expressionless datar"),
+    EmojiEntry("😬", "grimace canggung"),
+    EmojiEntry("🙄", "eye roll malas"),
+    EmojiEntry("😴", "sleep tidur ngantuk"),
+    EmojiEntry("🤤", "drool ngiler"),
+    EmojiEntry("🤢", "sick mual"),
+    EmojiEntry("🤮", "vomit muntah"),
+    EmojiEntry("🤧", "sneeze bersin"),
+    EmojiEntry("😷", "mask sakit"),
+    EmojiEntry("🤒", "thermometer demam"),
+    EmojiEntry("🤕", "bandage sakit"),
+    EmojiEntry("🤑", "money uang kaya"),
+    EmojiEntry("🤠", "cowboy topi"),
+    EmojiEntry("😈", "devil nakal"),
+    EmojiEntry("💀", "skull tengkorak"),
+    EmojiEntry("👻", "ghost hantu"),
+    EmojiEntry("🤡", "clown badut"),
+    EmojiEntry("💩", "poop"),
+    EmojiEntry("👎", "thumbs down tidak setuju"),
+    EmojiEntry("👌", "ok oke mantap"),
+    EmojiEntry("✌️", "peace damai"),
+    EmojiEntry("🤞", "crossed fingers semoga"),
+    EmojiEntry("🤟", "love you"),
+    EmojiEntry("🤘", "rock"),
+    EmojiEntry("👏", "clap tepuk tangan"),
+    EmojiEntry("🙌", "hooray angkat tangan"),
+    EmojiEntry("🙏", "pray mohon terima kasih"),
+    EmojiEntry("🤝", "handshake salaman"),
+    EmojiEntry("💪", "muscle kuat semangat"),
+    EmojiEntry("🫡", "salute siap"),
+    EmojiEntry("💖", "sparkling heart cinta"),
+    EmojiEntry("💗", "growing heart"),
+    EmojiEntry("💔", "broken heart patah hati"),
+    EmojiEntry("🧡", "orange heart"),
+    EmojiEntry("💛", "yellow heart"),
+    EmojiEntry("💚", "green heart"),
+    EmojiEntry("💙", "blue heart"),
+    EmojiEntry("💜", "purple heart"),
+    EmojiEntry("🖤", "black heart hitam"),
+    EmojiEntry("🤍", "white heart putih"),
+    EmojiEntry("💯", "hundred 100 sempurna"),
+    EmojiEntry("✨", "sparkles kilau"),
+    EmojiEntry("⭐", "star bintang"),
+    EmojiEntry("🌟", "glowing star"),
+    EmojiEntry("🎉", "tada pesta selamat"),
+    EmojiEntry("🎊", "confetti"),
+    EmojiEntry("🎁", "gift kado hadiah"),
+    EmojiEntry("🏆", "trophy piala juara"),
+    EmojiEntry("🎵", "music musik lagu"),
+    EmojiEntry("🎶", "notes musik"),
+    EmojiEntry("☕", "coffee kopi"),
+    EmojiEntry("🍕", "pizza makanan"),
+    EmojiEntry("🍔", "burger makanan"),
+    EmojiEntry("🍜", "noodle mie ramen"),
+    EmojiEntry("🍰", "cake kue"),
+    EmojiEntry("⚡", "lightning petir cepat"),
+    EmojiEntry("💡", "idea lampu ide"),
+    EmojiEntry("📌", "pin"),
+    EmojiEntry("✅", "check done selesai benar"),
+    EmojiEntry("❌", "cross salah batal"),
+    EmojiEntry("⚠️", "warning hati hati"),
+    EmojiEntry("🚀", "rocket roket gas"),
+    EmojiEntry("👀", "eyes lihat mata"),
+    EmojiEntry("💤", "zzz tidur")
+)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -409,10 +866,17 @@ fun DriveChatDialog(
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val inputFocusRequester = remember { FocusRequester() }
     val roomKey = remember(target.id) { DriveChatStorage.roomKey(target) }
     val listState = rememberLazyListState()
 
-    var messages by remember(roomKey) { mutableStateOf(DriveChatStorage.loadLocal(context, roomKey)) }
+    // 100% cloud/stream: messages are loaded strictly from Telegram, never cached locally
+    var messages by remember(roomKey) { mutableStateOf<List<DriveChatMessage>>(emptyList()) }
+    var oldestMessageId by remember(roomKey) { mutableStateOf(0L) }
+    var hasMoreMessages by remember(roomKey) { mutableStateOf(false) }
+    var isLoadingMore by remember(roomKey) { mutableStateOf(false) }
     var membersMap by remember(sharedChatId) { mutableStateOf<Map<Long, SharedMemberInfo>>(emptyMap()) }
     var profilesMap by remember(sharedChatId) { mutableStateOf<Map<Long, DriveUserProfile>>(emptyMap()) }
 
@@ -429,7 +893,289 @@ fun DriveChatDialog(
     var replyTarget by remember { mutableStateOf<DriveChatMessage?>(null) }
     var editingTarget by remember { mutableStateOf<DriveChatMessage?>(null) }
     var actionTarget by remember { mutableStateOf<DriveChatMessage?>(null) }
-    var showCustomEmojiDialog by remember { mutableStateOf<DriveChatMessage?>(null) }
+    var showEmojiPickerForMessage by remember { mutableStateOf<DriveChatMessage?>(null) }
+    var showEmojiPickerForInput by remember { mutableStateOf(false) }
+
+    // Voice Note Recorder state: IDLE, RECORDING, PAUSED
+    var vnState by remember(roomKey) { mutableStateOf("IDLE") }
+    var vnElapsedSec by remember(roomKey) { mutableStateOf(0) }
+    var vnDraftFile by remember(roomKey) { mutableStateOf<File?>(null) }
+    var vnRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var isPreviewPlaying by remember { mutableStateOf(false) }
+    var previewProgress by remember { mutableStateOf(0f) }
+    var isSendingVn by remember { mutableStateOf(false) }
+
+    // Single shared MediaPlayer for preview & chat VN bubbles (prevents overlapping audio)
+    var activePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var activePlayingVnId by remember { mutableStateOf<String?>(null) }
+    var activeVnProgress by remember { mutableStateOf(0f) }
+    var downloadingVnId by remember { mutableStateOf<String?>(null) }
+
+    fun releaseActivePlayer() {
+        runCatching { activePlayer?.stop() }
+        runCatching { activePlayer?.release() }
+        activePlayer = null
+        activePlayingVnId = null
+        isPreviewPlaying = false
+        previewProgress = 0f
+        activeVnProgress = 0f
+    }
+
+    fun discardVnDraft() {
+        runCatching { vnRecorder?.stop() }
+        runCatching { vnRecorder?.release() }
+        vnRecorder = null
+        releaseActivePlayer()
+        runCatching { vnDraftFile?.delete() }
+        vnDraftFile = null
+        vnElapsedSec = 0
+        vnState = "IDLE"
+    }
+
+    fun startVnRecordingInternal() {
+        releaseActivePlayer()
+        discardVnDraft()
+        val file = File(context.cacheDir, "vn_draft_${roomKey.take(10)}_${System.currentTimeMillis()}.m4a")
+        val rec = runCatching {
+            val r = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+            r.setAudioSource(MediaRecorder.AudioSource.MIC)
+            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            r.setAudioEncodingBitRate(64000)
+            r.setAudioSamplingRate(22050)
+            r.setOutputFile(file.absolutePath)
+            r.prepare()
+            r.start()
+            r
+        }.getOrNull()
+        if (rec != null) {
+            vnDraftFile = file
+            vnRecorder = rec
+            vnElapsedSec = 0
+            vnState = "RECORDING"
+            DriveHaptics.tap(view)
+        } else {
+            runCatching { file.delete() }
+            Toast.makeText(context, "Unable to start microphone recorder", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startVnRecordingInternal()
+        else Toast.makeText(context, "Microphone permission is required for voice notes", Toast.LENGTH_SHORT).show()
+    }
+
+    fun pauseVnRecording() {
+        if (vnState != "RECORDING") return
+        val rec = vnRecorder ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            runCatching { rec.pause() }
+            vnState = "PAUSED"
+        } else {
+            runCatching { rec.stop() }
+            runCatching { rec.release() }
+            vnRecorder = null
+            vnState = "PAUSED"
+        }
+        DriveHaptics.tap(view)
+    }
+
+    fun resumeVnRecording() {
+        if (vnState != "PAUSED") return
+        releaseActivePlayer()
+        val rec = vnRecorder
+        if (rec != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            runCatching {
+                rec.resume()
+                vnState = "RECORDING"
+            }.onFailure {
+                startVnRecordingInternal()
+            }
+        } else {
+            startVnRecordingInternal()
+        }
+        DriveHaptics.tap(view)
+    }
+
+    fun finalizeDraftForPlaybackOrSend(): File? {
+        vnRecorder?.let { rec ->
+            runCatching { rec.stop() }
+            runCatching { rec.release() }
+            vnRecorder = null
+        }
+        return vnDraftFile?.takeIf { it.exists() && it.length() > 0L }
+    }
+
+    fun togglePreviewPlayback() {
+        if (isPreviewPlaying) {
+            releaseActivePlayer()
+            return
+        }
+        val file = if (vnRecorder != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            finalizeDraftForPlaybackOrSend()
+        } else {
+            vnDraftFile?.takeIf { it.exists() && it.length() > 0L }
+        }
+        if (file == null) return
+        releaseActivePlayer()
+        runCatching {
+            val mp = MediaPlayer()
+            mp.setDataSource(file.absolutePath)
+            mp.prepare()
+            mp.setOnCompletionListener { releaseActivePlayer() }
+            mp.start()
+            activePlayer = mp
+            activePlayingVnId = "__PREVIEW__"
+            isPreviewPlaying = true
+        }.onFailure {
+            releaseActivePlayer()
+            Toast.makeText(context, "Unable to play voice note preview", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun sendVoiceNote() {
+        if (isSendingVn || !canSend) return
+        val file = finalizeDraftForPlaybackOrSend() ?: return
+        val duration = vnElapsedSec.coerceAtLeast(1)
+        val clientMsgId = java.util.UUID.randomUUID().toString()
+        val myRole = if (isAdminOrOwner) "ADMIN" else "MEMBER"
+        val curReply = replyTarget
+        val tempMsg = DriveChatMessage(
+            id = clientMsgId,
+            roomId = roomKey,
+            senderId = currentUserId,
+            senderName = resolveSenderName(currentUserId, currentUserName),
+            text = "",
+            timestamp = System.currentTimeMillis(),
+            replyToId = curReply?.id,
+            replyToSender = curReply?.senderName,
+            replyToText = if (curReply?.isVoiceNote == true) "Voice note • ${formatDurationSec(curReply.audioDurationSec)}" else curReply?.text?.take(90),
+            audioLocalPath = file.absolutePath,
+            audioDurationSec = duration
+        )
+        isSendingVn = true
+        releaseActivePlayer()
+        vnState = "IDLE"
+        vnElapsedSec = 0
+        vnDraftFile = null
+        replyTarget = null
+        messages = messages + tempMsg
+
+        scope.launch {
+            if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+            if (telegramClient != null && sharedChatId != null && sharedChatId != 0L) {
+                val caption = DriveChatStorage.formatVoiceNoteCaption(target, tempMsg, role = myRole)
+                var uploadedTgId: Long? = null
+                var uploadedRemoteId: String? = null
+                runCatching {
+                    telegramClient.uploadDocument(
+                        chatId = sharedChatId,
+                        localPath = file.absolutePath,
+                        fileName = "vn_${roomKey.take(10)}_${clientMsgId.take(8)}.m4a",
+                        mimeType = "audio/mp4",
+                        caption = caption
+                    ).collect { ev ->
+                        if (ev is TelegramUploadEvent.Completed) {
+                            uploadedTgId = ev.document.messageId
+                            uploadedRemoteId = ev.document.remoteFileId
+                        }
+                    }
+                }
+                if (uploadedTgId != null) {
+                    messages = messages.map { m ->
+                        if (m.id == clientMsgId) m.copy(
+                            id = "tg_$uploadedTgId",
+                            audioRemoteFileId = uploadedRemoteId
+                        ) else m
+                    }
+                }
+            }
+            isSendingVn = false
+        }
+    }
+
+    fun playOrPauseVoiceNote(msg: DriveChatMessage) {
+        if (activePlayingVnId == msg.id) {
+            releaseActivePlayer()
+            return
+        }
+        releaseActivePlayer()
+        val localExisting = msg.audioLocalPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+        if (localExisting != null) {
+            runCatching {
+                val mp = MediaPlayer()
+                mp.setDataSource(localExisting.absolutePath)
+                mp.prepare()
+                mp.setOnCompletionListener { releaseActivePlayer() }
+                mp.start()
+                activePlayer = mp
+                activePlayingVnId = msg.id
+            }.onFailure {
+                releaseActivePlayer()
+                Toast.makeText(context, "Unable to play voice note", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        val remoteId = msg.audioRemoteFileId ?: return
+        if (telegramClient == null) return
+        downloadingVnId = msg.id
+        scope.launch {
+            var downloadedPath: String? = null
+            runCatching {
+                telegramClient.downloadDocument(remoteId).collect { ev ->
+                    if (ev is TelegramDownloadEvent.Completed) {
+                        downloadedPath = ev.localPath
+                    }
+                }
+            }
+            downloadingVnId = null
+            val path = downloadedPath
+            if (path != null) {
+                messages = messages.map { if (it.id == msg.id) it.copy(audioLocalPath = path) else it }
+                runCatching {
+                    val mp = MediaPlayer()
+                    mp.setDataSource(path)
+                    mp.prepare()
+                    mp.setOnCompletionListener { releaseActivePlayer() }
+                    mp.start()
+                    activePlayer = mp
+                    activePlayingVnId = msg.id
+                }.onFailure {
+                    releaseActivePlayer()
+                    Toast.makeText(context, "Unable to play voice note", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                Toast.makeText(context, "Failed to download voice note", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    LaunchedEffect(vnState) {
+        while (vnState == "RECORDING") {
+            delay(1000L)
+            vnElapsedSec += 1
+        }
+    }
+
+    LaunchedEffect(activePlayingVnId) {
+        while (activePlayingVnId != null && activePlayer != null) {
+            val mp = activePlayer
+            if (mp != null && mp.isPlaying && mp.duration > 0) {
+                val p = (mp.currentPosition.toFloat() / mp.duration.toFloat()).coerceIn(0f, 1f)
+                if (activePlayingVnId == "__PREVIEW__") previewProgress = p else activeVnProgress = p
+            }
+            delay(120L)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            discardVnDraft()
+            releaseActivePlayer()
+        }
+    }
     var showPinnedDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var profileCardTarget by remember { mutableStateOf<Triple<Long, String, Pair<String?, String?>>?>(null) }
@@ -442,11 +1188,45 @@ fun DriveChatDialog(
     val pinnedMessages = remember(messages) { messages.filter { it.pinned } }
     var activePinOffset by remember(roomKey) { mutableStateOf(0) }
 
-    // Periodic typing indicator poll (lightweight caption read)
+    // Realtime Telegram chat message listener (openChat + UpdateNewMessage/UpdateMessageContent)
+    LaunchedEffect(roomKey, sharedChatId) {
+        if (telegramClient != null && sharedChatId != null && sharedChatId != 0L) {
+            runCatching { telegramClient.openChat(sharedChatId) }
+            telegramClient.messageChanges(sharedChatId).collect {
+                val firstPage = DriveChatStorage.syncPullPage(telegramClient, sharedChatId, target, fromMessageId = 0L, batchSize = 50)
+        messages = firstPage.messages
+        oldestMessageId = firstPage.oldestMessageId
+        hasMoreMessages = firstPage.hasMore
+                DriveChatStorage.markRead(context, roomKey)
+            }
+        }
+    }
+
+    // Realtime Telegram typing indicator listener
+    LaunchedEffect(roomKey, sharedChatId) {
+        if (telegramClient != null && sharedChatId != null && sharedChatId != 0L) {
+            val activeTypers = mutableSetOf<Long>()
+            telegramClient.typingUpdates(sharedChatId).collect { (uid, isTyping) ->
+                if (uid == currentUserId) return@collect
+                if (isTyping) activeTypers.add(uid) else activeTypers.remove(uid)
+                typingUsers = activeTypers.map { resolveSenderName(it, "") }
+            }
+        }
+    }
+
+    // Periodic fallback sync (ensures messages & typing stay realtime even on broadcast channels)
     LaunchedEffect(roomKey, sharedChatId) {
         while (true) {
-            delay(2800L)
-            typingUsers = DriveChatStorage.syncTypingPull(telegramClient, sharedChatId, target, currentUserId)
+            delay(3200L)
+            val pulled = DriveChatStorage.syncPull(context, telegramClient, sharedChatId, target)
+            if (pulled != messages) {
+                messages = pulled
+                DriveChatStorage.markRead(context, roomKey)
+            }
+            val captionTypers = DriveChatStorage.syncTypingPull(telegramClient, sharedChatId, target, currentUserId)
+            if (captionTypers.isNotEmpty() || typingUsers.isNotEmpty()) {
+                typingUsers = captionTypers
+            }
         }
     }
 
@@ -478,6 +1258,30 @@ fun DriveChatDialog(
         DriveChatStorage.markRead(context, roomKey)
     }
 
+    // Infinite scroll: load older batch (50 messages) when scrolling near the top
+    LaunchedEffect(listState.firstVisibleItemIndex, hasMoreMessages, isLoadingMore, oldestMessageId) {
+        if (hasMoreMessages && !isLoadingMore && oldestMessageId > 0L && listState.firstVisibleItemIndex <= 3 && messages.isNotEmpty()) {
+            isLoadingMore = true
+            val prevSize = messages.size
+            val olderPage = DriveChatStorage.syncPullPage(
+                telegramClient = telegramClient,
+                chatId = sharedChatId,
+                target = target,
+                fromMessageId = oldestMessageId,
+                batchSize = 50,
+                existing = messages
+            )
+            messages = olderPage.messages
+            oldestMessageId = olderPage.oldestMessageId
+            hasMoreMessages = olderPage.hasMore
+            val added = (messages.size - prevSize).coerceAtLeast(0)
+            if (added > 0) {
+                runCatching { listState.scrollToItem(added) }
+            }
+            isLoadingMore = false
+        }
+    }
+
     fun sendMessage() {
         val trimmed = inputText.trim()
         if (trimmed.isEmpty() || !canSend) return
@@ -495,7 +1299,7 @@ fun DriveChatDialog(
                 timestamp = System.currentTimeMillis(),
                 replyToId = replyTarget?.id,
                 replyToSender = replyTarget?.senderName,
-                replyToText = replyTarget?.text?.take(90)
+                replyToText = if (replyTarget?.isVoiceNote == true) "Voice note • ${formatDurationSec(replyTarget?.audioDurationSec ?: 0)}" else replyTarget?.text?.take(90)
             )
             messages + newMsg
         }
@@ -507,37 +1311,98 @@ fun DriveChatDialog(
         DriveChatStorage.markRead(context, roomKey)
         scope.launch {
             if (nextList.isNotEmpty()) listState.animateScrollToItem(nextList.lastIndex)
-            DriveChatStorage.syncPush(context, telegramClient, sharedChatId, target, nextList)
+            val myRole = if (isAdminOrOwner) "ADMIN" else "MEMBER"
+            if (telegramClient != null && sharedChatId != null && sharedChatId != 0L) {
+                if (editMsg != null && editMsg.id.startsWith("tg_")) {
+                    val tgId = editMsg.id.removePrefix("tg_").toLongOrNull()
+                    if (tgId != null) {
+                        val updatedMsg = editMsg.copy(text = trimmed, edited = true)
+                        telegramClient.editTextMessage(
+                            sharedChatId,
+                            tgId,
+                            DriveChatStorage.formatForTelegram(target, updatedMsg, role = myRole)
+                        )
+                    }
+                } else {
+                    val created = nextList.lastOrNull()
+                    if (created != null) {
+                        val sentRes = telegramClient.sendTextMessage(
+                            sharedChatId,
+                            DriveChatStorage.formatForTelegram(target, created, role = myRole)
+                        )
+                        sentRes.onSuccess { tgMsgId ->
+                            messages = messages.map { m ->
+                                if (m.id == created.id) m.copy(id = "tg_$tgMsgId") else m
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
     fun toggleReaction(msg: DriveChatMessage, emoji: String) {
         val clean = emoji.trim()
         if (clean.isEmpty()) return
+        var chosenForCloud: String? = clean
         val nextList = messages.map { m ->
             if (m.id != msg.id) m
             else {
-                val curUsers = m.reactions[clean].orEmpty()
-                val updatedUsers = if (currentUserId in curUsers) curUsers - currentUserId else curUsers + currentUserId
-                val updatedMap = m.reactions.toMutableMap()
-                if (updatedUsers.isEmpty()) updatedMap.remove(clean) else updatedMap[clean] = updatedUsers
+                val alreadyReactedSame = currentUserId in m.reactions[clean].orEmpty()
+                val updatedMap = linkedMapOf<String, List<Long>>()
+                // Enforce max 1 emoji per user per message: remove currentUserId from ALL emojis first
+                for ((em, users) in m.reactions) {
+                    val filtered = users - currentUserId
+                    if (filtered.isNotEmpty()) updatedMap[em] = filtered
+                }
+                if (alreadyReactedSame) {
+                    chosenForCloud = null
+                } else {
+                    updatedMap[clean] = updatedMap[clean].orEmpty() + currentUserId
+                }
                 m.copy(reactions = updatedMap)
             }
         }
         messages = nextList
-        scope.launch { DriveChatStorage.syncPush(context, telegramClient, sharedChatId, target, nextList) }
+        val tgId = msg.id.removePrefix("tg_").toLongOrNull()
+        if (tgId != null && telegramClient != null && sharedChatId != null && sharedChatId != 0L) {
+            scope.launch {
+                telegramClient.sendTextMessage(
+                    sharedChatId,
+                    DriveChatStorage.formatReactionEvent(target, tgId, currentUserId, chosenForCloud)
+                )
+            }
+        }
     }
 
     fun togglePin(msg: DriveChatMessage) {
-        val nextList = messages.map { if (it.id == msg.id) it.copy(pinned = !it.pinned) else it }
-        messages = nextList
-        scope.launch { DriveChatStorage.syncPush(context, telegramClient, sharedChatId, target, nextList) }
+        val newPinned = !msg.pinned
+        messages = messages.map { if (it.id == msg.id) it.copy(pinned = newPinned) else it }
+        val tgId = msg.id.removePrefix("tg_").toLongOrNull()
+        if (tgId != null && telegramClient != null && sharedChatId != null && sharedChatId != 0L) {
+            scope.launch {
+                telegramClient.sendTextMessage(
+                    sharedChatId,
+                    DriveChatStorage.formatPinEvent(target, tgId, currentUserId, newPinned)
+                )
+            }
+        }
     }
 
     fun deleteMessage(msg: DriveChatMessage) {
-        val nextList = messages.filterNot { it.id == msg.id }
-        messages = nextList
-        scope.launch { DriveChatStorage.syncPush(context, telegramClient, sharedChatId, target, nextList) }
+        if (msg.senderId != currentUserId && !isAdminOrOwner) return
+        messages = messages.filterNot { it.id == msg.id }
+        val tgId = msg.id.removePrefix("tg_").toLongOrNull()
+        if (tgId != null && telegramClient != null && sharedChatId != null && sharedChatId != 0L) {
+            val myRole = if (isAdminOrOwner) "ADMIN" else "MEMBER"
+            scope.launch {
+                // Opsi B: send Type: HIDE marker so original message in Telegram stays untouched
+                telegramClient.sendTextMessage(
+                    sharedChatId,
+                    DriveChatStorage.formatHideEvent(target, tgId, currentUserId, myRole)
+                )
+            }
+        }
     }
 
     Dialog(
@@ -738,33 +1603,136 @@ fun DriveChatDialog(
                         modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
+                        if (isLoadingMore) {
+                            item(key = "loading_more_top") {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = ChatAccentWhite,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
                         itemsIndexed(messages, key = { _, m -> m.id }) { index, msg ->
                             val prev = messages.getOrNull(index - 1)
-                            val grouped = prev != null &&
+                            val curDateKey = formatChatDateKey(msg.timestamp)
+                            val showDateDivider = prev == null || formatChatDateKey(prev.timestamp) != curDateKey
+                            val grouped = !showDateDivider &&
+                                prev != null &&
                                 prev.senderId == msg.senderId &&
                                 (msg.timestamp - prev.timestamp) < 120_000L &&
-                                msg.replyToId == null
+                                msg.replyToId == null &&
+                                !msg.isVoiceNote &&
+                                !prev.isVoiceNote
+
+                            if (showDateDivider) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(modifier = Modifier.weight(1f).height(0.8.dp).background(ChatBorder))
+                                    Text(
+                                        text = formatChatDateLabel(msg.timestamp),
+                                        color = ChatTextMuted,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    )
+                                    Box(modifier = Modifier.weight(1f).height(0.8.dp).background(ChatBorder))
+                                }
+                            }
                             val memberInfo = membersMap[msg.senderId]
                             val avatarPath = memberInfo?.photoPath
 
-                            Column(
+                            var rawDragPx by remember(msg.id) { mutableStateOf(0f) }
+                            val dragOffsetPx by animateFloatAsState(
+                                targetValue = rawDragPx,
+                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 550f),
+                                label = "swipeReply"
+                            )
+                            var hapticTriggered by remember(msg.id) { mutableStateOf(false) }
+                            val replyThresholdPx = with(density) { 48.dp.toPx() }
+                            val maxDragPx = with(density) { 72.dp.toPx() }
+
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .combinedClickable(
-                                        onClick = {},
-                                        onLongClick = {
-                                            DriveHaptics.select(view)
-                                            actionTarget = msg
-                                        }
-                                    )
-                                    .padding(
-                                        start = 6.dp,
-                                        end = 6.dp,
-                                        top = if (grouped) 2.dp else 10.dp,
-                                        bottom = 2.dp
-                                    )
+                                    .pointerInput(msg.id, canSend) {
+                                        if (!canSend) return@pointerInput
+                                        detectHorizontalDragGestures(
+                                            onDragEnd = {
+                                                if (rawDragPx >= replyThresholdPx) {
+                                                    replyTarget = msg
+                                                    editingTarget = null
+                                                    scope.launch {
+                                                        runCatching { inputFocusRequester.requestFocus() }
+                                                        keyboardController?.show()
+                                                    }
+                                                }
+                                                rawDragPx = 0f
+                                                hapticTriggered = false
+                                            },
+                                            onDragCancel = {
+                                                rawDragPx = 0f
+                                                hapticTriggered = false
+                                            },
+                                            onHorizontalDrag = { _, dragAmount ->
+                                                val next = (rawDragPx + dragAmount).coerceIn(0f, maxDragPx)
+                                                rawDragPx = next
+                                                if (next >= replyThresholdPx && !hapticTriggered) {
+                                                    hapticTriggered = true
+                                                    DriveHaptics.tap(view)
+                                                } else if (next < replyThresholdPx) {
+                                                    hapticTriggered = false
+                                                }
+                                            }
+                                        )
+                                    }
                             ) {
+                                if (dragOffsetPx > 6f) {
+                                    val alpha = (dragOffsetPx / replyThresholdPx).coerceIn(0f, 1f)
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterStart)
+                                            .padding(start = 10.dp)
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(ChatSurface.copy(alpha = alpha * 0.9f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Reply,
+                                            contentDescription = "Reply",
+                                            tint = ChatAccentWhite.copy(alpha = alpha),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .offset { IntOffset(dragOffsetPx.roundToInt(), 0) }
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .combinedClickable(
+                                            onClick = {},
+                                            onLongClick = {
+                                                DriveHaptics.select(view)
+                                                actionTarget = msg
+                                            }
+                                        )
+                                        .padding(
+                                            start = 6.dp,
+                                            end = 6.dp,
+                                            top = if (grouped) 2.dp else 10.dp,
+                                            bottom = 2.dp
+                                        )
+                                ) {
                                 // Reply preview
                                 if (msg.replyToId != null && !msg.replyToText.isNullOrBlank()) {
                                     Row(
@@ -852,6 +1820,75 @@ fun DriveChatDialog(
                                             }
                                             Spacer(Modifier.height(2.dp))
                                         }
+                                        // Voice note player bubble
+                                        if (msg.isVoiceNote) {
+                                            val isPlayingThis = activePlayingVnId == msg.id
+                                            val isLoadingThis = downloadingVnId == msg.id
+                                            val progress = if (isPlayingThis) activeVnProgress else 0f
+                                            Row(
+                                                modifier = Modifier
+                                                    .padding(top = 4.dp, bottom = 2.dp)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(ChatSurface)
+                                                    .border(1.dp, ChatBorder, RoundedCornerShape(16.dp))
+                                                    .clickable {
+                                                        DriveHaptics.tap(view)
+                                                        playOrPauseVoiceNote(msg)
+                                                    }
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(32.dp)
+                                                        .clip(CircleShape)
+                                                        .background(ChatAccentWhite),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    if (isLoadingThis) {
+                                                        CircularProgressIndicator(
+                                                            color = ChatBg,
+                                                            strokeWidth = 2.dp,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    } else {
+                                                        Icon(
+                                                            imageVector = if (isPlayingThis) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                            contentDescription = if (isPlayingThis) "Pause" else "Play",
+                                                            tint = ChatBg,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(Modifier.width(10.dp))
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier.width(116.dp)
+                                                ) {
+                                                    val barHeights = listOf(8, 14, 20, 12, 18, 22, 10, 16, 20, 12, 15, 9, 18, 14, 10, 16)
+                                                    barHeights.forEachIndexed { bIdx, h ->
+                                                        val barFrac = bIdx.toFloat() / barHeights.size.toFloat()
+                                                        val activeBar = barFrac <= progress && isPlayingThis
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .width(3.dp)
+                                                                .height(h.dp)
+                                                                .clip(CircleShape)
+                                                                .background(if (activeBar) ChatAccentWhite else ChatTextMuted.copy(alpha = 0.55f))
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(Modifier.width(10.dp))
+                                                Text(
+                                                    text = formatDurationSec(msg.audioDurationSec),
+                                                    color = ChatTextPrimary,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                        }
+                                        if (msg.text.isNotBlank()) {
                                         Row(verticalAlignment = Alignment.Bottom) {
                                             val formattedText = remember(msg.text) {
                                                 buildAnnotatedString {
@@ -894,6 +1931,8 @@ fun DriveChatDialog(
                                             }
                                         }
 
+                                        }
+
                                         // Reaction chips
                                         if (msg.reactions.isNotEmpty()) {
                                             Spacer(Modifier.height(4.dp))
@@ -931,6 +1970,7 @@ fun DriveChatDialog(
                                     }
                                 }
                             }
+                            }
                         }
                     }
                 }
@@ -955,13 +1995,40 @@ fun DriveChatDialog(
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (editingTarget != null) "Editing message" else "Replying to ${replyTarget?.senderName}",
-                        color = ChatTextPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.weight(1f)
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(30.dp)
+                            .clip(CircleShape)
+                            .background(ChatAccentWhite)
                     )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (editingTarget != null) "Editing message" else "Replying to ${resolveSenderName(replyTarget?.senderId ?: 0L, replyTarget?.senderName.orEmpty())}",
+                            color = ChatAccentWhite,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val snippetText = if (editingTarget != null) {
+                            editingTarget?.text.orEmpty()
+                        } else if (replyTarget?.isVoiceNote == true) {
+                            "Voice note • ${formatDurationSec(replyTarget?.audioDurationSec ?: 0)}"
+                        } else {
+                            replyTarget?.text.orEmpty()
+                        }
+                        if (snippetText.isNotBlank()) {
+                            Text(
+                                text = snippetText,
+                                color = ChatTextMuted,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = {
                             replyTarget = null
@@ -1039,69 +2106,264 @@ fun DriveChatDialog(
                 }
             }
 
-            // Input bar
+            // Input bar (Dark Modern Monochrome: Message + Emoji + Mic / VN Panel)
             if (canSend) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(ChatHeader)
-                        .navigationBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
+                if (vnState != "IDLE") {
+                    Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(ChatSurface)
-                            .border(1.dp, ChatBorder, RoundedCornerShape(22.dp))
-                            .padding(horizontal = 16.dp, vertical = 11.dp)
+                            .fillMaxWidth()
+                            .background(ChatHeader)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (inputText.isEmpty()) {
-                            Text("Message #${target.name}", color = ChatTextMuted, fontSize = 14.sp)
-                        }
-                        BasicTextField(
-                            value = inputText,
-                            onValueChange = { newVal ->
-                                inputText = newVal
-                                val now = System.currentTimeMillis()
-                                if (newVal.isNotBlank() && canSend && now - lastTypingPing > 3500L) {
-                                    lastTypingPing = now
-                                    scope.launch {
-                                        DriveChatStorage.broadcastTyping(
-                                            telegramClient = telegramClient,
-                                            chatId = sharedChatId,
-                                            target = target,
-                                            userId = currentUserId,
-                                            userName = currentUserName.ifBlank { "Member" }
-                                        )
-                                    }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(ChatSurface)
+                                .border(1.dp, ChatBorder, RoundedCornerShape(18.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (vnState == "PAUSED") {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(ChatAccentWhite)
+                                        .clickable { togglePreviewPlayback() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPreviewPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = "Preview",
+                                        tint = ChatBg,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
-                            },
-                            textStyle = TextStyle(color = ChatTextPrimary, fontSize = 14.sp),
-                            cursorBrush = SolidColor(ChatAccentWhite),
-                            maxLines = 4,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                                Spacer(Modifier.width(10.dp))
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(ChatDanger)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = formatDurationSec(vnElapsedSec),
+                                color = ChatTextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val bars = listOf(6, 10, 14, 9, 16, 12, 8, 15, 11, 16, 9, 13, 7, 14, 10, 12, 8, 15)
+                                bars.forEachIndexed { idx, h ->
+                                    val frac = idx.toFloat() / bars.size.toFloat()
+                                    val lit = if (vnState == "PAUSED") (isPreviewPlaying && frac <= previewProgress) else ((vnElapsedSec + idx) % 4 == 0)
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(h.dp)
+                                            .clip(CircleShape)
+                                            .background(if (lit) ChatAccentWhite else ChatTextMuted.copy(alpha = 0.45f))
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(ChatSurface)
+                                    .border(1.dp, ChatBorder, CircleShape)
+                                    .clickable {
+                                        DriveHaptics.tap(view)
+                                        discardVnDraft()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Discard voice note",
+                                    tint = ChatDanger,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(ChatSurface)
+                                    .border(1.dp, ChatBorder, RoundedCornerShape(22.dp))
+                                    .clickable {
+                                        if (vnState == "RECORDING") pauseVnRecording() else resumeVnRecording()
+                                    }
+                                    .padding(horizontal = 24.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (vnState == "RECORDING") Icons.Rounded.Pause else Icons.Rounded.Mic,
+                                    contentDescription = null,
+                                    tint = ChatTextPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (vnState == "RECORDING") "Pause" else "Resume",
+                                    color = ChatTextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(if (!isSendingVn) ChatAccentWhite else ChatSurface)
+                                    .clickable(enabled = !isSendingVn) {
+                                        DriveHaptics.tap(view)
+                                        sendVoiceNote()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSendingVn) {
+                                    CircularProgressIndicator(
+                                        color = ChatTextPrimary,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Rounded.Send,
+                                        contentDescription = "Send voice note",
+                                        tint = ChatBg,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Box(
+                } else {
+                    Row(
                         modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(if (inputText.isNotBlank()) ChatAccentWhite else ChatSurface)
-                            .clickable(enabled = inputText.isNotBlank()) {
-                                DriveHaptics.tap(view)
-                                sendMessage()
-                            },
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .background(ChatHeader)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            Icons.Rounded.Send,
-                            contentDescription = "Send",
-                            tint = if (inputText.isNotBlank()) ChatBg else ChatTextMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(ChatSurface)
+                                .border(1.dp, ChatBorder, RoundedCornerShape(22.dp))
+                                .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (inputText.isEmpty()) {
+                                    Text("Message #${target.name}", color = ChatTextMuted, fontSize = 14.sp)
+                                }
+                                BasicTextField(
+                                    value = inputText,
+                                    onValueChange = { newVal ->
+                                        inputText = newVal
+                                        val now = System.currentTimeMillis()
+                                        if (newVal.isNotBlank() && canSend && now - lastTypingPing > 3500L) {
+                                            lastTypingPing = now
+                                            scope.launch {
+                                                DriveChatStorage.broadcastTyping(
+                                                    telegramClient = telegramClient,
+                                                    chatId = sharedChatId,
+                                                    target = target,
+                                                    userId = currentUserId,
+                                                    userName = currentUserName.ifBlank { "Member" }
+                                                )
+                                            }
+                                        }
+                                    },
+                                    textStyle = TextStyle(color = ChatTextPrimary, fontSize = 14.sp),
+                                    cursorBrush = SolidColor(ChatAccentWhite),
+                                    maxLines = 4,
+                                    modifier = Modifier.fillMaxWidth().focusRequester(inputFocusRequester)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    DriveHaptics.tap(view)
+                                    showEmojiPickerForInput = true
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.EmojiEmotions,
+                                    contentDescription = "Emoji",
+                                    tint = ChatTextMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        if (inputText.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(ChatAccentWhite)
+                                    .clickable {
+                                        DriveHaptics.tap(view)
+                                        sendMessage()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Send,
+                                    contentDescription = "Send",
+                                    tint = ChatBg,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(ChatSurface)
+                                    .border(1.dp, ChatBorder, CircleShape)
+                                    .clickable {
+                                        val granted = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (granted) startVnRecordingInternal()
+                                        else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Mic,
+                                    contentDescription = "Voice note",
+                                    tint = ChatTextPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
                 }
             } else {
@@ -1161,7 +2423,7 @@ fun DriveChatDialog(
                                 .background(ChatSurface)
                                 .clickable {
                                     actionTarget = null
-                                    showCustomEmojiDialog = msg
+                                    showEmojiPickerForMessage = msg
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -1174,6 +2436,10 @@ fun DriveChatDialog(
                             replyTarget = msg
                             editingTarget = null
                             actionTarget = null
+                            scope.launch {
+                                runCatching { inputFocusRequester.requestFocus() }
+                                keyboardController?.show()
+                            }
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1228,34 +2494,85 @@ fun DriveChatDialog(
         )
     }
 
-    // Custom Emoji reaction dialog
-    showCustomEmojiDialog?.let { msg ->
-        var customEmoji by remember { mutableStateOf("") }
+    // Built-in Emoji Grid + Search picker (for both reactions and message bar)
+    if (showEmojiPickerForMessage != null || showEmojiPickerForInput) {
+        var emojiQuery by remember { mutableStateOf("") }
+        val filteredEmojis = remember(emojiQuery) {
+            val q = emojiQuery.trim().lowercase()
+            if (q.isEmpty()) FullEmojiCatalog
+            else FullEmojiCatalog.filter { it.keywords.contains(q) || it.emoji.contains(q) }
+        }
         AlertDialog(
-            onDismissRequest = { showCustomEmojiDialog = null },
+            onDismissRequest = {
+                showEmojiPickerForMessage = null
+                showEmojiPickerForInput = false
+            },
             containerColor = ChatHeader,
-            title = { Text("Add reaction", color = ChatTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold) },
-            text = {
-                OutlinedTextField(
-                    value = customEmoji,
-                    onValueChange = { if (it.length <= 4) customEmoji = it },
-                    placeholder = { Text("Type any emoji", color = ChatTextMuted) },
-                    singleLine = true,
-                    colors = chatDarkTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
+            shape = RoundedCornerShape(22.dp),
+            title = {
+                Text(
+                    text = if (showEmojiPickerForMessage != null) "Choose reaction" else "Emoji",
+                    color = ChatTextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             },
-            dismissButton = {
-                TextButton(onClick = { showCustomEmojiDialog = null }) { Text("Cancel", color = ChatTextMuted) }
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = emojiQuery,
+                        onValueChange = { emojiQuery = it },
+                        placeholder = { Text("Search emoji...", color = ChatTextMuted, fontSize = 13.sp) },
+                        singleLine = true,
+                        colors = chatDarkTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (filteredEmojis.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().height(180.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("No emoji found", color = ChatTextMuted, fontSize = 13.sp)
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(6),
+                            modifier = Modifier.fillMaxWidth().height(230.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            items(filteredEmojis, key = { it.emoji }) { entry ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            DriveHaptics.tap(view)
+                                            val reactMsg = showEmojiPickerForMessage
+                                            if (reactMsg != null) {
+                                                toggleReaction(reactMsg, entry.emoji)
+                                                showEmojiPickerForMessage = null
+                                            } else {
+                                                inputText += entry.emoji
+                                                showEmojiPickerForInput = false
+                                            }
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(entry.emoji, fontSize = 22.sp)
+                                }
+                            }
+                        }
+                    }
+                }
             },
             confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = ChatAccentWhite, contentColor = ChatBg),
-                    onClick = {
-                        if (customEmoji.isNotBlank()) toggleReaction(msg, customEmoji)
-                        showCustomEmojiDialog = null
-                    }
-                ) { Text("React") }
+                TextButton(onClick = {
+                    showEmojiPickerForMessage = null
+                    showEmojiPickerForInput = false
+                }) {
+                    Text("Close", color = ChatTextMuted)
+                }
             }
         )
     }

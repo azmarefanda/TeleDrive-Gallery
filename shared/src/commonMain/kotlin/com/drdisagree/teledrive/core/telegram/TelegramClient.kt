@@ -188,7 +188,33 @@ interface TelegramClient {
         canPromote: Boolean
     ): Result<Unit> =
         Result.failure(UnsupportedOperationException("Updating member rights is not supported on this platform"))
+
+    /** Sends a plain text chat message directly to a Telegram shared channel/group. */
+    suspend fun sendTextMessage(chatId: Long, text: String): Result<Long> =
+        Result.failure(UnsupportedOperationException("Text messages are not supported on this platform"))
+
+    /** Edits a plain text chat message in place. */
+    suspend fun editTextMessage(chatId: Long, messageId: Long, text: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Editing text messages is not supported on this platform"))
+
+    /** Fetches recent plain text chat messages from a Telegram shared channel/group. */
+    suspend fun fetchTextMessages(chatId: Long, fromMessageId: Long = 0L, limit: Int = 80): List<TelegramTextMessage> =
+        emptyList()
+
+    /** Emits a Telegram typing indicator in the chat (best-effort). */
+    suspend fun sendTypingAction(chatId: Long) = Unit
+
+    /** Realtime stream of (userId, isTyping) in the chat. */
+    fun typingUpdates(chatId: Long): Flow<Pair<Long, Boolean>> = kotlinx.coroutines.flow.emptyFlow()
 }
+
+data class TelegramTextMessage(
+    val messageId: Long,
+    val senderId: Long,
+    val text: String,
+    val timestampMs: Long,
+    val isEdited: Boolean = false
+)
 
 data class SharedMemberInfo(
     val userId: Long,

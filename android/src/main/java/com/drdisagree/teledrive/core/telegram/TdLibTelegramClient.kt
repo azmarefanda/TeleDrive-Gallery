@@ -1453,6 +1453,67 @@ class TdLibTelegramClient(
         send<TdApi.Ok>(TdApi.CloseChat(chatId))
     }
 
+    override suspend fun sendTextMessage(chatId: Long, text: String): Result<Long> = runCatching {
+        val content = TdApi.InputMessageText(
+            TdApi.FormattedText(text, emptyArray()),
+            null,
+            false
+        )
+        val sent = paced { send<TdApi.Message>(TdApi.SendMessage(chatId, null, null, null, null, content)) }
+        sent.id
+    }
+
+    override suspend fun editTextMessage(chatId: Long, messageId: Long, text: String): Result<Unit> = runCatching {
+        val content = TdApi.InputMessageText(
+            TdApi.FormattedText(text, emptyArray()),
+            null,
+            false
+        )
+        paced { send<TdApi.Message>(TdApi.EditMessageText(chatId, messageId, null, content)) }
+        Unit
+    }
+
+    override suspend fun fetchTextMessages(
+        chatId: Long,
+        fromMessageId: Long,
+        limit: Int
+    ): List<TelegramTextMessage> = runCatching {
+        if (fromMessageId == 0L) {
+            runCatching { send<TdApi.Ok>(TdApi.OpenChat(chatId)) }
+        }
+        val found = searchMessages(chatId, fromMessageId, limit)
+        found.messages.mapNotNull { msg ->
+            val textContent = msg.content as? TdApi.MessageText ?: return@mapNotNull null
+            val rawText = textContent.text?.text ?: return@mapNotNull null
+            val senderId = (msg.senderId as? TdApi.MessageSenderUser)?.userId ?: 0L
+            TelegramTextMessage(
+                messageId = msg.id,
+                senderId = senderId,
+                text = rawText,
+                timestampMs = msg.date.toLong() * 1000L,
+                isEdited = msg.editDate > 0
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    override suspend fun sendTypingAction(chatId: Long) {
+        runCatching {
+            send<TdApi.Ok>(TdApi.SendChatAction(chatId, null, null, TdApi.ChatActionTyping()))
+        }
+    }
+
+    override fun typingUpdates(chatId: Long): Flow<Pair<Long, Boolean>> = updates.mapNotNull { update ->
+        when (update) {
+            is TdApi.UpdateChatAction -> {
+                if (update.chatId != chatId) return@mapNotNull null
+                val uid = (update.senderId as? TdApi.MessageSenderUser)?.userId ?: return@mapNotNull null
+                val isTyping = update.action is TdApi.ChatActionTyping
+                uid to isTyping
+            }
+            else -> null
+        }
+    }
+
     private fun TdApi.MessageContent.captionText(): String? = when (this) {
         is TdApi.MessageDocument -> caption?.text
         is TdApi.MessageAudio -> caption?.text

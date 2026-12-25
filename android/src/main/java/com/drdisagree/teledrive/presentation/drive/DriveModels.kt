@@ -188,8 +188,14 @@ data class DriveChatMessage(
     val replyToSender: String? = null,
     val replyToText: String? = null,
     val pinned: Boolean = false,
-    val reactions: Map<String, List<Long>> = emptyMap()
-)
+    val reactions: Map<String, List<Long>> = emptyMap(),
+    val audioRemoteFileId: String? = null,
+    val audioLocalPath: String? = null,
+    val audioDurationSec: Int = 0
+) {
+    val isVoiceNote: Boolean
+        get() = !audioRemoteFileId.isNullOrBlank() || !audioLocalPath.isNullOrBlank() || audioDurationSec > 0
+}
 
 data class DriveProfileMediaItem(
     val id: String = UUID.randomUUID().toString(),
