@@ -270,7 +270,6 @@ fun DriveScreen(
     val activeTransferCount = activeTransfers.size
     var currentFolderId by remember { mutableStateOf<String?>(null) }
     var activeTab by remember { mutableStateOf(DriveNavTab.HOME) }
-    var myDriveProfile by remember(currentUserId) { mutableStateOf(DriveProfileStorage.loadLocal(context, currentUserId)) }
     var searchQuery by remember { mutableStateOf("") }
     var viewMode by remember { mutableStateOf(DriveViewMode.GRID) }
     var sortField by remember { mutableStateOf(DriveSortField.NAME) }
@@ -306,6 +305,7 @@ fun DriveScreen(
     var permanentDeleteTargets by remember { mutableStateOf<List<DriveEntry>>(emptyList()) }
 
     var currentUserId by remember { mutableStateOf(1001L) }
+    var myDriveProfile by remember(currentUserId) { mutableStateOf(DriveProfileStorage.loadLocal(context, currentUserId)) }
     val isCurrentUserAdmin = true
 
     LaunchedEffect(telegramClient) {
