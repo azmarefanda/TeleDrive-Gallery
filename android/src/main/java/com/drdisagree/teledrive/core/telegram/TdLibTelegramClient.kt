@@ -676,7 +676,7 @@ class TdLibTelegramClient(
     override suspend fun createSharedForumSupergroup(label: String): StorageChannel {
         awaitAuthorized()
         val title = driveTitle(label)
-        val chat = send(
+        val chat = send<TdApi.Chat>(
             TdApi.CreateNewSupergroupChat(
                 title,
                 true,
@@ -687,7 +687,15 @@ class TdLibTelegramClient(
                 false
             )
         )
-        SafeLog.d(TAG, "Created a new shared forum supergroup")
+        val type = chat.type as? TdApi.ChatTypeSupergroup
+        if (type == null || type.isChannel) {
+            throw TelegramException(400, "Telegram created a broadcast channel instead of a Forum Supergroup")
+        }
+        val sg = runCatching { send<TdApi.Supergroup>(TdApi.GetSupergroup(type.supergroupId)) }.getOrNull()
+        if (sg != null && !sg.isForum) {
+            runCatching { send<TdApi.Ok>(TdApi.ToggleSupergroupIsForum(type.supergroupId, true, false)) }
+        }
+        SafeLog.d(TAG, "Created a new shared forum supergroup (chatId=${chat.id}, sgId=${type.supergroupId})")
         return StorageChannel(chatId = chat.id, title = title, documentCount = 0)
     }
 

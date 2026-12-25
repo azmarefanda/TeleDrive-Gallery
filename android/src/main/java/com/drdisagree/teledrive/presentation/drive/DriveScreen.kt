@@ -507,6 +507,8 @@ fun DriveScreen(
                     it.caption.contains("#TD_DRIVE_MANIFEST") ||
                         it.fileName.contains("td_drive_manifest", ignoreCase = true)
                 } ?: continue
+                val isForumChat = runCatching { telegramClient.isForumSupergroup(chatId) }.getOrDefault(false)
+                if (!isForumChat) continue
                 store.setSharedChannelId(chatId)
                 store.setManifestMessageId(chatId, manifestDoc.messageId)
                 var downloadedPath: String? = null
@@ -3253,14 +3255,7 @@ fun DriveScreen(
             if (telegramClient == null) return@LaunchedEffect
             if (activeChatId == null || realLink.isNullOrBlank() || realLink!!.contains("teledrive-")) {
                 isWorking = true
-                val savedId = store.sharedChannelId()
-                val chatId = when {
-                    activeChatId != null -> activeChatId
-                    savedId != 0L -> savedId
-                    else -> runCatching {
-                        telegramClient.createStorageChannel("Shared").chatId
-                    }.getOrNull()?.also { store.setSharedChannelId(it) }
-                }
+                val chatId = ensureWritableSharedChannel(activeChatId)
                 if (chatId != null) {
                     activeChatId = chatId
                     val generated = runCatching {
@@ -3311,14 +3306,7 @@ fun DriveScreen(
                             if (uname.isNotEmpty() && telegramClient != null) {
                                 isWorking = true
                                 scope.launch {
-                                    val savedId = store.sharedChannelId()
-                                    val chatId = when {
-                                        activeChatId != null -> activeChatId
-                                        savedId != 0L -> savedId
-                                        else -> runCatching {
-                                            telegramClient.createStorageChannel("Shared").chatId
-                                        }.getOrNull()?.also { store.setSharedChannelId(it) }
-                                    }
+                                    val chatId = ensureWritableSharedChannel(activeChatId)
                                     if (chatId == null) {
                                         isWorking = false
                                         Toast.makeText(context, "Failed to prepare Telegram shared channel", Toast.LENGTH_LONG).show()
