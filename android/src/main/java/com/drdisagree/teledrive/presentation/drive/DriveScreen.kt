@@ -157,6 +157,7 @@ import com.drdisagree.teledrive.presentation.ViewerActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.koin.core.context.GlobalContext
 import java.io.File
