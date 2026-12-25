@@ -723,9 +723,9 @@ class TdLibTelegramClient(
         val chat = send<TdApi.Chat>(TdApi.GetChat(chatId))
         val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching false
         if (type.isChannel) return@runCatching false
-        val sg = send<TdApi.Supergroup>(TdApi.GetSupergroup(type.supergroupId))
-        sg.isForum
-    }.getOrDefault(false)
+        val sg = runCatching { send<TdApi.Supergroup>(TdApi.GetSupergroup(type.supergroupId)) }.getOrNull()
+        sg?.isForum ?: true
+    }.getOrDefault(true)
 
     override suspend fun sendTextMessageInTopic(chatId: Long, topicId: Long, text: String): Result<Long> = runCatching {
         val content = TdApi.InputMessageText(

@@ -669,10 +669,17 @@ fun DriveScreen(
             msg.contains("kicked")
     }
 
-    suspend fun recreateSharedChannel(): Long? {
-        if (telegramClient == null) return null
+    val sharedCreateLock = remember { kotlinx.coroutines.sync.Mutex() }
+
+    suspend fun recreateSharedChannel(): Long? = sharedCreateLock.withLock {
+        if (telegramClient == null) return@withLock null
+        val currentSaved = store.sharedChannelId()
+        if (currentSaved != 0L) {
+            val stillForum = runCatching { telegramClient.isForumSupergroup(currentSaved) }.getOrDefault(false)
+            if (stillForum) return@withLock currentSaved
+        }
         store.setSharedChannelId(0L)
-        return runCatching {
+        runCatching {
             telegramClient.createSharedForumSupergroup("Shared").chatId
         }.onSuccess { newId ->
             store.setSharedChannelId(newId)
@@ -2360,23 +2367,25 @@ fun DriveScreen(
                             // Reuse ONE single Telegram Shared channel across all Shared folders
                             if (finalShared && inheritedChatId == null && telegramClient != null) {
                                 scope.launch {
-                                    val savedId = store.sharedChannelId()
-                                    val savedIsForum = if (savedId != 0L) {
-                                        runCatching { telegramClient.isForumSupergroup(savedId) }.getOrDefault(false)
-                                    } else false
-                                    val chatId = if (savedId != 0L && savedIsForum) {
-                                        savedId
-                                    } else {
-                                        val createdResult = runCatching { telegramClient.createSharedForumSupergroup("Shared") }
-                                        val created = createdResult.getOrNull()
-                                        if (created != null) {
-                                            store.setSharedChannelId(created.chatId)
-                                            Toast.makeText(context, "Supergroup 'TeleDrive Shared' created", Toast.LENGTH_SHORT).show()
-                                            created.chatId
+                                    val chatId = sharedCreateLock.withLock {
+                                        val savedId = store.sharedChannelId()
+                                        val savedIsForum = if (savedId != 0L) {
+                                            runCatching { telegramClient.isForumSupergroup(savedId) }.getOrDefault(false)
+                                        } else false
+                                        if (savedId != 0L && savedIsForum) {
+                                            savedId
                                         } else {
-                                            val msg = createdResult.exceptionOrNull()?.message ?: "Unknown error"
-                                            Toast.makeText(context, "Could not create TeleDrive Shared: $msg", Toast.LENGTH_LONG).show()
-                                            0L
+                                            val createdResult = runCatching { telegramClient.createSharedForumSupergroup("Shared") }
+                                            val created = createdResult.getOrNull()
+                                            if (created != null) {
+                                                store.setSharedChannelId(created.chatId)
+                                                Toast.makeText(context, "Supergroup 'TeleDrive Shared' created", Toast.LENGTH_SHORT).show()
+                                                created.chatId
+                                            } else {
+                                                val msg = createdResult.exceptionOrNull()?.message ?: "Unknown error"
+                                                Toast.makeText(context, "Could not create TeleDrive Shared: $msg", Toast.LENGTH_LONG).show()
+                                                0L
+                                            }
                                         }
                                     }
                                     if (chatId != 0L) {
