@@ -266,7 +266,7 @@ object DriveProfileStorage {
                 val rawObj = JSONObject(rawJson)
                 val avatarRemoved = rawObj.optBoolean("avatarRemoved", false)
                 var remote = decodeProfile(rawJson, userId)
-                val localAvatarTarget = avatarFileFor(context, userId)
+                val localAvatarTarget = avatarFile(context, userId)
                 if (avatarRemoved) {
                     runCatching { if (localAvatarTarget.exists()) localAvatarTarget.delete() }
                     remote = remote.copy(avatarPath = null)
