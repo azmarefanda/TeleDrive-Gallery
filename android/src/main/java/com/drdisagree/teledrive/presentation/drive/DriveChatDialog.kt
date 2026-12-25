@@ -468,8 +468,7 @@ object DriveChatStorage {
                 }
             }
         }
-        if (inMsgBody) fields["Msg"] = msgLines.joinToString("
-").trim()
+        if (inMsgBody) fields["Msg"] = msgLines.joinToString("\n").trim()
         if (fields["Ver"] != "2") return null
         if (fields["Room"] != roomKey(target)) return null
         return fields
