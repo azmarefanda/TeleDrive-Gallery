@@ -679,8 +679,8 @@ class TdLibTelegramClient(
         val chat = send<TdApi.Chat>(
             TdApi.CreateNewSupergroupChat(
                 title,
-                true,
-                false,
+                false, // isChannel = false (supergroup, bukan broadcast channel)
+                true,  // isForum = true (Topics aktif otomatis)
                 STORAGE_CHAT_MARKER,
                 null,
                 0,
