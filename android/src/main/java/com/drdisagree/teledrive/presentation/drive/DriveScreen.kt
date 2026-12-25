@@ -2347,7 +2347,9 @@ fun DriveScreen(
                                 lastOpenedAt = now,
                                 isShared = finalShared,
                                 sharedChatId = inheritedChatId,
-                                inviteLink = inheritedInvite
+                                inviteLink = inheritedInvite,
+                                sharedMemberIds = if (finalShared && currentUserId != 0L) setOf(currentUserId) else emptySet(),
+                                memberRoles = if (finalShared && currentUserId != 0L) mapOf(currentUserId to "OWNER") else emptyMap()
                             )
                             DriveHaptics.confirmAction(context)
                             persist(listOf(newFolder) + entries)
@@ -2392,6 +2394,8 @@ fun DriveScreen(
                                                     inviteLink = realLink,
                                                     forumTopicId = topicId,
                                                     uploaderName = ownerName,
+                                                    sharedMemberIds = if (currentUserId != 0L) it.sharedMemberIds + currentUserId else it.sharedMemberIds,
+                                                    memberRoles = if (currentUserId != 0L) it.memberRoles + (currentUserId to "OWNER") else it.memberRoles,
                                                     memberProfiles = it.memberProfiles + (currentUserId to ownerName)
                                                 )
                                             } else it
@@ -2590,8 +2594,7 @@ fun DriveScreen(
             }
             val latestFolder = store.loadEntries().firstOrNull { it.id == folder.id } ?: folder
             val fromTelegram = rawMembers.filter { m ->
-                m.isCreator ||
-                    m.userId == latestFolder.uploaderUserId ||
+                m.userId == latestFolder.uploaderUserId ||
                     m.userId in latestFolder.sharedMemberIds ||
                     latestFolder.memberRoles.containsKey(m.userId)
             }
@@ -2664,13 +2667,12 @@ fun DriveScreen(
                         else -> {
                             val latestFolder = entries.firstOrNull { it.id == folder.id } ?: folder
                             val folderMembers = membersList.filter { m ->
-                                m.isCreator ||
-                                    m.userId == latestFolder.uploaderUserId ||
+                                m.userId == latestFolder.uploaderUserId ||
                                     m.userId in latestFolder.sharedMemberIds ||
                                     latestFolder.memberRoles.containsKey(m.userId)
                             }
                             fun roleOf(m: SharedMemberInfo): String = when {
-                                m.isCreator || m.userId == latestFolder.uploaderUserId -> "OWNER"
+                                latestFolder.memberRoles[m.userId] == "OWNER" || m.userId == latestFolder.uploaderUserId -> "OWNER"
                                 latestFolder.memberRoles[m.userId] != null -> latestFolder.memberRoles[m.userId]!!
                                 else -> "EDITOR"
                             }
@@ -2796,7 +2798,7 @@ fun DriveScreen(
                                             "EDITOR" -> 1
                                             else -> 0
                                         }
-                                        if (!member.isCreator && myRank >= 2 && myRank > targetRank) {
+                                        if (currentRole != "OWNER" && myRank >= 2 && myRank > targetRank) {
                                             Box {
                                                 IconButton(
                                                     onClick = {
@@ -2869,7 +2871,7 @@ fun DriveScreen(
             var canPromote by remember(target.userId) { mutableStateOf(target.canPromoteMembers) }
             var isSaving by remember(target.userId) { mutableStateOf(false) }
             val callerIsOwner = (latestForRights.uploaderUserId == currentUserId) ||
-                (membersList.firstOrNull { it.userId == currentUserId }?.isCreator == true)
+                (latestForRights.memberRoles[currentUserId] == "OWNER")
 
             AlertDialog(
                 onDismissRequest = { if (!isSaving) editRightsTarget = null },
