@@ -98,6 +98,7 @@ class ViewerActivity : Activity() {
     private var startX = 0f
     private var startY = 0f
     private var draggingAxis = 0 // 0 none, 1 horizontal swipe, 2 vertical dismiss
+    private var touchStartedOnAudioCover = false
     private val decel = DecelerateInterpolator(2.2f)
 
     private fun isOnline(): Boolean {
@@ -196,16 +197,29 @@ class ViewerActivity : Activity() {
                             startX = e.rawX
                             startY = e.rawY
                             draggingAxis = 0
+                            touchStartedOnAudioCover = isAudioOnly && isPointInsideView(e.rawX, e.rawY, audioArtContainer)
                         }
                         MotionEvent.ACTION_MOVE -> {
                             val dx = e.rawX - startX
                             val dy = e.rawY - startY
+                            val allowHorizontalSwipe = !isAudioOnly || touchStartedOnAudioCover
                             if (draggingAxis == 0 && (abs(dx) > dp(16) || abs(dy) > dp(16))) {
-                                draggingAxis = if (abs(dx) > abs(dy)) 1 else if (dy > 0) 2 else 0
+                                draggingAxis = when {
+                                    abs(dx) > abs(dy) && allowHorizontalSwipe -> 1
+                                    dy > 0 && (!isAudioOnly || touchStartedOnAudioCover) -> 2
+                                    else -> 0
+                                }
                             }
                             if (draggingAxis == 1) {
-                                // HorizontalPager-style 1:1 horizontal drag (keep crisp full opacity)
-                                translationX = dx
+                                val dir = if (dx < 0) 1 else -1
+                                if (canStep(dir)) {
+                                    // HorizontalPager-style 1:1 horizontal drag (keep crisp full opacity)
+                                    translationX = dx
+                                } else {
+                                    // Gentle edge resistance when there is no previous/next item
+                                    val maxPull = dp(48).toFloat()
+                                    translationX = (dx * 0.2f).coerceIn(-maxPull, maxPull)
+                                }
                                 alpha = 1f
                                 return true
                             } else if (draggingAxis == 2) {
@@ -230,8 +244,8 @@ class ViewerActivity : Activity() {
                                 val velocityX = (abs(dx) / elapsed.toFloat()) * 1000f
                                 val pageThreshold = width.coerceAtLeast(1) * 0.35f
                                 val isFling = velocityX > 900f && abs(dx) > dp(40)
-                                if (abs(dx) > pageThreshold || isFling) {
-                                    val dir = if (dx < 0) 1 else -1
+                                val dir = if (dx < 0) 1 else -1
+                                if ((abs(dx) > pageThreshold || isFling) && canStep(dir)) {
                                     val outX = if (dir > 0) -width.toFloat() else width.toFloat()
                                     animate().translationX(outX).alpha(1f).setDuration(200).setInterpolator(decel)
                                         .withEndAction { step(dir) }.start()
@@ -239,6 +253,7 @@ class ViewerActivity : Activity() {
                                     animate().translationX(0f).alpha(1f).setDuration(220).setInterpolator(decel).start()
                                 }
                                 draggingAxis = 0
+                                touchStartedOnAudioCover = false
                                 return true
                             } else if (draggingAxis == 2) {
                                 val dy = e.rawY - startY
@@ -261,8 +276,10 @@ class ViewerActivity : Activity() {
                                     if (video && !isAudioOnly) controls.animate().alpha(1f).setDuration(180).start()
                                 }
                                 draggingAxis = 0
+                                touchStartedOnAudioCover = false
                                 return true
                             }
+                            touchStartedOnAudioCover = false
                         }
                     }
                 }
@@ -1408,6 +1425,22 @@ class ViewerActivity : Activity() {
     }
 
     private fun zoomView() = if (video) null else stage.getChildAt(0)
+
+    private fun canStep(by: Int): Boolean {
+        val queue = viewerQueue
+        val here = queue.indexOfFirst { if (cloud != null) it.cloud?.id == cloud!!.id else it.uri == local }
+        return here >= 0 && queue.getOrNull(here + by) != null
+    }
+
+    private fun isPointInsideView(rawX: Float, rawY: Float, target: View?): Boolean {
+        if (target == null || target.visibility != View.VISIBLE || target.width <= 0 || target.height <= 0) return false
+        val loc = IntArray(2)
+        target.getLocationOnScreen(loc)
+        val x = rawX.toInt()
+        val y = rawY.toInt()
+        return x >= loc[0] && x <= loc[0] + target.width &&
+            y >= loc[1] && y <= loc[1] + target.height
+    }
 
     private fun step(by: Int) {
         val queue = viewerQueue
