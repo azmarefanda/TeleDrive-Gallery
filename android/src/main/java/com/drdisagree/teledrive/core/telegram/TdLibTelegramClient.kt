@@ -718,6 +718,40 @@ class TdLibTelegramClient(
         true
     }.getOrDefault(false)
 
+    override suspend fun isForumSupergroup(chatId: Long): Boolean = runCatching {
+        awaitAuthorized()
+        val chat = send<TdApi.Chat>(TdApi.GetChat(chatId))
+        val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching false
+        if (type.isChannel) return@runCatching false
+        val sg = send<TdApi.Supergroup>(TdApi.GetSupergroup(type.supergroupId))
+        sg.isForum
+    }.getOrDefault(false)
+
+    override suspend fun sendTextMessageInTopic(chatId: Long, topicId: Long, text: String): Result<Long> = runCatching {
+        val content = TdApi.InputMessageText(
+            TdApi.FormattedText(text, emptyArray()),
+            null,
+            false
+        )
+        val msgTopic: TdApi.MessageTopic? = if (topicId != 0L) TdApi.MessageTopicForum(topicId.toInt()) else null
+        val sent = paced { send<TdApi.Message>(TdApi.SendMessage(chatId, msgTopic, null, null, null, content)) }
+        sent.id
+    }
+
+    override suspend fun sendTypingActionInTopic(chatId: Long, topicId: Long) {
+        runCatching {
+            val msgTopic: TdApi.MessageTopic? = if (topicId != 0L) TdApi.MessageTopicForum(topicId.toInt()) else null
+            send<TdApi.Ok>(TdApi.SendChatAction(chatId, msgTopic, null, TdApi.ChatActionTyping()))
+        }
+    }
+
+    override suspend fun sendStopTypingActionInTopic(chatId: Long, topicId: Long) {
+        runCatching {
+            val msgTopic: TdApi.MessageTopic? = if (topicId != 0L) TdApi.MessageTopicForum(topicId.toInt()) else null
+            send<TdApi.Ok>(TdApi.SendChatAction(chatId, msgTopic, null, TdApi.ChatActionCancel()))
+        }
+    }
+
     override suspend fun editDocument(
         chatId: Long,
         messageId: Long,

@@ -598,7 +598,19 @@ fun DriveScreen(
                         } ?: existing?.memberProfiles.orEmpty(),
                         mirroredToShared = true
                     )
-                    currentLocal[id] = remoteEntry
+                    val mergedEntry = if (existing != null) {
+                        val mergedProfiles = existing.memberProfiles + remoteEntry.memberProfiles
+                        val mergedMembers = existing.sharedMemberIds + remoteEntry.sharedMemberIds
+                        val mergedRoles = existing.memberRoles + remoteEntry.memberRoles
+                        val base = if (remoteEntry.modifiedAt >= existing.modifiedAt) remoteEntry else existing
+                        base.copy(
+                            memberProfiles = mergedProfiles,
+                            sharedMemberIds = mergedMembers,
+                            memberRoles = mergedRoles,
+                            forumTopicId = if (remoteEntry.forumTopicId != 0L) remoteEntry.forumTopicId else existing.forumTopicId
+                        )
+                    } else remoteEntry
+                    currentLocal[id] = mergedEntry
                 }
                 val mergedList = currentLocal.values.toList()
                 persist(mergedList)
@@ -683,7 +695,10 @@ fun DriveScreen(
         }
         if (candidate != null) {
             val exists = runCatching { telegramClient.chatExists(candidate) }.getOrNull()
-            if (exists == true) {
+            val isForum = if (exists == true) {
+                runCatching { telegramClient.isForumSupergroup(candidate) }.getOrDefault(false)
+            } else false
+            if (exists == true && isForum) {
                 runCatching { telegramClient.openChat(candidate) }
                 if (savedId != candidate) store.setSharedChannelId(candidate)
                 return candidate
@@ -844,7 +859,7 @@ fun DriveScreen(
                 isCloudSynced = false,
                 isUploading = true,
                 uploaderUserId = currentUserId,
-                uploaderName = "Me",
+                uploaderName = myDriveProfile.nickname.ifBlank { "Member" },
                 createdAt = now,
                 modifiedAt = now,
                 lastOpenedAt = now,
@@ -2326,7 +2341,7 @@ fun DriveScreen(
                                 kind = DriveItemKind.FOLDER,
                                 isCloudSynced = true,
                                 uploaderUserId = currentUserId,
-                                uploaderName = "Me",
+                                uploaderName = myDriveProfile.nickname.ifBlank { "Member" },
                                 createdAt = now,
                                 modifiedAt = now,
                                 lastOpenedAt = now,
@@ -2344,7 +2359,10 @@ fun DriveScreen(
                             if (finalShared && inheritedChatId == null && telegramClient != null) {
                                 scope.launch {
                                     val savedId = store.sharedChannelId()
-                                    val chatId = if (savedId != 0L) {
+                                    val savedIsForum = if (savedId != 0L) {
+                                        runCatching { telegramClient.isForumSupergroup(savedId) }.getOrDefault(false)
+                                    } else false
+                                    val chatId = if (savedId != 0L && savedIsForum) {
                                         savedId
                                     } else {
                                         val createdResult = runCatching { telegramClient.createSharedForumSupergroup("Shared") }

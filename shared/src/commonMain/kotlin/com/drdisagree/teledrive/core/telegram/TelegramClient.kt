@@ -219,6 +219,19 @@ interface TelegramClient {
 
     /** Renames an existing Forum Topic inside a Supergroup. */
     suspend fun editForumTopic(chatId: Long, messageThreadId: Long, name: String): Boolean = false
+
+    /** Returns true only if chatId is a Supergroup with Forum Topics enabled (not a broadcast channel). */
+    suspend fun isForumSupergroup(chatId: Long): Boolean = false
+
+    /** Sends a plain text message inside a Forum Topic (or General when topicId == 0L). */
+    suspend fun sendTextMessageInTopic(chatId: Long, topicId: Long, text: String): Result<Long> =
+        sendTextMessage(chatId, text)
+
+    /** Emits a typing action inside a Forum Topic (or General when topicId == 0L). */
+    suspend fun sendTypingActionInTopic(chatId: Long, topicId: Long) = sendTypingAction(chatId)
+
+    /** Stops a typing action inside a Forum Topic (or General when topicId == 0L). */
+    suspend fun sendStopTypingActionInTopic(chatId: Long, topicId: Long) = sendStopTypingAction(chatId)
 }
 
 data class TelegramTextMessage(

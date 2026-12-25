@@ -1270,11 +1270,11 @@ fun DriveChatDialog(
     LaunchedEffect(inputText, canSend, sharedChatId) {
         if (telegramClient == null || sharedChatId == null || sharedChatId == 0L || !canSend) return@LaunchedEffect
         if (inputText.isBlank()) {
-            runCatching { telegramClient.sendStopTypingAction(sharedChatId) }
+            runCatching { telegramClient.sendStopTypingActionInTopic(sharedChatId, target.forumTopicId) }
             return@LaunchedEffect
         }
         delay(1500L)
-        runCatching { telegramClient.sendStopTypingAction(sharedChatId) }
+        runCatching { telegramClient.sendStopTypingActionInTopic(sharedChatId, target.forumTopicId) }
     }
 
     LaunchedEffect(roomKey, sharedChatId) {
@@ -1375,8 +1375,9 @@ fun DriveChatDialog(
                 } else {
                     val created = nextList.lastOrNull()
                     if (created != null) {
-                        val sentRes = telegramClient.sendTextMessage(
+                        val sentRes = telegramClient.sendTextMessageInTopic(
                             sharedChatId,
+                            target.forumTopicId,
                             DriveChatStorage.formatForTelegram(target, created, role = myRole)
                         )
                         sentRes.onSuccess { tgMsgId ->
@@ -1390,7 +1391,7 @@ fun DriveChatDialog(
                             }
                             Toast.makeText(context, "Send failed: $reason", Toast.LENGTH_LONG).show()
                         }
-                        runCatching { telegramClient.sendStopTypingAction(sharedChatId) }
+                        runCatching { telegramClient.sendStopTypingActionInTopic(sharedChatId, target.forumTopicId) }
                     }
                 }
             }
@@ -2344,7 +2345,7 @@ fun DriveChatDialog(
                                         if (newVal.isNotBlank() && canSend && telegramClient != null && sharedChatId != null && sharedChatId != 0L && now - lastTypingPing > 2500L) {
                                             lastTypingPing = now
                                             scope.launch {
-                                                runCatching { telegramClient.sendTypingAction(sharedChatId) }
+                                                runCatching { telegramClient.sendTypingActionInTopic(sharedChatId, target.forumTopicId) }
                                             }
                                         }
                                     },
