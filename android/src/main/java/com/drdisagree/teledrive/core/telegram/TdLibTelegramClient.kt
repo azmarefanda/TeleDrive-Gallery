@@ -676,17 +676,31 @@ class TdLibTelegramClient(
     override suspend fun createSharedForumSupergroup(label: String): StorageChannel {
         awaitAuthorized()
         val title = driveTitle(label)
-        // TDLib 1.8.56: CreateNewSupergroupChat(title, isForum, isChannel, description, location,
-        // messageAutoDeleteTime, forImport). The forum flag comes BEFORE the channel flag, so
-        // (title, false, true, ...) is a broadcast channel, which is what the private drives use.
+        // Set fields explicitly by name so isForum/isChannel can never be swapped across TDLib versions.
         val chat = try {
             send<TdApi.Chat>(
-                TdApi.CreateNewSupergroupChat(title, true, false, STORAGE_CHAT_MARKER, null, 0, false)
+                TdApi.CreateNewSupergroupChat().apply {
+                    this.title = title
+                    this.isForum = true
+                    this.isChannel = false
+                    this.description = STORAGE_CHAT_MARKER
+                    this.location = null
+                    this.messageAutoDeleteTime = 0
+                    this.forImport = false
+                }
             )
         } catch (e: TelegramException) {
             SafeLog.d(TAG, "Direct forum creation failed (${e.message}), trying plain supergroup + Topics")
             send<TdApi.Chat>(
-                TdApi.CreateNewSupergroupChat(title, false, false, STORAGE_CHAT_MARKER, null, 0, false)
+                TdApi.CreateNewSupergroupChat().apply {
+                    this.title = title
+                    this.isForum = false
+                    this.isChannel = false
+                    this.description = STORAGE_CHAT_MARKER
+                    this.location = null
+                    this.messageAutoDeleteTime = 0
+                    this.forImport = false
+                }
             )
         }
         val type = chat.type as? TdApi.ChatTypeSupergroup
