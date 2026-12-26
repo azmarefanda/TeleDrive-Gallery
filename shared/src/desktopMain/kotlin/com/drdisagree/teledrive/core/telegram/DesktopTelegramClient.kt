@@ -504,8 +504,8 @@ class DesktopTelegramClient(
             val chat = send(
                 TdApi.CreateNewSupergroupChat(
                     STORAGE_CHAT_TITLE,
-                    false,
-                    true,
+                    true,   // isChannel = true (broadcast channel)
+                    false,  // isForum = false
                     STORAGE_CHAT_MARKER,
                     null,
                     0,
@@ -522,8 +522,8 @@ class DesktopTelegramClient(
         val chat = send(
             TdApi.CreateNewSupergroupChat(
                 title,
-                false,
-                true,
+                true,   // isChannel = true (broadcast channel)
+                false,  // isForum = false
                 STORAGE_CHAT_MARKER,
                 null,
                 0,
@@ -531,6 +531,32 @@ class DesktopTelegramClient(
             )
         )
         SafeLog.d(TAG, "Created an additional storage channel")
+        return StorageChannel(chatId = chat.id, title = title, documentCount = 0)
+    }
+
+    override suspend fun createSharedForumSupergroup(label: String): StorageChannel {
+        awaitAuthorized()
+        val title = driveTitle(label)
+        val chat = send<TdApi.Chat>(
+            TdApi.CreateNewSupergroupChat(
+                title,
+                false,  // isChannel = false (Supergroup, bukan channel)
+                true,   // isForum = true (Topics/Forum aktif)
+                STORAGE_CHAT_MARKER,
+                null,
+                0,
+                false
+            )
+        )
+        val type = chat.type as? TdApi.ChatTypeSupergroup
+        if (type == null || type.isChannel) {
+            throw TelegramException(400, "Telegram created a broadcast channel instead of a Forum Supergroup")
+        }
+        val sg = runCatching { send<TdApi.Supergroup>(TdApi.GetSupergroup(type.supergroupId)) }.getOrNull()
+        if (sg != null && !sg.isForum) {
+            runCatching { send<TdApi.Ok>(TdApi.ToggleSupergroupIsForum(type.supergroupId, true, false)) }
+        }
+        SafeLog.d(TAG, "Created a new shared forum supergroup (chatId=${chat.id}, sgId=${type.supergroupId})")
         return StorageChannel(chatId = chat.id, title = title, documentCount = 0)
     }
 
@@ -648,6 +674,15 @@ class DesktopTelegramClient(
         send<TdApi.Ok>(TdApi.DeleteChat(chatId))
         SafeLog.d(TAG, "Deleted a storage channel")
     }
+
+    override suspend fun isForumSupergroup(chatId: Long): Boolean = runCatching {
+        awaitAuthorized()
+        val chat = send<TdApi.Chat>(TdApi.GetChat(chatId))
+        val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching false
+        if (type.isChannel) return@runCatching false
+        val sg = runCatching { send<TdApi.Supergroup>(TdApi.GetSupergroup(type.supergroupId)) }.getOrNull()
+        sg?.isForum ?: false
+    }.getOrDefault(false)
 
 
     private fun driveTitle(label: String): String {
