@@ -695,8 +695,8 @@ fun DriveScreen(
         }.getOrNull()
     }
 
-    suspend fun ensureWritableSharedChannel(preferredId: Long?): Long? {
-        if (telegramClient == null) return null
+    suspend fun ensureWritableSharedChannel(preferredId: Long?): Long? = sharedCreateLock.withLock {
+        if (telegramClient == null) return@withLock null
         val savedId = store.sharedChannelId()
         val candidate = when {
             preferredId != null && preferredId != 0L -> preferredId
@@ -711,14 +711,14 @@ fun DriveScreen(
             if (exists == true && isForum) {
                 runCatching { telegramClient.openChat(candidate) }
                 if (savedId != candidate) store.setSharedChannelId(candidate)
-                return candidate
+                return@withLock candidate
             }
             if (exists == null) {
                 val opened = runCatching { telegramClient.openChat(candidate) }
-                if (opened.isSuccess) return candidate
+                if (opened.isSuccess) return@withLock candidate
             }
         }
-        return recreateSharedChannel()
+        return@withLock recreateSharedChannel()
     }
 
     LaunchedEffect(trackedCloudFiles) {

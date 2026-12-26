@@ -699,6 +699,44 @@ class TdLibTelegramClient(
         return StorageChannel(chatId = chat.id, title = title, documentCount = 0)
     }
 
+    override suspend fun listJoinedSharedChannels(knownChatIds: List<Long>): List<StorageChannel> {
+        awaitAuthorized()
+        val candidates = LinkedHashSet<Long>()
+        knownChatIds.filter { it != 0L }.forEach { candidates.add(it) }
+        runCatching { send(TdApi.SearchChatsOnServer("$STORAGE_CHAT_TITLE Shared", CHAT_SEARCH_LIMIT)) }
+            .getOrNull()?.chatIds?.forEach { candidates.add(it) }
+        runCatching { send(TdApi.SearchChatsOnServer(STORAGE_CHAT_TITLE, CHAT_SEARCH_LIMIT)) }
+            .getOrNull()?.chatIds?.forEach { candidates.add(it) }
+        runCatching { send(TdApi.SearchChats(STORAGE_CHAT_TITLE, CHAT_SEARCH_LIMIT)) }
+            .getOrNull()?.chatIds?.forEach { candidates.add(it) }
+        for (chatList in listOf(TdApi.ChatListMain(), TdApi.ChatListArchive())) {
+            loadEveryChat(chatList)
+            runCatching { send(TdApi.GetChats(chatList, CHAT_LIST_LIMIT)) }
+                .getOrNull()?.chatIds?.forEach { candidates.add(it) }
+        }
+        return candidates.mapNotNull { chatId ->
+            runCatching {
+                val chat = send<TdApi.Chat>(TdApi.GetChat(chatId))
+                val title = chat.title.orEmpty()
+                val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching null
+                // Accept both broadcast channels (private drive) and supergroups (shared forum).
+                // A Shared Forum Supergroup has isChannel == false, so do NOT require type.isChannel.
+                val matchesShared = title.contains("Shared", ignoreCase = true) && isDriveTitle(title)
+                if (!matchesShared && !isDriveTitle(title) && !hasStorageMarker(type.supergroupId)) {
+                    return@runCatching null
+                }
+                StorageChannel(
+                    chatId = chatId,
+                    title = title,
+                    photoPath = chat.photo?.small?.local?.path?.takeIf { it.isNotEmpty() },
+                    documentCount = documentCount(chatId)
+                )
+            }.getOrNull()
+        }.sortedByDescending { ch ->
+            if (ch.title.contains("Shared", ignoreCase = true)) Int.MAX_VALUE else ch.documentCount
+        }
+    }
+
     override suspend fun createForumTopic(chatId: Long, name: String): Long = runCatching {
         awaitAuthorized()
         val topic = send<TdApi.ForumTopicInfo>(
@@ -732,8 +770,8 @@ class TdLibTelegramClient(
         val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching false
         if (type.isChannel) return@runCatching false
         val sg = runCatching { send<TdApi.Supergroup>(TdApi.GetSupergroup(type.supergroupId)) }.getOrNull()
-        sg?.isForum ?: true
-    }.getOrDefault(true)
+        sg?.isForum ?: false
+    }.getOrDefault(false)
 
     override suspend fun sendTextMessageInTopic(chatId: Long, topicId: Long, text: String): Result<Long> = runCatching {
         val content = TdApi.InputMessageText(
