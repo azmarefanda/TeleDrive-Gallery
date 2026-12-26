@@ -678,11 +678,11 @@ class TdLibTelegramClient(
         val title = driveTitle(label)
         // Guaranteed non-channel path: create a Basic Group first (Telegram can NEVER turn
         // a Basic Group into a broadcast channel), upgrade it to a Supergroup, then enable Forum/Topics.
-        val basicChat = send<TdApi.Chat>(
+        val basicChat = send<TdApi.CreatedBasicGroupChat>(
             TdApi.CreateNewBasicGroupChat(longArrayOf(), title, 0)
         )
         val chat = send<TdApi.Chat>(
-            TdApi.UpgradeBasicGroupChatToSupergroupChat(basicChat.id)
+            TdApi.UpgradeBasicGroupChatToSupergroupChat(basicChat.chatId)
         )
         val type = chat.type as? TdApi.ChatTypeSupergroup
             ?: throw TelegramException(400, "Telegram did not upgrade basic group to a supergroup (got ${chat.type?.javaClass?.simpleName})")

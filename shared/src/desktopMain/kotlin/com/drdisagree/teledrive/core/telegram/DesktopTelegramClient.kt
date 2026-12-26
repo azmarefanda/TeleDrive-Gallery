@@ -537,11 +537,11 @@ class DesktopTelegramClient(
     override suspend fun createSharedForumSupergroup(label: String): StorageChannel {
         awaitAuthorized()
         val title = driveTitle(label)
-        val basicChat = send<TdApi.Chat>(
+        val basicChat = send<TdApi.CreatedBasicGroupChat>(
             TdApi.CreateNewBasicGroupChat(longArrayOf(), title, 0)
         )
         val chat = send<TdApi.Chat>(
-            TdApi.UpgradeBasicGroupChatToSupergroupChat(basicChat.id)
+            TdApi.UpgradeBasicGroupChatToSupergroupChat(basicChat.chatId)
         )
         val type = chat.type as? TdApi.ChatTypeSupergroup
             ?: throw TelegramException(400, "Telegram did not upgrade basic group to a supergroup (got ${chat.type?.javaClass?.simpleName})")
