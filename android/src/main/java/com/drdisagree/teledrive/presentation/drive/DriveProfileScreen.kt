@@ -254,9 +254,10 @@ object DriveProfileStorage {
                 val tag = tagFor(userId)
                 val targetName = fileNameFor(userId)
                 val page = telegramClient.fetchDocuments(sharedChatId, 0L, 60)
-                val doc = page.documents.firstOrNull {
-                    it.caption.trim().startsWith(tag) || it.fileName == targetName
-                } ?: return@withContext local
+                val doc = page.documents
+                    .filter { it.caption.trim().startsWith(tag) || it.fileName == targetName }
+                    .maxByOrNull { it.messageId }
+                    ?: return@withContext local
                 var downloadedPath: String? = null
                 telegramClient.downloadDocument(doc.remoteFileId).collect { ev ->
                     if (ev is TelegramDownloadEvent.Completed) downloadedPath = ev.localPath
@@ -273,9 +274,9 @@ object DriveProfileStorage {
                 } else {
                     val avatarTag = "#profile_avatar:$userId"
                     val avatarFileName = "profile_avatar_$userId.jpg"
-                    val avatarDoc = page.documents.firstOrNull {
-                        it.caption.trim().startsWith(avatarTag) || it.fileName == avatarFileName
-                    }
+                    val avatarDoc = page.documents
+                        .filter { it.caption.trim().startsWith(avatarTag) || it.fileName == avatarFileName }
+                        .maxByOrNull { it.messageId }
                     val needDownloadAvatar = avatarDoc != null &&
                         (!localAvatarTarget.isFile || remote.updatedAt >= local.updatedAt)
                     if (needDownloadAvatar && avatarDoc != null) {
@@ -350,9 +351,9 @@ object DriveProfileStorage {
                 val avatarTag = "#profile_avatar:${stamped.userId}"
                 val avatarFileName = "profile_avatar_${stamped.userId}.jpg"
                 val localAvatar = stamped.avatarPath?.let { File(it) }?.takeIf { it.isFile }
-                val existingAvatar = page.documents.firstOrNull {
-                    it.caption.trim().startsWith(avatarTag) || it.fileName == avatarFileName
-                }
+                val existingAvatar = page.documents
+                    .filter { it.caption.trim().startsWith(avatarTag) || it.fileName == avatarFileName }
+                    .maxByOrNull { it.messageId }
                 if (localAvatar != null) {
                     if (existingAvatar != null) {
                         runCatching {
@@ -412,9 +413,9 @@ object DriveProfileStorage {
                 val jsonObj = JSONObject(encodeProfile(stampedWithMedia))
                 jsonObj.put("avatarRemoved", localAvatar == null)
                 tmp.writeText(jsonObj.toString())
-                val existing = page.documents.firstOrNull {
-                    it.caption.trim().startsWith(tag) || it.fileName == targetName
-                }
+                val existing = page.documents
+                    .filter { it.caption.trim().startsWith(tag) || it.fileName == targetName }
+                    .maxByOrNull { it.messageId }
                 if (existing != null) {
                     telegramClient.editDocument(sharedChatId, existing.messageId, tmp.absolutePath, tag)
                 } else {

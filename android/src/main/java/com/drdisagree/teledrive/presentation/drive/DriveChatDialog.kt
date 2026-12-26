@@ -882,6 +882,10 @@ fun DriveChatDialog(
     fun resolveSenderName(senderId: Long, storedName: String): String {
         val profNick = profilesMap[senderId]?.nickname?.trim().orEmpty()
         if (profNick.isNotBlank()) return profNick
+        val tgUsername = membersMap[senderId]?.username?.trim()?.removePrefix("@").orEmpty()
+        if (tgUsername.isNotBlank()) return tgUsername
+        val tgDisplay = membersMap[senderId]?.displayName?.trim().orEmpty()
+        if (tgDisplay.isNotBlank()) return tgDisplay
         val manifestNick = target.memberProfiles[senderId]?.trim().orEmpty()
         if (manifestNick.isNotBlank()) return manifestNick
         val cleanStored = storedName.trim()

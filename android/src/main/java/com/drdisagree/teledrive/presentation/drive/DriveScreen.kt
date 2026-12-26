@@ -316,6 +316,19 @@ fun DriveScreen(
             if (realUser != null && realUser.id != 0L) {
                 val realId = realUser.id
                 currentUserId = realId
+                val loadedProf = DriveProfileStorage.loadLocal(context, realId)
+                val tgFallbackNick = realUser.username?.trim()?.removePrefix("@")?.takeIf { it.isNotBlank() }
+                    ?: listOfNotNull(realUser.firstName?.takeIf { it.isNotBlank() }, realUser.lastName?.takeIf { it.isNotBlank() }).joinToString(" ").trim()
+                myDriveProfile = if (loadedProf.nickname.isBlank() && tgFallbackNick.isNotBlank()) {
+                    loadedProf.copy(
+                        nickname = tgFallbackNick,
+                        username = realUser.username?.trim()?.removePrefix("@") ?: loadedProf.username
+                    )
+                } else {
+                    loadedProf.copy(
+                        username = realUser.username?.trim()?.removePrefix("@") ?: loadedProf.username
+                    )
+                }
                 val currentLocal = store.loadEntries()
                 var migrated = false
                 val updated = currentLocal.map { e ->
@@ -607,14 +620,11 @@ fun DriveScreen(
                         mirroredToShared = true
                     )
                     val mergedEntry = if (existing != null) {
-                        val mergedProfiles = existing.memberProfiles + remoteEntry.memberProfiles
-                        val mergedMembers = existing.sharedMemberIds + remoteEntry.sharedMemberIds
-                        val mergedRoles = existing.memberRoles + remoteEntry.memberRoles
                         val base = if (remoteEntry.modifiedAt >= existing.modifiedAt) remoteEntry else existing
                         base.copy(
-                            memberProfiles = mergedProfiles,
-                            sharedMemberIds = mergedMembers,
-                            memberRoles = mergedRoles,
+                            memberProfiles = base.memberProfiles,
+                            sharedMemberIds = base.sharedMemberIds,
+                            memberRoles = base.memberRoles,
                             forumTopicId = if (remoteEntry.forumTopicId != 0L) remoteEntry.forumTopicId else existing.forumTopicId
                         )
                     } else remoteEntry
@@ -1044,7 +1054,7 @@ fun DriveScreen(
         chain.reversed()
     }
 
-    val visibleItems = remember(entries, currentFolderId, activeTab, searchQuery, sortField, sortAscending, activeTypeFilter) {
+    val visibleItems = remember(entries, currentFolderId, currentUserId, activeTab, searchQuery, sortField, sortAscending, activeTypeFilter) {
         val byId = entries.associateBy { it.id }
         val filtered = entries.filter { item ->
             val trashMatch = if (showingTrash) item.isTrashed else !item.isTrashed
