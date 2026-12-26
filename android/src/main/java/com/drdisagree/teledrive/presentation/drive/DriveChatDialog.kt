@@ -1254,6 +1254,15 @@ fun DriveChatDialog(
         while (true) {
             delay(3200L)
             val pulled = DriveChatStorage.syncPull(context, telegramClient, sharedChatId, target)
+            val missingProfileIds = pulled.map { it.senderId }.filter { it != 0L && !profilesMap.containsKey(it) }.distinct()
+            if (missingProfileIds.isNotEmpty()) {
+                missingProfileIds.forEach { uid ->
+                    runCatching {
+                        val pulledProf = DriveProfileStorage.syncPull(context, telegramClient, sharedChatId, uid)
+                        profilesMap = profilesMap + (uid to pulledProf)
+                    }
+                }
+            }
             val merged = DriveChatStorage.mergeWithPending(pulled, messages)
             if (merged != messages) {
                 messages = merged
@@ -1537,7 +1546,15 @@ fun DriveChatDialog(
                         DriveHaptics.tap(view)
                         scope.launch {
                             isSyncing = true
-                            messages = DriveChatStorage.syncPull(context, telegramClient, sharedChatId, target)
+                            val pulledMessages = DriveChatStorage.syncPull(context, telegramClient, sharedChatId, target)
+                            messages = pulledMessages
+                            val senderIds = (pulledMessages.map { it.senderId } + currentUserId).filter { it != 0L }.distinct()
+                            senderIds.forEach { uid ->
+                                runCatching {
+                                    val pulledProf = DriveProfileStorage.syncPull(context, telegramClient, sharedChatId, uid)
+                                    profilesMap = profilesMap + (uid to pulledProf)
+                                }
+                            }
                             isSyncing = false
                             DriveChatStorage.markRead(context, roomKey)
                         }

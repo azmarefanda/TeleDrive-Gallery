@@ -257,7 +257,13 @@ object DriveProfileStorage {
                 val secondPage = if (firstPage.nextFromMessageId != 0L) {
                     runCatching { telegramClient.fetchDocuments(sharedChatId, firstPage.nextFromMessageId, 100) }.getOrNull()
                 } else null
-                val allDocs = firstPage.documents + (secondPage?.documents.orEmpty())
+                val thirdCursor = secondPage?.nextFromMessageId ?: 0L
+                val thirdPage = if (thirdCursor != 0L) {
+                    runCatching { telegramClient.fetchDocuments(sharedChatId, thirdCursor, 100) }.getOrNull()
+                } else null
+                val allDocs = firstPage.documents +
+                    (secondPage?.documents.orEmpty()) +
+                    (thirdPage?.documents.orEmpty())
                 val doc = allDocs
                     .filter { it.caption.trim().startsWith(tag) || it.fileName == targetName }
                     .maxByOrNull { it.messageId }
@@ -320,7 +326,7 @@ object DriveProfileStorage {
                         item.cloudFileId?.takeIf { it.isNotBlank() }
                     ).distinct()
                     if (candidateIds.isEmpty()) return@map item
-                    val ext = item.name.substringAfterLast('.', if (item.isVideo) "mp4" else "jpg")
+                    val ext = item.name.substringAfterLast('.', if (item.isVideo) "mp4" else "jpg").filter { it.isLetterOrDigit() }.lowercase().take(8).ifBlank { if (item.isVideo) "mp4" else "jpg" }
                     val targetFile = File(mediaDir, "pm_${userId}_${item.id}.$ext")
                     var resolvedRemoteId = candidateIds.first()
                     if (!targetFile.isFile) {
@@ -344,10 +350,18 @@ object DriveProfileStorage {
                     else item.copy(cloudFileId = resolvedRemoteId)
                 }
                 remote = remote.copy(mediaItems = syncedMedia)
-                if (remote.updatedAt >= local.updatedAt ||
+                val syncPrefs = context.getSharedPreferences("drive_avatar_sync", Context.MODE_PRIVATE)
+                val lastProfMsgId = syncPrefs.getLong("prof_mid_$userId", -1L)
+                val profileDocChanged = doc.messageId != lastProfMsgId ||
+                    remote.nickname != local.nickname ||
+                    remote.bio != local.bio ||
+                    remote.avatarColorHex != local.avatarColorHex
+                if (profileDocChanged ||
+                    remote.updatedAt >= local.updatedAt ||
                     (local.avatarPath.isNullOrBlank() && !remote.avatarPath.isNullOrBlank()) ||
                     remote.mediaItems.any { r -> r.localPath != null && File(r.localPath).isFile && local.mediaItems.none { it.id == r.id && !it.localPath.isNullOrBlank() && File(it.localPath).isFile } }
                 ) {
+                    syncPrefs.edit().putLong("prof_mid_$userId", doc.messageId).apply()
                     saveLocal(context, remote)
                     remote
                 } else local
@@ -370,7 +384,13 @@ object DriveProfileStorage {
                 val secondPage = if (firstPage.nextFromMessageId != 0L) {
                     runCatching { telegramClient.fetchDocuments(sharedChatId, firstPage.nextFromMessageId, 100) }.getOrNull()
                 } else null
-                val allDocs = firstPage.documents + (secondPage?.documents.orEmpty())
+                val thirdCursor = secondPage?.nextFromMessageId ?: 0L
+                val thirdPage = if (thirdCursor != 0L) {
+                    runCatching { telegramClient.fetchDocuments(sharedChatId, thirdCursor, 100) }.getOrNull()
+                } else null
+                val allDocs = firstPage.documents +
+                    (secondPage?.documents.orEmpty()) +
+                    (thirdPage?.documents.orEmpty())
                 val avatarTag = "#profile_avatar:${stamped.userId}"
                 val avatarFileName = "profile_avatar_${stamped.userId}.jpg"
                 val localAvatar = stamped.avatarPath?.let { File(it) }?.takeIf { it.isFile }
@@ -402,7 +422,7 @@ object DriveProfileStorage {
                 val uploadedMedia = stamped.mediaItems.map { item ->
                     val localFile = item.localPath?.let { File(it) }?.takeIf { it.isFile }
                     val mediaTag = "#profile_media:${stamped.userId}:${item.id}"
-                    val ext = item.name.substringAfterLast('.', if (item.isVideo) "mp4" else "jpg")
+                    val ext = item.name.substringAfterLast('.', if (item.isVideo) "mp4" else "jpg").filter { it.isLetterOrDigit() }.lowercase().take(8).ifBlank { if (item.isVideo) "mp4" else "jpg" }
                     val mediaFileName = "profile_media_${stamped.userId}_${item.id}.$ext"
                     val existingMediaDoc = allDocs.firstOrNull {
                         it.caption.trim().startsWith(mediaTag) || it.fileName == mediaFileName
@@ -472,8 +492,10 @@ fun ProfileAvatarView(
     borderColor: Color = Color(0xFF3A3A44),
     modifier: Modifier = Modifier
 ) {
-    val bmp = remember(photoPath) {
-        if (!photoPath.isNullOrBlank() && File(photoPath).exists()) {
+    val photoFile = if (!photoPath.isNullOrBlank()) File(photoPath) else null
+    val fileStamp = if (photoFile != null && photoFile.exists()) "${photoFile.lastModified()}_${photoFile.length()}" else ""
+    val bmp = remember(photoPath, fileStamp) {
+        if (photoFile != null && photoFile.exists()) {
             runCatching { BitmapFactory.decodeFile(photoPath) }.getOrNull()
         } else null
     }
@@ -1335,7 +1357,15 @@ fun DriveUserProfileCardDialog(
         )
     }
 
-    previewMedia?.let { ProfileMediaPreviewDialog(item = it, onDismiss = { previewMedia = null }) }
+    previewMedia?.let {
+        ProfileMediaPreviewDialog(
+            item = it,
+            telegramClient = telegramClient,
+            sharedChatId = sharedChatId,
+            ownerUserId = userId,
+            onDismiss = { previewMedia = null }
+        )
+    }
 }
 
 @Composable
@@ -1345,8 +1375,10 @@ private fun ProfileMediaThumbCard(
     canManage: Boolean = true,
     onClick: () -> Unit
 ) {
-    val bmp = remember(item.localPath) {
-        if (!item.isVideo && !item.localPath.isNullOrBlank() && File(item.localPath).exists()) {
+    val thumbFile = if (!item.localPath.isNullOrBlank()) File(item.localPath) else null
+    val thumbStamp = if (thumbFile != null && thumbFile.exists()) "${thumbFile.lastModified()}_${thumbFile.length()}" else ""
+    val bmp = remember(item.localPath, thumbStamp) {
+        if (!item.isVideo && thumbFile != null && thumbFile.exists()) {
             runCatching { BitmapFactory.decodeFile(item.localPath) }.getOrNull()
         } else null
     }
@@ -1467,25 +1499,102 @@ private fun ProfileAllMediaDialog(
 @Composable
 private fun ProfileMediaPreviewDialog(
     item: DriveProfileMediaItem,
+    telegramClient: TelegramClient? = null,
+    sharedChatId: Long? = null,
+    ownerUserId: Long = 0L,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    var resolvedPath by remember(item.id, item.localPath) {
+        mutableStateOf(item.localPath?.takeIf { File(it).isFile })
+    }
+    var isDownloading by remember(item.id) { mutableStateOf(false) }
+    var downloadError by remember(item.id) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(item.id, telegramClient, sharedChatId, ownerUserId) {
+        if (resolvedPath != null && File(resolvedPath!!).isFile) return@LaunchedEffect
+        if (telegramClient == null) return@LaunchedEffect
+        isDownloading = true
+        downloadError = null
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val mediaDir = File(context.filesDir, "profile_media").apply { mkdirs() }
+                val ext = item.name.substringAfterLast('.', if (item.isVideo) "mp4" else "jpg")
+                    .filter { it.isLetterOrDigit() }.lowercase().take(8)
+                    .ifBlank { if (item.isVideo) "mp4" else "jpg" }
+                val targetFile = File(mediaDir, "pm_${ownerUserId}_${item.id}.$ext")
+                if (targetFile.isFile) {
+                    resolvedPath = targetFile.absolutePath
+                    return@runCatching
+                }
+                val candidateIds = mutableListOf<String>()
+                if (sharedChatId != null && sharedChatId != 0L) {
+                    val p1 = runCatching { telegramClient.fetchDocuments(sharedChatId, 0L, 100) }.getOrNull()
+                    val p2 = if (p1 != null && p1.nextFromMessageId != 0L) {
+                        runCatching { telegramClient.fetchDocuments(sharedChatId, p1.nextFromMessageId, 100) }.getOrNull()
+                    } else null
+                    val docs = (p1?.documents.orEmpty()) + (p2?.documents.orEmpty())
+                    val mediaTag = "#profile_media:${ownerUserId}:${item.id}"
+                    val found = docs.firstOrNull {
+                        it.caption.trim().startsWith(mediaTag) ||
+                            it.fileName.startsWith("profile_media_${ownerUserId}_${item.id}")
+                    }
+                    if (!found?.remoteFileId.isNullOrBlank()) candidateIds.add(found!!.remoteFileId)
+                }
+                if (!item.cloudFileId.isNullOrBlank()) candidateIds.add(item.cloudFileId!!)
+                for (cid in candidateIds.distinct()) {
+                    var dlPath: String? = null
+                    runCatching {
+                        telegramClient.downloadDocument(cid).collect { ev ->
+                            if (ev is TelegramDownloadEvent.Completed) dlPath = ev.localPath
+                        }
+                    }
+                    if (!dlPath.isNullOrBlank()) {
+                        runCatching { File(dlPath!!).copyTo(targetFile, overwrite = true) }
+                        if (targetFile.isFile) {
+                            resolvedPath = targetFile.absolutePath
+                            break
+                        }
+                    }
+                }
+                if (resolvedPath == null) downloadError = "Media unavailable or not yet synced"
+            }.onFailure { err ->
+                downloadError = err.message ?: "Download failed"
+            }
+        }
+        isDownloading = false
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-            if (item.isVideo && !item.localPath.isNullOrBlank() && File(item.localPath).exists()) {
+            val activePath = resolvedPath
+            if (isDownloading) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
+                    Text("Loading media...", color = Color.White, fontSize = 13.sp)
+                }
+            } else if (item.isVideo && !activePath.isNullOrBlank() && File(activePath).isFile) {
                 AndroidView(
                     factory = { ctx ->
                         VideoView(ctx).apply {
-                            setVideoURI(Uri.fromFile(File(item.localPath)))
+                            val mc = android.widget.MediaController(ctx)
+                            mc.setAnchorView(this)
+                            setMediaController(mc)
+                            setVideoURI(Uri.fromFile(File(activePath)))
                             setOnPreparedListener { mp -> mp.isLooping = true; start() }
                         }
                     },
                     modifier = Modifier.fillMaxWidth().align(Alignment.Center)
                 )
-            } else if (!item.localPath.isNullOrBlank() && File(item.localPath).exists()) {
-                val bmp = remember(item.localPath) { BitmapFactory.decodeFile(item.localPath) }
+            } else if (!activePath.isNullOrBlank() && File(activePath).isFile) {
+                val bmp = remember(activePath) { runCatching { BitmapFactory.decodeFile(activePath) }.getOrNull() }
                 if (bmp != null) {
                     Image(
                         bitmap = bmp.asImageBitmap(),
@@ -1493,9 +1602,11 @@ private fun ProfileMediaPreviewDialog(
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
+                } else {
+                    Text("Preview unavailable", color = Color.White, modifier = Modifier.align(Alignment.Center))
                 }
             } else {
-                Text("Preview unavailable", color = Color.White, modifier = Modifier.align(Alignment.Center))
+                Text(downloadError ?: "Preview unavailable", color = Color.White, modifier = Modifier.align(Alignment.Center))
             }
 
             IconButton(
