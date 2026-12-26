@@ -674,12 +674,11 @@ fun DriveScreen(
 
     val sharedCreateLock = remember { kotlinx.coroutines.sync.Mutex() }
 
-    suspend fun recreateSharedChannel(): Long? = sharedCreateLock.withLock {
-        recreateSharedChannelLocked()
-    }
-
-    /** Caller must hold sharedCreateLock. */
-    private suspend fun recreateSharedChannelLocked(): Long? {
+    /**
+     * Creates (or reuses) the single shared forum supergroup.
+     * Caller MUST hold sharedCreateLock; returns null on failure.
+     */
+    private suspend fun ensureSharedLocked(): Long? {
         if (telegramClient == null) return null
         val currentSaved = store.sharedChannelId()
         if (currentSaved != 0L) {
@@ -700,31 +699,11 @@ fun DriveScreen(
         }.getOrNull()
     }
 
-    suspend fun ensureWritableSharedChannel(preferredId: Long?): Long? = sharedCreateLock.withLock {
-        if (telegramClient == null) return@withLock null
-        val savedId = store.sharedChannelId()
-        val candidate = when {
-            preferredId != null && preferredId != 0L -> preferredId
-            savedId != 0L -> savedId
-            else -> null
-        }
-        if (candidate != null) {
-            val exists = runCatching { telegramClient.chatExists(candidate) }.getOrNull()
-            val isForum = if (exists == true) {
-                runCatching { telegramClient.isForumSupergroup(candidate) }.getOrDefault(false)
-            } else false
-            if (exists == true && isForum) {
-                runCatching { telegramClient.openChat(candidate) }
-                if (savedId != candidate) store.setSharedChannelId(candidate)
-                return@withLock candidate
-            }
-            if (exists == null) {
-                val opened = runCatching { telegramClient.openChat(candidate) }
-                if (opened.isSuccess) return@withLock candidate
-            }
-        }
-        return@withLock recreateSharedChannelLocked()
-    }
+    suspend fun ensureWritableSharedChannel(preferredId: Long?): Long? =
+        sharedCreateLock.withLock { ensureSharedLocked() }
+
+    suspend fun recreateSharedChannel(): Long? =
+        sharedCreateLock.withLock { ensureSharedLocked() }
 
     LaunchedEffect(trackedCloudFiles) {
         if (trackedCloudFiles.isEmpty()) return@LaunchedEffect
