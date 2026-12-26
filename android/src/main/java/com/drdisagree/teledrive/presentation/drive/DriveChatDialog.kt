@@ -60,10 +60,8 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
-import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
