@@ -1450,6 +1450,11 @@ fun DriveChatDialog(
         isSyncing = false
         if (messages.isNotEmpty()) {
             listState.scrollToItem(messages.lastIndex)
+            delay(60L)
+            if (messages.isNotEmpty()) {
+                listState.scrollToItem(messages.lastIndex)
+            }
+            unreadBelowCount = 0
         }
         DriveChatStorage.markRead(context, roomKey)
     }

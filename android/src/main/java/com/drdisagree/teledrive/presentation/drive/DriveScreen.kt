@@ -46,6 +46,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -1290,14 +1292,27 @@ fun DriveScreen(
                                 modifier = Modifier.size(19.dp)
                             )
                             if (unreadChat > 0) {
+                                val badgeText = if (unreadChat > 99) "99+" else unreadChat.toString()
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .padding(top = 6.dp, end = 6.dp)
-                                        .size(9.dp)
+                                        .offset(x = 2.dp, y = (-2).dp)
+                                        .defaultMinSize(minWidth = 17.dp, minHeight = 17.dp)
                                         .clip(CircleShape)
                                         .background(Color(0xFFFF453A))
-                                )
+                                        .border(1.5.dp, DarkBg, CircleShape)
+                                        .padding(horizontal = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = badgeText,
+                                        color = Color.White,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        lineHeight = 10.sp,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
