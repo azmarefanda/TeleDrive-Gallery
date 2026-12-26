@@ -1269,34 +1269,51 @@ fun DriveScreen(
                             activeFolderForChat.memberRoles[currentUserId] in setOf("OWNER", "ADMIN")
                     )
                     if (canShowFolderChat && activeFolderForChat != null) {
-                        val unreadChat = remember(activeFolderForChat.id, chatTarget) {
-                            DriveChatStorage.unreadCount(context, activeFolderForChat, currentUserId)
+                        var unreadChat by remember(activeFolderForChat.id) {
+                            mutableStateOf(DriveChatStorage.unreadCount(context, activeFolderForChat, currentUserId))
                         }
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(DarkTopBar)
-                                .border(1.dp, DarkBorder.copy(alpha = 0.6f), CircleShape)
-                                .clickable {
-                                    DriveHaptics.tap(view)
-                                    chatTarget = activeFolderForChat
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Forum,
-                                contentDescription = "Folder chat",
-                                tint = DarkTextPrimary,
-                                modifier = Modifier.size(19.dp)
-                            )
+                        LaunchedEffect(activeFolderForChat.id, chatTarget) {
+                            unreadChat = DriveChatStorage.unreadCount(context, activeFolderForChat, currentUserId)
+                            if (chatTarget == null && telegramClient != null) {
+                                val sChatId = activeFolderForChat.sharedChatId ?: store.sharedChannelId().takeIf { it != 0L }
+                                if (sChatId != null && sChatId != 0L) {
+                                    while (chatTarget == null) {
+                                        runCatching {
+                                            DriveChatStorage.syncPull(context, telegramClient, sChatId, activeFolderForChat)
+                                            unreadChat = DriveChatStorage.unreadCount(context, activeFolderForChat, currentUserId)
+                                        }
+                                        kotlinx.coroutines.delay(5000L)
+                                    }
+                                }
+                            }
+                        }
+                        Box(modifier = Modifier.size(42.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                                    .background(DarkTopBar)
+                                    .border(1.dp, DarkBorder.copy(alpha = 0.6f), CircleShape)
+                                    .clickable {
+                                        DriveHaptics.tap(view)
+                                        chatTarget = activeFolderForChat
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Forum,
+                                    contentDescription = "Folder chat",
+                                    tint = DarkTextPrimary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                             if (unreadChat > 0) {
                                 val badgeText = if (unreadChat > 99) "99+" else unreadChat.toString()
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .offset(x = 2.dp, y = (-2).dp)
-                                        .defaultMinSize(minWidth = 17.dp, minHeight = 17.dp)
+                                        .offset(x = 4.dp, y = (-3).dp)
+                                        .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
                                         .clip(CircleShape)
                                         .background(Color(0xFFFF453A))
                                         .border(1.5.dp, DarkBg, CircleShape)

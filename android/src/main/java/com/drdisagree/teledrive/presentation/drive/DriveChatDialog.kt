@@ -1286,7 +1286,8 @@ fun DriveChatDialog(
     var showNotifSettingsDialog by remember { mutableStateOf(false) }
     var notifMode by remember(roomKey) { mutableStateOf(DriveChatNotifPrefs.getMode(context, roomKey)) }
     var deleteConfirmTarget by remember { mutableStateOf<DriveChatMessage?>(null) }
-    var unreadBelowCount by remember(roomKey) { mutableStateOf(0) }
+    var unreadBelowIds by remember(roomKey) { mutableStateOf<Set<String>>(emptySet()) }
+    val unreadBelowCount = unreadBelowIds.size
     val isAtBottom by remember {
         derivedStateOf {
             val info = listState.layoutInfo
@@ -1294,12 +1295,15 @@ fun DriveChatDialog(
             if (total == 0) true
             else {
                 val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-                lastVisible >= total - 2
+                lastVisible >= total - 1
             }
         }
     }
-    LaunchedEffect(isAtBottom) {
-        if (isAtBottom) unreadBelowCount = 0
+    LaunchedEffect(isAtBottom, messages.size) {
+        if (isAtBottom && unreadBelowIds.isNotEmpty()) {
+            unreadBelowIds = emptySet()
+            DriveChatStorage.markRead(context, roomKey)
+        }
     }
     var profileCardTarget by remember { mutableStateOf<Triple<Long, String, Pair<String?, String?>>?>(null) }
     var isSyncing by remember { mutableStateOf(false) }
@@ -1376,11 +1380,21 @@ fun DriveChatDialog(
                 val incomingFromOthers = newlyArrived.filter { it.senderId != currentUserId }
                 if (incomingFromOthers.isNotEmpty()) {
                     if (isAtBottom) {
+                        unreadBelowIds = emptySet()
                         scope.launch {
                             if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
                         }
                     } else {
-                        unreadBelowCount += incomingFromOthers.size
+                        val lastVisibleIdx = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        val allNewIds = incomingFromOthers.map { it.id }.toSet()
+                        unreadBelowIds = unreadBelowIds + allNewIds
+                        // Also make sure any already-loaded messages strictly below the viewport are counted
+                        if (lastVisibleIdx >= 0 && lastVisibleIdx < messages.lastIndex) {
+                            val hiddenNewIds = messages.subList(lastVisibleIdx + 1, messages.size)
+                                .filter { it.senderId != currentUserId && it.id in prevIds.plus(allNewIds) && it.timestamp > DriveChatStorage.getLastReadTimestamp(context, roomKey) }
+                                .map { it.id }
+                            unreadBelowIds = unreadBelowIds + hiddenNewIds
+                        }
                     }
                     incomingFromOthers.forEach { inc ->
                         val repliedOrig = inc.replyToId?.let { rid -> merged.firstOrNull { it.id == rid } }
@@ -1408,7 +1422,9 @@ fun DriveChatDialog(
                 } else if (isAtBottom && messages.isNotEmpty()) {
                     scope.launch { listState.animateScrollToItem(messages.lastIndex) }
                 }
-                DriveChatStorage.markRead(context, roomKey)
+                if (isAtBottom) {
+                    DriveChatStorage.markRead(context, roomKey)
+                }
             }
         }
     }
@@ -1452,7 +1468,7 @@ fun DriveChatDialog(
             if (messages.isNotEmpty()) {
                 listState.scrollToItem(messages.lastIndex)
             }
-            unreadBelowCount = 0
+            unreadBelowIds = emptySet()
         }
         DriveChatStorage.markRead(context, roomKey)
     }
@@ -2212,7 +2228,7 @@ fun DriveChatDialog(
                         Surface(
                             onClick = {
                                 DriveHaptics.tap(view)
-                                unreadBelowCount = 0
+                                unreadBelowIds = emptySet()
                                 scope.launch {
                                     if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
                                 }
