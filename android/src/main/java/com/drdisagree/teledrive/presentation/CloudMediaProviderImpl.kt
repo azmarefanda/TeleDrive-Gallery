@@ -39,14 +39,22 @@ class CloudMediaProviderImpl : CloudMediaProvider() {
 
     override fun onCreate() = true
 
-    private fun cloud(): List<DriveFile> = runBlocking {
-        files.observeFiles(
-            FileQuerySpec(categories = listOf(FileCategory.IMAGE, FileCategory.VIDEO))
-        ).first()
-    }.filter { it.messageId != null && !it.isHidden && it.trashedAt == null }
-        .distinctBy { it.sizeBytes }
+    private fun isReady(): Boolean = GlobalContext.getOrNull() != null
 
-    private fun generation(list: List<DriveFile>) = list.maxOfOrNull { it.addedAt } ?: 0L
+    private fun cloud(): List<DriveFile> {
+        if (!isReady()) return emptyList()
+        return runCatching {
+            runBlocking {
+                files.observeFiles(
+                    FileQuerySpec(categories = listOf(FileCategory.IMAGE, FileCategory.VIDEO))
+                ).first()
+            }.filter { it.messageId != null && !it.isHidden && it.trashedAt == null }
+                .distinctBy { it.id }
+                .sortedByDescending { it.modifiedAt }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun generation(list: List<DriveFile>) = (list.maxOfOrNull { it.addedAt } ?: 0L).coerceAtLeast(1L)
 
     override fun onGetMediaCollectionInfo(extras: Bundle): Bundle {
         val list = runCatching { cloud() }.getOrDefault(emptyList())

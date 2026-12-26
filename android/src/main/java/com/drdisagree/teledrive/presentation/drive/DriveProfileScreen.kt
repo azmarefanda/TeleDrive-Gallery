@@ -709,7 +709,7 @@ fun ProfileAvatarCropDialog(
                     .background(Color(0xFF0A0A0D))
                     .pointerInput(Unit) {
                         detectTransformGestures { _, pan, zoom, _ ->
-                            scale = (scale * zoom).coerceIn(1f, 4f)
+                            scale = (scale * zoom).coerceIn(1f, 5f)
                             val nx = (offsetX + pan.x).coerceIn(-360f, 360f)
                             val ny = (offsetY + pan.y).coerceIn(-360f, 360f)
                             // Magnetic center snap
@@ -762,9 +762,11 @@ fun ProfileAvatarCropDialog(
                         val bmp = rawBitmap ?: return@Button
                         saving = true
                         scope.launch(Dispatchers.IO) {
-                            val side = min(bmp.width, bmp.height)
-                            val cx = (bmp.width - side) / 2
-                            val cy = (bmp.height - side) / 2
+                            val side = (min(bmp.width, bmp.height) / scale.coerceAtLeast(1f)).toInt().coerceIn(1, min(bmp.width, bmp.height))
+                            val panFracX = (-offsetX / (240f * scale.coerceAtLeast(1f))).coerceIn(-0.5f, 0.5f)
+                            val panFracY = (-offsetY / (240f * scale.coerceAtLeast(1f))).coerceIn(-0.5f, 0.5f)
+                            val cx = (((bmp.width - side) / 2f) + panFracX * bmp.width).toInt().coerceIn(0, bmp.width - side)
+                            val cy = (((bmp.height - side) / 2f) + panFracY * bmp.height).toInt().coerceIn(0, bmp.height - side)
                             val cropped = Bitmap.createBitmap(bmp, cx, cy, side, side)
                             val scaled = Bitmap.createScaledBitmap(cropped, 512, 512, true)
                             val dest = DriveProfileStorage.avatarFile(context, userId)
@@ -923,7 +925,7 @@ fun DriveProfileTabContent(
                 borderColor = Color(0xFF3E3E4A),
                 modifier = Modifier.clickable {
                     DriveHaptics.tap(view)
-                    avatarPicker.launch("image/*")
+                    runCatching { avatarPicker.launch("image/*") }
                 }
             )
             Spacer(Modifier.height(10.dp))

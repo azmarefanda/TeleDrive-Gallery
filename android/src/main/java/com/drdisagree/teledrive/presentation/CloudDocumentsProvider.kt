@@ -55,13 +55,20 @@ class CloudDocumentsProvider : DocumentsProvider() {
         SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(SimpleDateFormat("yyyy-MM", Locale.US).parse(m)!!)
     }.getOrDefault(m)
 
-    private fun cloud(category: FileCategory? = null): List<DriveFile> = runBlocking {
-        files.observeFiles(FileQuerySpec(categories = listOfNotNull(
-            category ?: FileCategory.IMAGE, if (category == null) FileCategory.VIDEO else null
-        ))).first()
-    }.filter { it.messageId != null && !it.isHidden && it.trashedAt == null }
-        .distinctBy { it.sizeBytes }
-        .sortedByDescending { it.modifiedAt }
+    private fun isReady(): Boolean = GlobalContext.getOrNull() != null
+
+    private fun cloud(category: FileCategory? = null): List<DriveFile> {
+        if (!isReady()) return emptyList()
+        return runCatching {
+            runBlocking {
+                files.observeFiles(FileQuerySpec(categories = listOfNotNull(
+                    category ?: FileCategory.IMAGE, if (category == null) FileCategory.VIDEO else null
+                ))).first()
+            }.filter { it.messageId != null && !it.isHidden && it.trashedAt == null }
+                .distinctBy { it.id }
+                .sortedByDescending { it.modifiedAt }
+        }.getOrDefault(emptyList())
+    }
 
     private fun find(documentId: String): DriveFile? = runBlocking {
         files.getFiles(listOf(documentId.removePrefix("f:"))).firstOrNull()
@@ -71,7 +78,7 @@ class CloudDocumentsProvider : DocumentsProvider() {
         .add(Document.COLUMN_DOCUMENT_ID, id)
         .add(Document.COLUMN_DISPLAY_NAME, name)
         .add(Document.COLUMN_MIME_TYPE, Document.MIME_TYPE_DIR)
-        .add(Document.COLUMN_FLAGS, 0)
+        .add(Document.COLUMN_FLAGS, Document.FLAG_DIR_PREFERS_GRID or Document.FLAG_DIR_PREFERS_LAST_MODIFIED)
 
     private fun MatrixCursor.file(f: DriveFile) = newRow()
         .add(Document.COLUMN_DOCUMENT_ID, "f:${f.id}")
@@ -85,7 +92,7 @@ class CloudDocumentsProvider : DocumentsProvider() {
         MatrixCursor(projection ?: rootColumns).apply {
             newRow().add(Root.COLUMN_ROOT_ID, "gallery")
                 .add(Root.COLUMN_DOCUMENT_ID, "root")
-                .add(Root.COLUMN_TITLE, "Gallery")
+                .add(Root.COLUMN_TITLE, "TeleDrive Gallery")
                 .add(Root.COLUMN_SUMMARY, "TeleDrive cloud")
                 .add(Root.COLUMN_ICON, R.drawable.ic_g_cloud)
                 .add(Root.COLUMN_FLAGS, 0)
