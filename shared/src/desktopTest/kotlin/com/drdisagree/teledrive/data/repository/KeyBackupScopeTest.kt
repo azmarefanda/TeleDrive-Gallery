@@ -222,7 +222,7 @@ class KeyBackupScopeTest {
             mimeType: String,
             caption: String,
             thumbnailPath: String?,
-            topicId: Long = 0L
+            topicId: Long
         ): Flow<TelegramUploadEvent> {
             add(chatId, fileName, caption, File(localPath).readBytes())
             return flowOf(TelegramUploadEvent.Completed(documents.last()))

@@ -103,7 +103,7 @@ internal class FakeTelegram : TelegramClient by unused() {
         mimeType: String,
         caption: String,
         thumbnailPath: String?,
-        topicId: Long = 0L
+        topicId: Long
     ): Flow<TelegramUploadEvent> {
         val content = File(localPath).readText()
         uploads += fileName to content
