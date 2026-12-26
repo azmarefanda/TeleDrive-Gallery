@@ -693,7 +693,7 @@ fun DriveScreen(
         }.onFailure { err ->
             Toast.makeText(
                 context,
-                "Failed to create TeleDrive Shared channel: ${err.message ?: err::class.simpleName}",
+                "Failed to create TeleDrive Shared supergroup: ${err.message ?: err::class.simpleName}",
                 Toast.LENGTH_LONG
             ).show()
         }.getOrNull()
@@ -2412,7 +2412,7 @@ fun DriveScreen(
                                         publishSharedManifest(chatId, updatedAfterCreate)
                                         Toast.makeText(context, "Shared folder \"$trimmed\" linked to TeleDrive Shared", Toast.LENGTH_SHORT).show()
                                     } else {
-                                        Toast.makeText(context, "Could not prepare TeleDrive Shared channel", Toast.LENGTH_LONG).show()
+                                        Toast.makeText(context, "Could not prepare TeleDrive Shared supergroup", Toast.LENGTH_LONG).show()
                                     }
                                 }
                             }

@@ -537,42 +537,26 @@ class DesktopTelegramClient(
     override suspend fun createSharedForumSupergroup(label: String): StorageChannel {
         awaitAuthorized()
         val title = driveTitle(label)
-        // Set fields explicitly by name so isForum/isChannel can never be swapped across TDLib versions.
-        val chat = try {
-            send<TdApi.Chat>(
-                TdApi.CreateNewSupergroupChat().apply {
-                    this.title = title
-                    this.isForum = true
-                    this.isChannel = false
-                    this.description = STORAGE_CHAT_MARKER
-                    this.location = null
-                    this.messageAutoDeleteTime = 0
-                    this.forImport = false
-                }
-            )
-        } catch (e: TelegramException) {
-            SafeLog.d(TAG, "Direct forum creation failed (${e.message}), trying plain supergroup + Topics")
-            send<TdApi.Chat>(
-                TdApi.CreateNewSupergroupChat().apply {
-                    this.title = title
-                    this.isForum = false
-                    this.isChannel = false
-                    this.description = STORAGE_CHAT_MARKER
-                    this.location = null
-                    this.messageAutoDeleteTime = 0
-                    this.forImport = false
-                }
-            )
-        }
+        val basicChat = send<TdApi.Chat>(
+            TdApi.CreateNewBasicGroupChat(longArrayOf(), title, 0)
+        )
+        val chat = send<TdApi.Chat>(
+            TdApi.UpgradeBasicGroupChatToSupergroupChat(basicChat.id)
+        )
         val type = chat.type as? TdApi.ChatTypeSupergroup
-        if (type == null || type.isChannel) {
-            throw TelegramException(400, "Telegram created a broadcast channel instead of a Forum Supergroup")
+            ?: throw TelegramException(400, "Telegram did not upgrade basic group to a supergroup (got ${chat.type?.javaClass?.simpleName})")
+        if (type.isChannel) {
+            throw TelegramException(400, "Telegram unexpectedly created a broadcast channel instead of a Forum Supergroup")
         }
-        val sg = runCatching { send<TdApi.Supergroup>(TdApi.GetSupergroup(type.supergroupId)) }.getOrNull()
-        if (sg != null && !sg.isForum) {
+        runCatching { send<TdApi.Ok>(TdApi.SetChatDescription(chat.id, STORAGE_CHAT_MARKER)) }
+        val sg = send<TdApi.Supergroup>(TdApi.GetSupergroup(type.supergroupId))
+        if (!sg.isForum) {
             runCatching { send<TdApi.Ok>(TdApi.ToggleSupergroupIsForum(type.supergroupId, true, false)) }
+                .onFailure {
+                    throw TelegramException(400, "Supergroup created but Topics could not be enabled: ${it.message}")
+                }
         }
-        SafeLog.d(TAG, "Created a new shared forum supergroup (chatId=${chat.id}, sgId=${type.supergroupId})")
+        SafeLog.d(TAG, "Created a new shared forum supergroup via basic-group upgrade (chatId=${chat.id}, sgId=${type.supergroupId})")
         return StorageChannel(chatId = chat.id, title = title, documentCount = 0)
     }
 
