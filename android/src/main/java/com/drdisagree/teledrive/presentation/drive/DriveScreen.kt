@@ -678,7 +678,7 @@ fun DriveScreen(
      * Creates (or reuses) the single shared forum supergroup.
      * Caller MUST hold sharedCreateLock; returns null on failure.
      */
-    private suspend fun ensureSharedLocked(): Long? {
+    suspend fun ensureSharedLocked(): Long? {
         if (telegramClient == null) return null
         val currentSaved = store.sharedChannelId()
         if (currentSaved != 0L) {
