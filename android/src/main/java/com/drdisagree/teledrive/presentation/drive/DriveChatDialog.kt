@@ -625,7 +625,7 @@ object DriveChatStorage {
                 val textOldest = rawBatch.minOfOrNull { it.messageId } ?: 0L
                 val docOldest = docPage?.documents?.minOfOrNull { it.messageId } ?: 0L
                 val oldestId = listOf(textOldest, docOldest).filter { it > 0L }.minOrNull() ?: 0L
-                val hasMore = (rawBatch.size >= batchSize || (docPage?.documents?.size ?: 0) >= batchSize) && oldestId > 0L
+                val hasMore = oldestId > 0L && (rawBatch.isNotEmpty() || docPage?.documents?.isNotEmpty() == true) && oldestId != fromMessageId
 
                 val baseList = if (fromMessageId == 0L) emptyList() else existing
                 val room = roomKey(target)
@@ -684,8 +684,13 @@ object DriveChatStorage {
         telegramClient: TelegramClient?,
         chatId: Long?,
         target: DriveEntry
-    ): List<DriveChatMessage> =
-        syncPullPage(telegramClient, chatId, target, fromMessageId = 0L, batchSize = 50).messages
+    ): List<DriveChatMessage> {
+        val result = syncPullPage(telegramClient, chatId, target, fromMessageId = 0L, batchSize = 50).messages
+        if (result.isNotEmpty()) {
+            saveLocal(context, roomKey(target), result)
+        }
+        return result
+    }
 
     suspend fun syncPush(
         context: Context,
@@ -956,7 +961,7 @@ fun DriveChatDialog(
     val keyboardController = LocalSoftwareKeyboardController.current
     val inputFocusRequester = remember { FocusRequester() }
     val roomKey = remember(target.id) { DriveChatStorage.roomKey(target) }
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (messages.size - 1).coerceAtLeast(0))
 
     // 100% cloud/stream: messages are loaded strictly from Telegram, never cached locally
     var messages by remember(roomKey) { mutableStateOf<List<DriveChatMessage>>(emptyList()) }
@@ -1449,7 +1454,16 @@ fun DriveChatDialog(
                 membersMap = list.associateBy { it.userId }
             }
         }
-        messages = DriveChatStorage.syncPull(context, telegramClient, sharedChatId, target)
+        val firstLoadedPage = DriveChatStorage.syncPullPage(
+            telegramClient = telegramClient,
+            chatId = sharedChatId,
+            target = target,
+            fromMessageId = 0L,
+            batchSize = 50
+        )
+        messages = firstLoadedPage.messages
+        oldestMessageId = firstLoadedPage.oldestMessageId
+        hasMoreMessages = firstLoadedPage.hasMore
         val initialSenderIds = (messages.map { it.senderId } + currentUserId).filter { it != 0L }.distinct()
         if (initialSenderIds.isNotEmpty()) {
             val localLoaded = initialSenderIds.associateWith { DriveProfileStorage.loadLocal(context, it) }
