@@ -961,10 +961,9 @@ fun DriveChatDialog(
     val keyboardController = LocalSoftwareKeyboardController.current
     val inputFocusRequester = remember { FocusRequester() }
     val roomKey = remember(target.id) { DriveChatStorage.roomKey(target) }
+    // Pre-seed from local cache so the chat opens instantly at the very bottom without flashing the top
+    var messages by remember(roomKey) { mutableStateOf(DriveChatStorage.loadLocal(context, roomKey)) }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (messages.size - 1).coerceAtLeast(0))
-
-    // 100% cloud/stream: messages are loaded strictly from Telegram, never cached locally
-    var messages by remember(roomKey) { mutableStateOf<List<DriveChatMessage>>(emptyList()) }
     var oldestMessageId by remember(roomKey) { mutableStateOf(0L) }
     var hasMoreMessages by remember(roomKey) { mutableStateOf(false) }
     var isLoadingMore by remember(roomKey) { mutableStateOf(false) }
