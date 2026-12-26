@@ -504,8 +504,8 @@ class TdLibTelegramClient(
             val chat = send(
                 TdApi.CreateNewSupergroupChat(
                     STORAGE_CHAT_TITLE,
-                    true,   // isChannel = true (broadcast channel)
-                    false,  // isForum = false
+                    false,
+                    true,
                     STORAGE_CHAT_MARKER,
                     null,
                     0,
@@ -661,8 +661,8 @@ class TdLibTelegramClient(
         val chat = send(
             TdApi.CreateNewSupergroupChat(
                 title,
-                true,   // isChannel = true (broadcast channel)
-                false,  // isForum = false
+                false,
+                true,
                 STORAGE_CHAT_MARKER,
                 null,
                 0,
@@ -676,24 +676,30 @@ class TdLibTelegramClient(
     override suspend fun createSharedForumSupergroup(label: String): StorageChannel {
         awaitAuthorized()
         val title = driveTitle(label)
-        val chat = send<TdApi.Chat>(
-            TdApi.CreateNewSupergroupChat(
-                title,
-                false,  // isChannel = false (Supergroup, bukan broadcast channel)
-                true,   // isForum = true (Supergroup dengan Topics/Forum aktif)
-                STORAGE_CHAT_MARKER,
-                null,
-                0,
-                false
+        // TDLib 1.8.56: CreateNewSupergroupChat(title, isForum, isChannel, description, location,
+        // messageAutoDeleteTime, forImport). The forum flag comes BEFORE the channel flag, so
+        // (title, false, true, ...) is a broadcast channel, which is what the private drives use.
+        val chat = try {
+            send<TdApi.Chat>(
+                TdApi.CreateNewSupergroupChat(title, true, false, STORAGE_CHAT_MARKER, null, 0, false)
             )
-        )
-        val type = chat.type as? TdApi.ChatTypeSupergroup
-        if (type == null || type.isChannel) {
-            throw TelegramException(400, "Telegram created a broadcast channel instead of a Forum Supergroup")
+        } catch (e: TelegramException) {
+            SafeLog.d(TAG, "Direct forum creation failed (${e.message}), trying plain supergroup + Topics")
+            send<TdApi.Chat>(
+                TdApi.CreateNewSupergroupChat(title, false, false, STORAGE_CHAT_MARKER, null, 0, false)
+            )
         }
-        val sg = runCatching { send<TdApi.Supergroup>(TdApi.GetSupergroup(type.supergroupId)) }.getOrNull()
-        if (sg != null && !sg.isForum) {
+        val type = chat.type as? TdApi.ChatTypeSupergroup
+            ?: throw TelegramException(400, "Telegram did not create a supergroup")
+        if (type.isChannel) {
+            throw TelegramException(400, "Telegram created a broadcast channel instead of a supergroup")
+        }
+        val sg = send<TdApi.Supergroup>(TdApi.GetSupergroup(type.supergroupId))
+        if (!sg.isForum) {
             runCatching { send<TdApi.Ok>(TdApi.ToggleSupergroupIsForum(type.supergroupId, true, false)) }
+                .onFailure {
+                    throw TelegramException(400, "Supergroup created but Topics could not be enabled: ${it.message}")
+                }
         }
         SafeLog.d(TAG, "Created a new shared forum supergroup (chatId=${chat.id}, sgId=${type.supergroupId})")
         return StorageChannel(chatId = chat.id, title = title, documentCount = 0)
@@ -710,7 +716,7 @@ class TdLibTelegramClient(
             )
         )
         topic.forumTopicId.toLong()
-    }.getOrDefault(0L)
+    }.onFailure { SafeLog.d(TAG, "createForumTopic failed: ${it.message}") }.getOrDefault(0L)
 
     override suspend fun editForumTopic(chatId: Long, messageThreadId: Long, name: String): Boolean = runCatching {
         awaitAuthorized()
@@ -732,8 +738,8 @@ class TdLibTelegramClient(
         val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching false
         if (type.isChannel) return@runCatching false
         val sg = runCatching { send<TdApi.Supergroup>(TdApi.GetSupergroup(type.supergroupId)) }.getOrNull()
-        sg?.isForum ?: false
-    }.getOrDefault(false)
+        sg?.isForum ?: true
+    }.getOrDefault(true)
 
     override suspend fun sendTextMessageInTopic(chatId: Long, topicId: Long, text: String): Result<Long> = runCatching {
         val content = TdApi.InputMessageText(
@@ -919,8 +925,6 @@ class TdLibTelegramClient(
             runCatching {
                 val chat = send<TdApi.Chat>(TdApi.GetChat(chatId))
                 val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching null
-                // Shared Drive requires a Supergroup Forum; never adopt a broadcast Channel
-                if (type.isChannel) return@runCatching null
                 val title = chat.title.orEmpty()
                 val matchesShared = title.contains("Shared", ignoreCase = true) && isDriveTitle(title)
                 if (!matchesShared && !isDriveTitle(title) && !hasStorageMarker(type.supergroupId)) {
@@ -1138,8 +1142,7 @@ class TdLibTelegramClient(
         fileName: String,
         mimeType: String,
         caption: String,
-        thumbnailPath: String?,
-        topicId: Long
+        thumbnailPath: String?
     ): Flow<TelegramUploadEvent> = callbackFlow<TelegramUploadEvent> {
         val thumbnail = thumbnailPath?.let {
             TdApi.InputThumbnail(TdApi.InputFileLocal(it), THUMBNAIL_EDGE, THUMBNAIL_EDGE)
@@ -1204,9 +1207,8 @@ class TdLibTelegramClient(
         }
 
         subscribed.await()
-        val msgTopic: TdApi.MessageTopic? = if (topicId != 0L) TdApi.MessageTopicForum(topicId.toInt()) else null
         val pending: TdApi.Message =
-            paced { send(TdApi.SendMessage(chatId, msgTopic, null, null, null, content)) }
+            paced { send(TdApi.SendMessage(chatId, null, null, null, null, content)) }
         sentMessageId = pending.id
         pendingFile.complete((pending.content as? TdApi.MessageDocument)?.document?.document?.id)
         pendingMessageId.complete(pending.id)

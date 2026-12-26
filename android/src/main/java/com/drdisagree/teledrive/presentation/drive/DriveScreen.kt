@@ -674,19 +674,15 @@ fun DriveScreen(
 
     val sharedCreateLock = remember { kotlinx.coroutines.sync.Mutex() }
 
-    /**
-     * Creates (or reuses) the single shared forum supergroup.
-     * Caller MUST hold sharedCreateLock; returns null on failure.
-     */
-    suspend fun ensureSharedLocked(): Long? {
-        if (telegramClient == null) return null
+    suspend fun recreateSharedChannel(): Long? = sharedCreateLock.withLock {
+        if (telegramClient == null) return@withLock null
         val currentSaved = store.sharedChannelId()
         if (currentSaved != 0L) {
             val stillForum = runCatching { telegramClient.isForumSupergroup(currentSaved) }.getOrDefault(false)
-            if (stillForum) return currentSaved
+            if (stillForum) return@withLock currentSaved
         }
         store.setSharedChannelId(0L)
-        return runCatching {
+        runCatching {
             telegramClient.createSharedForumSupergroup("Shared").chatId
         }.onSuccess { newId ->
             store.setSharedChannelId(newId)
@@ -699,11 +695,31 @@ fun DriveScreen(
         }.getOrNull()
     }
 
-    suspend fun ensureWritableSharedChannel(preferredId: Long?): Long? =
-        sharedCreateLock.withLock { ensureSharedLocked() }
-
-    suspend fun recreateSharedChannel(): Long? =
-        sharedCreateLock.withLock { ensureSharedLocked() }
+    suspend fun ensureWritableSharedChannel(preferredId: Long?): Long? {
+        if (telegramClient == null) return null
+        val savedId = store.sharedChannelId()
+        val candidate = when {
+            preferredId != null && preferredId != 0L -> preferredId
+            savedId != 0L -> savedId
+            else -> null
+        }
+        if (candidate != null) {
+            val exists = runCatching { telegramClient.chatExists(candidate) }.getOrNull()
+            val isForum = if (exists == true) {
+                runCatching { telegramClient.isForumSupergroup(candidate) }.getOrDefault(false)
+            } else false
+            if (exists == true && isForum) {
+                runCatching { telegramClient.openChat(candidate) }
+                if (savedId != candidate) store.setSharedChannelId(candidate)
+                return candidate
+            }
+            if (exists == null) {
+                val opened = runCatching { telegramClient.openChat(candidate) }
+                if (opened.isSuccess) return candidate
+            }
+        }
+        return recreateSharedChannel()
+    }
 
     LaunchedEffect(trackedCloudFiles) {
         if (trackedCloudFiles.isEmpty()) return@LaunchedEffect
@@ -908,31 +924,26 @@ fun DriveScreen(
                     }
                     val folderName = parent?.name ?: "Shared"
                     var uploadedMsgId: Long? = null
-                    suspend fun doSharedUpload(chatId: Long, topicId: Long): Result<Unit> = runCatching {
+                    suspend fun doSharedUpload(chatId: Long): Result<Unit> = runCatching {
                         uploadedMsgId = null
                         telegramClient.uploadDocument(
                             chatId = chatId,
                             localPath = tempFile.absolutePath,
                             fileName = item.name,
                             mimeType = item.mimeType,
-                            caption = buildSharedCaption(item, folderName, store.loadEntries()),
-                            topicId = topicId
+                            caption = buildSharedCaption(item, folderName, store.loadEntries())
                         ).collect { event ->
                             if (event is TelegramUploadEvent.Completed) {
                                 uploadedMsgId = event.document.messageId
                             }
                         }
                     }
-                    var sharedTopicId = item.forumTopicId
-                    if (sharedTopicId == 0L) {
-                        sharedTopicId = item.sharedChatId?.let { targetChatId }.takeIf { it != 0L } ?: 0L
-                    }
-                    var uploadResult = doSharedUpload(targetChatId, sharedTopicId)
+                    var uploadResult = doSharedUpload(targetChatId)
                     if (uploadResult.isFailure && isSharedChannelBrokenError(uploadResult.exceptionOrNull())) {
                         val freshChatId = recreateSharedChannel()
                         if (freshChatId != null && freshChatId != 0L) {
                             targetChatId = freshChatId
-                            uploadResult = doSharedUpload(freshChatId, sharedTopicId)
+                            uploadResult = doSharedUpload(freshChatId)
                         }
                     }
                     if (uploadResult.isSuccess && uploadedMsgId != null) {
@@ -2387,6 +2398,13 @@ fun DriveScreen(
                                         val topicId = runCatching {
                                             telegramClient.createForumTopic(chatId, trimmed)
                                         }.getOrDefault(0L)
+                                        if (topicId == 0L) {
+                                            Toast.makeText(
+                                                context,
+                                                "Topic could not be created; files will go to the General topic",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
                                         val ownerName = myDriveProfile.nickname.ifBlank { "Owner" }
                                         val updatedAfterCreate = store.loadEntries().map {
                                             if (it.id == newFolder.id) {
@@ -3586,8 +3604,7 @@ fun DriveScreen(
                                         localPath = savedFile.absolutePath,
                                         fileName = "cover_${folder.id}.jpg",
                                         mimeType = "image/jpeg",
-                                        caption = "#TD_FOLDER_COVER • ${folder.name}",
-                                        topicId = folder.forumTopicId
+                                        caption = "#TD_FOLDER_COVER • ${folder.name}"
                                     ).collect { ev ->
                                         if (ev is TelegramUploadEvent.Completed) {
                                             coverMsgId = ev.document.messageId
