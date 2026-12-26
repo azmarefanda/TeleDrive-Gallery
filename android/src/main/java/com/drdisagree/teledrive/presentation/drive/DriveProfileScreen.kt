@@ -813,6 +813,7 @@ fun DriveProfileTabContent(
     var showAllMediaDialog by remember { mutableStateOf(false) }
     var previewMedia by remember { mutableStateOf<DriveProfileMediaItem?>(null) }
     var captionTarget by remember { mutableStateOf<DriveProfileMediaItem?>(null) }
+    var deleteMediaConfirmTarget by remember { mutableStateOf<DriveProfileMediaItem?>(null) }
 
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) cropSourceUri = uri
@@ -1051,12 +1052,16 @@ fun DriveProfileTabContent(
         Spacer(Modifier.height(24.dp))
     }
 
-    // Edit Nickname & Bio dialog
+    // Edit Nickname & Bio dialog (with unsaved changes confirm dialog)
     if (showEditInfoDialog) {
         var nick by remember { mutableStateOf(profile.nickname) }
         var bio by remember { mutableStateOf(profile.bio) }
+        var showDiscardConfirm by remember { mutableStateOf(false) }
+        val hasUnsavedChanges = nick.trim() != profile.nickname.trim() || bio.trim() != profile.bio.trim()
         AlertDialog(
-            onDismissRequest = { showEditInfoDialog = false },
+            onDismissRequest = {
+                if (hasUnsavedChanges) showDiscardConfirm = true else showEditInfoDialog = false
+            },
             containerColor = ProfileCard,
             shape = RoundedCornerShape(22.dp),
             title = { Text("Edit Profile", color = ProfileTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
@@ -1081,12 +1086,16 @@ fun DriveProfileTabContent(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showEditInfoDialog = false }) { Text("Cancel", color = ProfileTextMuted) }
+                TextButton(onClick = {
+                    DriveHaptics.tap(view)
+                    if (hasUnsavedChanges) showDiscardConfirm = true else showEditInfoDialog = false
+                }) { Text("Cancel", color = ProfileTextMuted) }
             },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = ProfileAccentWhite, contentColor = ProfileBg),
                     onClick = {
+                        DriveHaptics.select(view)
                         val updated = profile.copy(nickname = nick.trim(), bio = bio.trim())
                         profile = updated
                         onProfileUpdated(updated)
@@ -1096,6 +1105,42 @@ fun DriveProfileTabContent(
                 ) { Text("Save") }
             }
         )
+        if (showDiscardConfirm) {
+            AlertDialog(
+                onDismissRequest = { showDiscardConfirm = false },
+                containerColor = ProfileCard,
+                shape = RoundedCornerShape(22.dp),
+                title = { Text("Unsaved changes", color = ProfileTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+                text = { Text("Do you want to save your profile changes before closing?", color = ProfileTextMuted, fontSize = 13.sp) },
+                dismissButton = {
+                    TextButton(onClick = {
+                        DriveHaptics.tap(view)
+                        showDiscardConfirm = false
+                    }) { Text("Continue editing", color = ProfileTextPrimary) }
+                },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(onClick = {
+                            DriveHaptics.tap(view)
+                            showDiscardConfirm = false
+                            showEditInfoDialog = false
+                        }) { Text("Discard", color = ProfileDanger) }
+                        Button(
+                            colors = ButtonDefaults.buttonColors(containerColor = ProfileAccentWhite, contentColor = ProfileBg),
+                            onClick = {
+                                DriveHaptics.select(view)
+                                val updated = profile.copy(nickname = nick.trim(), bio = bio.trim())
+                                profile = updated
+                                onProfileUpdated(updated)
+                                showDiscardConfirm = false
+                                showEditInfoDialog = false
+                                scope.launch { DriveProfileStorage.syncPush(context, telegramClient, sharedChatId, updated) }
+                            }
+                        ) { Text("Save") }
+                    }
+                }
+            )
+        }
     }
 
     // Confirm Remove PP dialog
@@ -1179,13 +1224,40 @@ fun DriveProfileTabContent(
             },
             onEditCaption = { captionTarget = it },
             onDelete = { item ->
-                item.localPath?.let { runCatching { File(it).delete() } }
-                val updated = profile.copy(mediaItems = profile.mediaItems.filterNot { it.id == item.id })
-                profile = updated
-                onProfileUpdated(updated)
-                scope.launch { DriveProfileStorage.syncPush(context, telegramClient, sharedChatId, updated) }
+                DriveHaptics.tap(view)
+                deleteMediaConfirmTarget = item
             },
             onDismiss = { showAllMediaDialog = false }
+        )
+    }
+
+    deleteMediaConfirmTarget?.let { targetItem ->
+        AlertDialog(
+            onDismissRequest = { deleteMediaConfirmTarget = null },
+            containerColor = ProfileCard,
+            shape = RoundedCornerShape(22.dp),
+            title = { Text("Delete media?", color = ProfileTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            text = { Text("Remove this item from your profile media?", color = ProfileTextMuted, fontSize = 13.sp) },
+            dismissButton = {
+                TextButton(onClick = {
+                    DriveHaptics.tap(view)
+                    deleteMediaConfirmTarget = null
+                }) { Text("Cancel", color = ProfileTextMuted) }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = ProfileDanger, contentColor = Color.White),
+                    onClick = {
+                        DriveHaptics.select(view)
+                        targetItem.localPath?.let { runCatching { File(it).delete() } }
+                        val updated = profile.copy(mediaItems = profile.mediaItems.filterNot { it.id == targetItem.id })
+                        profile = updated
+                        onProfileUpdated(updated)
+                        deleteMediaConfirmTarget = null
+                        scope.launch { DriveProfileStorage.syncPush(context, telegramClient, sharedChatId, updated) }
+                    }
+                ) { Text("Delete") }
+            }
         )
     }
 

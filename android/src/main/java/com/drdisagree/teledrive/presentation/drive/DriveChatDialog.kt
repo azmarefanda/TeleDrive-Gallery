@@ -60,6 +60,15 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.pm.PackageManager
+import androidx.core.app.NotificationCompat
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Reply
@@ -851,6 +860,86 @@ private val FullEmojiCatalog: List<EmojiEntry> = listOf(
 )
 
 @OptIn(ExperimentalFoundationApi::class)
+
+private const val DRIVE_CHAT_NOTIF_CHANNEL_ID = "teledrive_chat_messages"
+
+private object DriveChatNotifPrefs {
+    const val MODE_ALL = "ALL"
+    const val MODE_MENTIONS = "MENTIONS"
+    const val MODE_EVERYONE = "EVERYONE"
+    const val MODE_NONE = "NONE"
+
+    fun getMode(context: Context, roomKey: String): String {
+        val sp = context.getSharedPreferences("drive_chat_notif", Context.MODE_PRIVATE)
+        return sp.getString("mode_$roomKey", MODE_MENTIONS) ?: MODE_MENTIONS
+    }
+
+    fun setMode(context: Context, roomKey: String, mode: String) {
+        val sp = context.getSharedPreferences("drive_chat_notif", Context.MODE_PRIVATE)
+        sp.edit().putString("mode_$roomKey", mode).apply()
+    }
+
+    fun shouldNotify(
+        mode: String,
+        messageText: String,
+        isReplyToMe: Boolean,
+        myUsername: String?,
+        myDisplayName: String
+    ): Boolean {
+        if (mode == MODE_NONE) return false
+        if (mode == MODE_ALL) return true
+        val lower = messageText.lowercase()
+        val hasEveryone = lower.contains("@everyone") || lower.contains("@all")
+        if (mode == MODE_EVERYONE) return hasEveryone
+        // MODE_MENTIONS (includes replies as mentions + @everyone + @username / @nickname)
+        if (hasEveryone || isReplyToMe) return true
+        val cleanUser = myUsername?.trim()?.removePrefix("@")?.lowercase().orEmpty()
+        val cleanNick = myDisplayName.trim().replace(" ", "").lowercase()
+        val hitUser = cleanUser.isNotBlank() && lower.contains("@$cleanUser")
+        val hitNick = cleanNick.isNotBlank() && cleanNick != "me" && lower.contains("@$cleanNick")
+        return hitUser || hitNick
+    }
+
+    fun postNotification(
+        context: Context,
+        roomKey: String,
+        roomName: String,
+        senderName: String,
+        messageText: String
+    ) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = NotificationChannel(
+                    DRIVE_CHAT_NOTIF_CHANNEL_ID,
+                    "Chat Messages",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Notifications for TeleDrive shared folder chats"
+                }
+                nm.createNotificationChannel(ch)
+            }
+            val safeBody = messageText.ifBlank { "Sent a message" }.take(180)
+            val notif = NotificationCompat.Builder(context, DRIVE_CHAT_NOTIF_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setContentTitle("#$roomName • $senderName")
+                .setContentText(safeBody)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(safeBody))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .build()
+            nm.notify((roomKey + senderName + System.currentTimeMillis()).hashCode(), notif)
+        }
+    }
+}
+
 @Composable
 fun DriveChatDialog(
     target: DriveEntry,
@@ -1196,6 +1285,24 @@ fun DriveChatDialog(
     }
     var showPinnedDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showNotifSettingsDialog by remember { mutableStateOf(false) }
+    var notifMode by remember(roomKey) { mutableStateOf(DriveChatNotifPrefs.getMode(context, roomKey)) }
+    var deleteConfirmTarget by remember { mutableStateOf<DriveChatMessage?>(null) }
+    var unreadBelowCount by remember(roomKey) { mutableStateOf(0) }
+    val isAtBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            if (total == 0) true
+            else {
+                val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible >= total - 2
+            }
+        }
+    }
+    LaunchedEffect(isAtBottom) {
+        if (isAtBottom) unreadBelowCount = 0
+    }
     var profileCardTarget by remember { mutableStateOf<Triple<Long, String, Pair<String?, String?>>?>(null) }
     var isSyncing by remember { mutableStateOf(false) }
     var typingUsers by remember(roomKey) { mutableStateOf<List<String>>(emptyList()) }
@@ -1263,9 +1370,46 @@ fun DriveChatDialog(
                     }
                 }
             }
+            val prevIds = messages.map { it.id }.toSet()
             val merged = DriveChatStorage.mergeWithPending(pulled, messages)
             if (merged != messages) {
+                val newlyArrived = merged.filter { it.id !in prevIds }
                 messages = merged
+                val incomingFromOthers = newlyArrived.filter { it.senderId != currentUserId }
+                if (incomingFromOthers.isNotEmpty()) {
+                    if (isAtBottom) {
+                        scope.launch {
+                            if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+                        }
+                    } else {
+                        unreadBelowCount += incomingFromOthers.size
+                    }
+                    incomingFromOthers.forEach { inc ->
+                        val repliedOrig = inc.replyToId?.let { rid -> merged.firstOrNull { it.id == rid } }
+                        val isReplyToMe = repliedOrig != null && repliedOrig.senderId == currentUserId
+                        val myProf = profilesMap[currentUserId]
+                        if (DriveChatNotifPrefs.shouldNotify(
+                                mode = notifMode,
+                                messageText = inc.text,
+                                isReplyToMe = isReplyToMe,
+                                myUsername = myProf?.username,
+                                myDisplayName = myProf?.effectiveDisplayName(currentUserName) ?: currentUserName
+                            )
+                        ) {
+                            val senderDisplay = resolveSenderName(inc.senderId, inc.senderName)
+                            val body = if (inc.isVoiceNote) "Voice note" else inc.text
+                            DriveChatNotifPrefs.postNotification(
+                                context = context,
+                                roomKey = roomKey,
+                                roomName = target.name,
+                                senderName = senderDisplay,
+                                messageText = body
+                            )
+                        }
+                    }
+                } else if (isAtBottom && messages.isNotEmpty()) {
+                    scope.launch { listState.animateScrollToItem(messages.lastIndex) }
+                }
                 DriveChatStorage.markRead(context, roomKey)
             }
         }
@@ -1565,6 +1709,13 @@ fun DriveChatDialog(
                     } else {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Refresh chat", tint = ChatTextPrimary)
                     }
+                }
+                IconButton(onClick = { DriveHaptics.tap(view); showNotifSettingsDialog = true }) {
+                    Icon(
+                        imageVector = if (notifMode == DriveChatNotifPrefs.MODE_NONE) Icons.Rounded.NotificationsOff else Icons.Rounded.Notifications,
+                        contentDescription = "Notification settings",
+                        tint = if (notifMode == DriveChatNotifPrefs.MODE_NONE) ChatTextMuted else ChatTextPrimary
+                    )
                 }
                 if (isAdminOrOwner) {
                     IconButton(onClick = { DriveHaptics.tap(view); showSettingsDialog = true }) {
@@ -2051,6 +2202,58 @@ fun DriveChatDialog(
                                     }
                                 }
                             }
+                            }
+                        }
+                    }
+                    if (!isAtBottom && messages.isNotEmpty()) {
+                        Surface(
+                            onClick = {
+                                DriveHaptics.tap(view)
+                                unreadBelowCount = 0
+                                scope.launch {
+                                    if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+                                }
+                            },
+                            color = ChatHeader,
+                            shape = RoundedCornerShape(999.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, ChatBorder),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 14.dp, bottom = 10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (unreadBelowCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(ChatDanger)
+                                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                                    ) {
+                                        Text(
+                                            text = if (unreadBelowCount > 99) "99+" else unreadBelowCount.toString(),
+                                            color = Color.White,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Text(
+                                        text = "New",
+                                        color = ChatTextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Scroll to bottom",
+                                    tint = ChatTextPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
@@ -2551,7 +2754,8 @@ fun DriveChatDialog(
                     if (msg.senderId == currentUserId || isAdminOrOwner) {
                         TextButton(
                             onClick = {
-                                deleteMessage(msg)
+                                DriveHaptics.tap(view)
+                                deleteConfirmTarget = msg
                                 actionTarget = null
                             },
                             modifier = Modifier.fillMaxWidth()
@@ -2744,6 +2948,88 @@ fun DriveChatDialog(
             },
             confirmButton = {
                 TextButton(onClick = { showSettingsDialog = false }) { Text("Close", color = ChatTextMuted) }
+            }
+        )
+    }
+
+    // Confirmation Dialog for deleting a chat message
+    deleteConfirmTarget?.let { targetMsg ->
+        AlertDialog(
+            onDismissRequest = { deleteConfirmTarget = null },
+            containerColor = ChatHeader,
+            shape = RoundedCornerShape(22.dp),
+            title = { Text("Delete message?", color = ChatTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    "This message will be permanently deleted for everyone in this chat.",
+                    color = ChatTextMuted,
+                    fontSize = 13.sp
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    DriveHaptics.tap(view)
+                    deleteConfirmTarget = null
+                }) { Text("Cancel", color = ChatTextMuted) }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = ChatDanger, contentColor = Color.White),
+                    onClick = {
+                        DriveHaptics.select(view)
+                        deleteMessage(targetMsg)
+                        deleteConfirmTarget = null
+                    }
+                ) { Text("Delete") }
+            }
+        )
+    }
+
+    // Per-room Notification Settings Dialog (accessible to all users)
+    if (showNotifSettingsDialog) {
+        val notifOptions = listOf(
+            DriveChatNotifPrefs.MODE_ALL to ("All messages" to "Notify for every new message in #${target.name}"),
+            DriveChatNotifPrefs.MODE_MENTIONS to ("Mentions & Replies" to "Notify for @you, replies to your messages, and @everyone"),
+            DriveChatNotifPrefs.MODE_EVERYONE to ("Only @everyone" to "Only notify when someone mentions @everyone or @all"),
+            DriveChatNotifPrefs.MODE_NONE to ("Muted" to "No notifications from this chat")
+        )
+        AlertDialog(
+            onDismissRequest = { showNotifSettingsDialog = false },
+            containerColor = ChatHeader,
+            shape = RoundedCornerShape(22.dp),
+            title = { Text("Notifications • #${target.name}", color = ChatTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    notifOptions.forEach { (code, pair) ->
+                        val (title, subtitle) = pair
+                        val selected = notifMode == code
+                        Surface(
+                            color = if (selected) Color(0xFF282832) else ChatSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, if (selected) ChatAccentWhite else ChatBorder, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    DriveHaptics.tap(view)
+                                    notifMode = code
+                                    DriveChatNotifPrefs.setMode(context, roomKey, code)
+                                    showNotifSettingsDialog = false
+                                    Toast.makeText(context, "Notifications: $title", Toast.LENGTH_SHORT).show()
+                                }
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(text = title, color = ChatTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(text = subtitle, color = ChatTextMuted, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    DriveHaptics.tap(view)
+                    showNotifSettingsDialog = false
+                }) { Text("Close", color = ChatTextMuted) }
             }
         )
     }
