@@ -679,8 +679,8 @@ class TdLibTelegramClient(
         val chat = send<TdApi.Chat>(
             TdApi.CreateNewSupergroupChat(
                 title,
-                false, // isChannel = false (supergroup, bukan broadcast channel)
-                true,  // isForum = true (Topics aktif otomatis)
+                true,  // isForum = true (Supergroup dengan Topics/Forum aktif)
+                false, // isChannel = false (bukan broadcast channel)
                 STORAGE_CHAT_MARKER,
                 null,
                 0,
@@ -697,44 +697,6 @@ class TdLibTelegramClient(
         }
         SafeLog.d(TAG, "Created a new shared forum supergroup (chatId=${chat.id}, sgId=${type.supergroupId})")
         return StorageChannel(chatId = chat.id, title = title, documentCount = 0)
-    }
-
-    override suspend fun listJoinedSharedChannels(knownChatIds: List<Long>): List<StorageChannel> {
-        awaitAuthorized()
-        val candidates = LinkedHashSet<Long>()
-        knownChatIds.filter { it != 0L }.forEach { candidates.add(it) }
-        runCatching { send(TdApi.SearchChatsOnServer("$STORAGE_CHAT_TITLE Shared", CHAT_SEARCH_LIMIT)) }
-            .getOrNull()?.chatIds?.forEach { candidates.add(it) }
-        runCatching { send(TdApi.SearchChatsOnServer(STORAGE_CHAT_TITLE, CHAT_SEARCH_LIMIT)) }
-            .getOrNull()?.chatIds?.forEach { candidates.add(it) }
-        runCatching { send(TdApi.SearchChats(STORAGE_CHAT_TITLE, CHAT_SEARCH_LIMIT)) }
-            .getOrNull()?.chatIds?.forEach { candidates.add(it) }
-        for (chatList in listOf(TdApi.ChatListMain(), TdApi.ChatListArchive())) {
-            loadEveryChat(chatList)
-            runCatching { send(TdApi.GetChats(chatList, CHAT_LIST_LIMIT)) }
-                .getOrNull()?.chatIds?.forEach { candidates.add(it) }
-        }
-        return candidates.mapNotNull { chatId ->
-            runCatching {
-                val chat = send<TdApi.Chat>(TdApi.GetChat(chatId))
-                val title = chat.title.orEmpty()
-                val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching null
-                // Accept both broadcast channels (private drive) and supergroups (shared forum).
-                // A Shared Forum Supergroup has isChannel == false, so do NOT require type.isChannel.
-                val matchesShared = title.contains("Shared", ignoreCase = true) && isDriveTitle(title)
-                if (!matchesShared && !isDriveTitle(title) && !hasStorageMarker(type.supergroupId)) {
-                    return@runCatching null
-                }
-                StorageChannel(
-                    chatId = chatId,
-                    title = title,
-                    photoPath = chat.photo?.small?.local?.path?.takeIf { it.isNotEmpty() },
-                    documentCount = documentCount(chatId)
-                )
-            }.getOrNull()
-        }.sortedByDescending { ch ->
-            if (ch.title.contains("Shared", ignoreCase = true)) Int.MAX_VALUE else ch.documentCount
-        }
     }
 
     override suspend fun createForumTopic(chatId: Long, name: String): Long = runCatching {
@@ -957,6 +919,8 @@ class TdLibTelegramClient(
             runCatching {
                 val chat = send<TdApi.Chat>(TdApi.GetChat(chatId))
                 val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching null
+                // Shared Drive requires a Supergroup Forum; never adopt a broadcast Channel
+                if (type.isChannel) return@runCatching null
                 val title = chat.title.orEmpty()
                 val matchesShared = title.contains("Shared", ignoreCase = true) && isDriveTitle(title)
                 if (!matchesShared && !isDriveTitle(title) && !hasStorageMarker(type.supergroupId)) {
@@ -1174,7 +1138,8 @@ class TdLibTelegramClient(
         fileName: String,
         mimeType: String,
         caption: String,
-        thumbnailPath: String?
+        thumbnailPath: String?,
+        topicId: Long = 0L
     ): Flow<TelegramUploadEvent> = callbackFlow<TelegramUploadEvent> {
         val thumbnail = thumbnailPath?.let {
             TdApi.InputThumbnail(TdApi.InputFileLocal(it), THUMBNAIL_EDGE, THUMBNAIL_EDGE)
@@ -1239,8 +1204,9 @@ class TdLibTelegramClient(
         }
 
         subscribed.await()
+        val msgTopic: TdApi.MessageTopic? = if (topicId != 0L) TdApi.MessageTopicForum(topicId.toInt()) else null
         val pending: TdApi.Message =
-            paced { send(TdApi.SendMessage(chatId, null, null, null, null, content)) }
+            paced { send(TdApi.SendMessage(chatId, msgTopic, null, null, null, content)) }
         sentMessageId = pending.id
         pendingFile.complete((pending.content as? TdApi.MessageDocument)?.document?.document?.id)
         pendingMessageId.complete(pending.id)

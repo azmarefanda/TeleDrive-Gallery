@@ -86,14 +86,15 @@ interface TelegramClient {
      */
     suspend fun ensureStorageChat(knownChatId: Long?): Long
 
-    /** Cancelling the collection aborts the upload and deletes the pending message. */
+    /** Cancelling the collection aborts the upload and deletes the pending message. When [topicId] is non-zero, uploads into that Forum Topic instead of the chat's General topic. */
     fun uploadDocument(
         chatId: Long,
         localPath: String,
         fileName: String,
         mimeType: String,
         caption: String,
-        thumbnailPath: String? = null
+        thumbnailPath: String? = null,
+        topicId: Long = 0L
     ): Flow<TelegramUploadEvent>
 
     /** Telegram stores one copy server side, so this costs no upload bandwidth. */

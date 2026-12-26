@@ -106,7 +106,8 @@ class PartResumeTest {
                 fileName: String,
                 mimeType: String,
                 caption: String,
-                thumbnailPath: String?
+                thumbnailPath: String?,
+                topicId: Long = 0L
             ): Flow<TelegramUploadEvent> {
                 uploads += fileName
                 return flowOf(

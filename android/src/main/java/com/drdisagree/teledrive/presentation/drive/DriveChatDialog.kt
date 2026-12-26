@@ -1089,7 +1089,8 @@ fun DriveChatDialog(
                         localPath = file.absolutePath,
                         fileName = "vn_${roomKey.take(10)}_${clientMsgId.take(8)}.m4a",
                         mimeType = "audio/mp4",
-                        caption = caption
+                        caption = caption,
+                        topicId = target.forumTopicId
                     ).collect { ev ->
                         if (ev is TelegramUploadEvent.Completed) {
                             uploadedTgId = ev.document.messageId

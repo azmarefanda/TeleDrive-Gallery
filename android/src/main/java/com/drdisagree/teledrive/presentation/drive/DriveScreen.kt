@@ -675,14 +675,19 @@ fun DriveScreen(
     val sharedCreateLock = remember { kotlinx.coroutines.sync.Mutex() }
 
     suspend fun recreateSharedChannel(): Long? = sharedCreateLock.withLock {
-        if (telegramClient == null) return@withLock null
+        recreateSharedChannelLocked()
+    }
+
+    /** Caller must hold sharedCreateLock. */
+    private suspend fun recreateSharedChannelLocked(): Long? {
+        if (telegramClient == null) return null
         val currentSaved = store.sharedChannelId()
         if (currentSaved != 0L) {
             val stillForum = runCatching { telegramClient.isForumSupergroup(currentSaved) }.getOrDefault(false)
-            if (stillForum) return@withLock currentSaved
+            if (stillForum) return currentSaved
         }
         store.setSharedChannelId(0L)
-        runCatching {
+        return runCatching {
             telegramClient.createSharedForumSupergroup("Shared").chatId
         }.onSuccess { newId ->
             store.setSharedChannelId(newId)
@@ -718,7 +723,7 @@ fun DriveScreen(
                 if (opened.isSuccess) return@withLock candidate
             }
         }
-        return@withLock recreateSharedChannel()
+        return@withLock recreateSharedChannelLocked()
     }
 
     LaunchedEffect(trackedCloudFiles) {
@@ -924,26 +929,31 @@ fun DriveScreen(
                     }
                     val folderName = parent?.name ?: "Shared"
                     var uploadedMsgId: Long? = null
-                    suspend fun doSharedUpload(chatId: Long): Result<Unit> = runCatching {
+                    suspend fun doSharedUpload(chatId: Long, topicId: Long): Result<Unit> = runCatching {
                         uploadedMsgId = null
                         telegramClient.uploadDocument(
                             chatId = chatId,
                             localPath = tempFile.absolutePath,
                             fileName = item.name,
                             mimeType = item.mimeType,
-                            caption = buildSharedCaption(item, folderName, store.loadEntries())
+                            caption = buildSharedCaption(item, folderName, store.loadEntries()),
+                            topicId = topicId
                         ).collect { event ->
                             if (event is TelegramUploadEvent.Completed) {
                                 uploadedMsgId = event.document.messageId
                             }
                         }
                     }
-                    var uploadResult = doSharedUpload(targetChatId)
+                    var sharedTopicId = item.forumTopicId
+                    if (sharedTopicId == 0L) {
+                        sharedTopicId = item.sharedChatId?.let { targetChatId }.takeIf { it != 0L } ?: 0L
+                    }
+                    var uploadResult = doSharedUpload(targetChatId, sharedTopicId)
                     if (uploadResult.isFailure && isSharedChannelBrokenError(uploadResult.exceptionOrNull())) {
                         val freshChatId = recreateSharedChannel()
                         if (freshChatId != null && freshChatId != 0L) {
                             targetChatId = freshChatId
-                            uploadResult = doSharedUpload(freshChatId)
+                            uploadResult = doSharedUpload(freshChatId, sharedTopicId)
                         }
                     }
                     if (uploadResult.isSuccess && uploadedMsgId != null) {
@@ -3597,7 +3607,8 @@ fun DriveScreen(
                                         localPath = savedFile.absolutePath,
                                         fileName = "cover_${folder.id}.jpg",
                                         mimeType = "image/jpeg",
-                                        caption = "#TD_FOLDER_COVER • ${folder.name}"
+                                        caption = "#TD_FOLDER_COVER • ${folder.name}",
+                                        topicId = folder.forumTopicId
                                     ).collect { ev ->
                                         if (ev is TelegramUploadEvent.Completed) {
                                             coverMsgId = ev.document.messageId
