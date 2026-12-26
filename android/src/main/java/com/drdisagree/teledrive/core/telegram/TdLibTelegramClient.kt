@@ -504,8 +504,8 @@ class TdLibTelegramClient(
             val chat = send(
                 TdApi.CreateNewSupergroupChat(
                     STORAGE_CHAT_TITLE,
-                    false,
-                    true,
+                    false,  // isForum = false
+                    true,   // isChannel = true (broadcast channel)
                     STORAGE_CHAT_MARKER,
                     null,
                     0,
@@ -661,8 +661,8 @@ class TdLibTelegramClient(
         val chat = send(
             TdApi.CreateNewSupergroupChat(
                 title,
-                false,
-                true,
+                false,  // isForum = false
+                true,   // isChannel = true (broadcast channel)
                 STORAGE_CHAT_MARKER,
                 null,
                 0,
@@ -925,6 +925,8 @@ class TdLibTelegramClient(
             runCatching {
                 val chat = send<TdApi.Chat>(TdApi.GetChat(chatId))
                 val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching null
+                // Shared Drive requires a Supergroup Forum; never adopt a broadcast Channel
+                if (type.isChannel) return@runCatching null
                 val title = chat.title.orEmpty()
                 val matchesShared = title.contains("Shared", ignoreCase = true) && isDriveTitle(title)
                 if (!matchesShared && !isDriveTitle(title) && !hasStorageMarker(type.supergroupId)) {
@@ -1142,7 +1144,8 @@ class TdLibTelegramClient(
         fileName: String,
         mimeType: String,
         caption: String,
-        thumbnailPath: String?
+        thumbnailPath: String?,
+        topicId: Long
     ): Flow<TelegramUploadEvent> = callbackFlow<TelegramUploadEvent> {
         val thumbnail = thumbnailPath?.let {
             TdApi.InputThumbnail(TdApi.InputFileLocal(it), THUMBNAIL_EDGE, THUMBNAIL_EDGE)
@@ -1207,8 +1210,9 @@ class TdLibTelegramClient(
         }
 
         subscribed.await()
+        val msgTopic: TdApi.MessageTopic? = if (topicId != 0L) TdApi.MessageTopicForum(topicId.toInt()) else null
         val pending: TdApi.Message =
-            paced { send(TdApi.SendMessage(chatId, null, null, null, null, content)) }
+            paced { send(TdApi.SendMessage(chatId, msgTopic, null, null, null, content)) }
         sentMessageId = pending.id
         pendingFile.complete((pending.content as? TdApi.MessageDocument)?.document?.document?.id)
         pendingMessageId.complete(pending.id)
