@@ -315,23 +315,33 @@ object DriveProfileStorage {
                     val remoteDoc = allDocs.firstOrNull {
                         it.caption.trim().startsWith(mediaTag) || it.fileName.startsWith("profile_media_${userId}_${item.id}")
                     }
-                    val remoteId = item.cloudFileId?.takeIf { it.isNotBlank() } ?: remoteDoc?.remoteFileId
-                    if (remoteId.isNullOrBlank()) return@map item
+                    val candidateIds = listOfNotNull(
+                        remoteDoc?.remoteFileId?.takeIf { it.isNotBlank() },
+                        item.cloudFileId?.takeIf { it.isNotBlank() }
+                    ).distinct()
+                    if (candidateIds.isEmpty()) return@map item
                     val ext = item.name.substringAfterLast('.', if (item.isVideo) "mp4" else "jpg")
                     val targetFile = File(mediaDir, "pm_${userId}_${item.id}.$ext")
+                    var resolvedRemoteId = candidateIds.first()
                     if (!targetFile.isFile) {
-                        var dlPath: String? = null
-                        runCatching {
-                            telegramClient.downloadDocument(remoteId).collect { ev ->
-                                if (ev is TelegramDownloadEvent.Completed) dlPath = ev.localPath
+                        for (cid in candidateIds) {
+                            var dlPath: String? = null
+                            runCatching {
+                                telegramClient.downloadDocument(cid).collect { ev ->
+                                    if (ev is TelegramDownloadEvent.Completed) dlPath = ev.localPath
+                                }
+                            }
+                            if (!dlPath.isNullOrBlank()) {
+                                runCatching { File(dlPath!!).copyTo(targetFile, overwrite = true) }
+                                if (targetFile.isFile) {
+                                    resolvedRemoteId = cid
+                                    break
+                                }
                             }
                         }
-                        if (!dlPath.isNullOrBlank()) {
-                            runCatching { File(dlPath!!).copyTo(targetFile, overwrite = true) }
-                        }
                     }
-                    if (targetFile.isFile) item.copy(localPath = targetFile.absolutePath, cloudFileId = remoteId)
-                    else item.copy(cloudFileId = remoteId)
+                    if (targetFile.isFile) item.copy(localPath = targetFile.absolutePath, cloudFileId = resolvedRemoteId)
+                    else item.copy(cloudFileId = resolvedRemoteId)
                 }
                 remote = remote.copy(mediaItems = syncedMedia)
                 if (remote.updatedAt >= local.updatedAt ||
@@ -390,8 +400,7 @@ object DriveProfileStorage {
 
                 // Upload any new local profile media items so other users can preview them
                 val uploadedMedia = stamped.mediaItems.map { item ->
-                    if (!item.cloudFileId.isNullOrBlank()) return@map item
-                    val localFile = item.localPath?.let { File(it) }?.takeIf { it.isFile } ?: return@map item
+                    val localFile = item.localPath?.let { File(it) }?.takeIf { it.isFile }
                     val mediaTag = "#profile_media:${stamped.userId}:${item.id}"
                     val ext = item.name.substringAfterLast('.', if (item.isVideo) "mp4" else "jpg")
                     val mediaFileName = "profile_media_${stamped.userId}_${item.id}.$ext"
@@ -401,6 +410,7 @@ object DriveProfileStorage {
                     if (existingMediaDoc != null) {
                         return@map item.copy(cloudFileId = existingMediaDoc.remoteFileId)
                     }
+                    if (localFile == null) return@map item
                     var uploadedRemoteId: String? = null
                     runCatching {
                         telegramClient.uploadDocument(
@@ -430,9 +440,12 @@ object DriveProfileStorage {
                 val existing = allDocs
                     .filter { it.caption.trim().startsWith(tag) || it.fileName == targetName }
                     .maxByOrNull { it.messageId }
-                if (existing != null) {
-                    telegramClient.editDocument(sharedChatId, existing.messageId, tmp.absolutePath, tag)
-                } else {
+                val editedJsonOk = if (existing != null) {
+                    runCatching {
+                        telegramClient.editDocument(sharedChatId, existing.messageId, tmp.absolutePath, tag)
+                    }.isSuccess
+                } else false
+                if (!editedJsonOk) {
                     telegramClient.uploadDocument(
                         chatId = sharedChatId,
                         localPath = tmp.absolutePath,
