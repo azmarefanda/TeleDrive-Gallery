@@ -1139,7 +1139,7 @@ class TdLibTelegramClient(
         mimeType: String,
         caption: String,
         thumbnailPath: String?,
-        topicId: Long
+        topicId: Long = 0L
     ): Flow<TelegramUploadEvent> = callbackFlow<TelegramUploadEvent> {
         val thumbnail = thumbnailPath?.let {
             TdApi.InputThumbnail(TdApi.InputFileLocal(it), THUMBNAIL_EDGE, THUMBNAIL_EDGE)
