@@ -3768,7 +3768,7 @@ fun DriveScreen(
             titleContentColor = DarkTextPrimary,
             textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(26.dp),
-            title = { Text("Leave "${folder.name}"?", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text("Leave \"${folder.name}\"?", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
                     "You will leave this shared folder and it will be removed from your Drive list. The folder remains available for the owner and other members.",
@@ -3802,7 +3802,7 @@ fun DriveScreen(
                         }
                         if (currentFolderId == folder.id) currentFolderId = null
                         leaveFolderTarget = null
-                        Toast.makeText(context, "Left "${folder.name}"", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Left \"${folder.name}\"", Toast.LENGTH_SHORT).show()
                     },
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = DarkDanger, contentColor = Color.White)
