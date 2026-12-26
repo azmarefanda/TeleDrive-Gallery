@@ -673,13 +673,19 @@ class GalleryActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             var done = 0
+            // Enqueue all missing cloud files at once so they download in parallel
+            chosen.forEach { p ->
+                val f = p.cloud
+                if (f != null && f.localPath?.let { File(it).isFile } != true) {
+                    runCatching { transfers.enqueueDownload(f.id) }
+                }
+            }
             for (p in chosen) {
                 if (cancelled) return@launch
                 val f = p.cloud
                 if (f != null && f.localPath?.let { File(it).isFile } != true) {
                     runCatching {
-                        transfers.enqueueDownload(f.id)
-                        withTimeoutOrNull(180_000) {
+                        withTimeoutOrNull(10_000) {
                             files.observeFile(f.id)
                                 .mapNotNull { df -> df?.localPath?.takeIf { File(it).isFile } }
                                 .first()
@@ -702,7 +708,9 @@ class GalleryActivity : ComponentActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             val tempDir = sharedTempDir(this@GalleryActivity)
             val uris = chosen.mapNotNull { pick ->
-                val cloud = pick.cloud
+                val cloud = pick.cloud?.let { c ->
+                    runCatching { files.getFiles(listOf(c.id)).firstOrNull() }.getOrNull() ?: c
+                }
                 val localPath = cloud?.localPath?.takeIf { File(it).isFile }
                 if (cloud != null && localPath != null) {
                     val src = File(localPath)
