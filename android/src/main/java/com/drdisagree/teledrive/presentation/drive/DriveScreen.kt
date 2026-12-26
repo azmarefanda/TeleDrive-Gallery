@@ -319,16 +319,39 @@ fun DriveScreen(
                 val loadedProf = DriveProfileStorage.loadLocal(context, realId)
                 val tgFallbackNick = realUser.username?.trim()?.removePrefix("@")?.takeIf { it.isNotBlank() }
                     ?: listOfNotNull(realUser.firstName?.takeIf { it.isNotBlank() }, realUser.lastName?.takeIf { it.isNotBlank() }).joinToString(" ").trim()
-                myDriveProfile = if (loadedProf.nickname.isBlank() && tgFallbackNick.isNotBlank()) {
-                    loadedProf.copy(
-                        nickname = tgFallbackNick,
-                        username = realUser.username?.trim()?.removePrefix("@") ?: loadedProf.username
-                    )
-                } else {
-                    loadedProf.copy(
-                        username = realUser.username?.trim()?.removePrefix("@") ?: loadedProf.username
-                    )
+                var seededProf = loadedProf.copy(
+                    username = realUser.username?.trim()?.removePrefix("@") ?: loadedProf.username
+                )
+                var shouldAutoPushProfile = false
+                if (seededProf.nickname.isBlank() && tgFallbackNick.isNotBlank()) {
+                    seededProf = seededProf.copy(nickname = tgFallbackNick)
+                    shouldAutoPushProfile = true
                 }
+                val hasValidLocalAvatar = !seededProf.avatarPath.isNullOrBlank() && java.io.File(seededProf.avatarPath!!).isFile
+                if (!hasValidLocalAvatar && !realUser.photoPath.isNullOrBlank()) {
+                    val tgPhotoFile = java.io.File(realUser.photoPath!!)
+                    if (tgPhotoFile.isFile) {
+                        val destAvatar = DriveProfileStorage.avatarFile(context, realId)
+                        val copied = runCatching {
+                            tgPhotoFile.copyTo(destAvatar, overwrite = true)
+                            destAvatar.isFile
+                        }.getOrDefault(false)
+                        if (copied) {
+                            seededProf = seededProf.copy(avatarPath = destAvatar.absolutePath)
+                            shouldAutoPushProfile = true
+                        }
+                    }
+                }
+                if (shouldAutoPushProfile) {
+                    DriveProfileStorage.saveLocal(context, seededProf)
+                    val activeShared = store.sharedChannelId().takeIf { it != 0L }
+                    if (activeShared != null) {
+                        scope.launch {
+                            DriveProfileStorage.syncPush(context, telegramClient, activeShared, seededProf)
+                        }
+                    }
+                }
+                myDriveProfile = seededProf
                 val currentLocal = store.loadEntries()
                 var migrated = false
                 val updated = currentLocal.map { e ->

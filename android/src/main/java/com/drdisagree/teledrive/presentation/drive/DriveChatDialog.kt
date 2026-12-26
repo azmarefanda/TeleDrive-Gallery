@@ -1807,8 +1807,16 @@ fun DriveChatDialog(
                                                 .background(ChatTextMuted)
                                         )
                                         Spacer(Modifier.width(6.dp))
+                                        val repliedMsg = remember(messages, msg.replyToId) {
+                                            messages.firstOrNull { it.id == msg.replyToId }
+                                        }
+                                        val resolvedReplySender = if (repliedMsg != null) {
+                                            resolveSenderName(repliedMsg.senderId, msg.replyToSender.orEmpty())
+                                        } else {
+                                            msg.replyToSender?.takeIf { it.isNotBlank() && it != "Me" } ?: "Member"
+                                        }
                                         Text(
-                                            text = "${msg.replyToSender ?: "Member"}: ",
+                                            text = "$resolvedReplySender: ",
                                             color = ChatTextPrimary,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold

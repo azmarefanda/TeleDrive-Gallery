@@ -253,8 +253,12 @@ object DriveProfileStorage {
             runCatching {
                 val tag = tagFor(userId)
                 val targetName = fileNameFor(userId)
-                val page = telegramClient.fetchDocuments(sharedChatId, 0L, 60)
-                val doc = page.documents
+                val firstPage = telegramClient.fetchDocuments(sharedChatId, 0L, 100)
+                val secondPage = if (firstPage.nextFromMessageId != 0L) {
+                    runCatching { telegramClient.fetchDocuments(sharedChatId, firstPage.nextFromMessageId, 100) }.getOrNull()
+                } else null
+                val allDocs = firstPage.documents + (secondPage?.documents.orEmpty())
+                val doc = allDocs
                     .filter { it.caption.trim().startsWith(tag) || it.fileName == targetName }
                     .maxByOrNull { it.messageId }
                     ?: return@withContext local
@@ -274,11 +278,15 @@ object DriveProfileStorage {
                 } else {
                     val avatarTag = "#profile_avatar:$userId"
                     val avatarFileName = "profile_avatar_$userId.jpg"
-                    val avatarDoc = page.documents
+                    val avatarDoc = allDocs
                         .filter { it.caption.trim().startsWith(avatarTag) || it.fileName == avatarFileName }
                         .maxByOrNull { it.messageId }
+                    val avPrefs = context.getSharedPreferences("drive_avatar_sync", Context.MODE_PRIVATE)
+                    val lastRemoteAvId = avPrefs.getString("av_fid_$userId", null)
                     val needDownloadAvatar = avatarDoc != null &&
-                        (!localAvatarTarget.isFile || remote.updatedAt >= local.updatedAt)
+                        (!localAvatarTarget.isFile ||
+                            avatarDoc.remoteFileId != lastRemoteAvId ||
+                            remote.updatedAt >= local.updatedAt)
                     if (needDownloadAvatar && avatarDoc != null) {
                         var downloadedAvatarPath: String? = null
                         telegramClient.downloadDocument(avatarDoc.remoteFileId).collect { ev ->
@@ -287,6 +295,7 @@ object DriveProfileStorage {
                         if (downloadedAvatarPath != null) {
                             runCatching {
                                 File(downloadedAvatarPath!!).copyTo(localAvatarTarget, overwrite = true)
+                                avPrefs.edit().putString("av_fid_$userId", avatarDoc.remoteFileId).apply()
                             }
                         }
                     }
@@ -303,7 +312,7 @@ object DriveProfileStorage {
                     val hasLocal = !item.localPath.isNullOrBlank() && File(item.localPath).isFile
                     if (hasLocal) return@map item
                     val mediaTag = "#profile_media:${userId}:${item.id}"
-                    val remoteDoc = page.documents.firstOrNull {
+                    val remoteDoc = allDocs.firstOrNull {
                         it.caption.trim().startsWith(mediaTag) || it.fileName.startsWith("profile_media_${userId}_${item.id}")
                     }
                     val remoteId = item.cloudFileId?.takeIf { it.isNotBlank() } ?: remoteDoc?.remoteFileId
@@ -347,19 +356,24 @@ object DriveProfileStorage {
         if (telegramClient == null || sharedChatId == null || sharedChatId == 0L) return
         withContext(Dispatchers.IO) {
             runCatching {
-                val page = telegramClient.fetchDocuments(sharedChatId, 0L, 60)
+                val firstPage = telegramClient.fetchDocuments(sharedChatId, 0L, 100)
+                val secondPage = if (firstPage.nextFromMessageId != 0L) {
+                    runCatching { telegramClient.fetchDocuments(sharedChatId, firstPage.nextFromMessageId, 100) }.getOrNull()
+                } else null
+                val allDocs = firstPage.documents + (secondPage?.documents.orEmpty())
                 val avatarTag = "#profile_avatar:${stamped.userId}"
                 val avatarFileName = "profile_avatar_${stamped.userId}.jpg"
                 val localAvatar = stamped.avatarPath?.let { File(it) }?.takeIf { it.isFile }
-                val existingAvatar = page.documents
+                val existingAvatar = allDocs
                     .filter { it.caption.trim().startsWith(avatarTag) || it.fileName == avatarFileName }
                     .maxByOrNull { it.messageId }
                 if (localAvatar != null) {
-                    if (existingAvatar != null) {
+                    val editedAvOk = if (existingAvatar != null) {
                         runCatching {
                             telegramClient.editDocument(sharedChatId, existingAvatar.messageId, localAvatar.absolutePath, avatarTag)
-                        }
-                    } else {
+                        }.isSuccess
+                    } else false
+                    if (!editedAvOk) {
                         runCatching {
                             telegramClient.uploadDocument(
                                 chatId = sharedChatId,
@@ -381,7 +395,7 @@ object DriveProfileStorage {
                     val mediaTag = "#profile_media:${stamped.userId}:${item.id}"
                     val ext = item.name.substringAfterLast('.', if (item.isVideo) "mp4" else "jpg")
                     val mediaFileName = "profile_media_${stamped.userId}_${item.id}.$ext"
-                    val existingMediaDoc = page.documents.firstOrNull {
+                    val existingMediaDoc = allDocs.firstOrNull {
                         it.caption.trim().startsWith(mediaTag) || it.fileName == mediaFileName
                     }
                     if (existingMediaDoc != null) {
@@ -413,7 +427,7 @@ object DriveProfileStorage {
                 val jsonObj = JSONObject(encodeProfile(stampedWithMedia))
                 jsonObj.put("avatarRemoved", localAvatar == null)
                 tmp.writeText(jsonObj.toString())
-                val existing = page.documents
+                val existing = allDocs
                     .filter { it.caption.trim().startsWith(tag) || it.fileName == targetName }
                     .maxByOrNull { it.messageId }
                 if (existing != null) {
