@@ -621,29 +621,19 @@ object DriveChatStorage {
                 val hasMore = (rawBatch.size >= batchSize || (docPage?.documents?.size ?: 0) >= batchSize) && oldestId > 0L
 
                 val baseList = if (fromMessageId == 0L) emptyList() else existing
-                val mergedText = applyCloudBatch(target, rawBatch, baseList)
-
-                val hiddenIds = mutableSetOf<Long>()
-                for (tgMsg in rawBatch) {
-                    val f = parseV2Fields(target, tgMsg.text) ?: continue
-                    if (f["Type"]?.uppercase() == "HIDE") {
-                        f["TargetTgID"]?.toLongOrNull()?.let { hiddenIds.add(it) }
-                    }
-                }
-
                 val room = roomKey(target)
-                val byId = LinkedHashMap<String, DriveChatMessage>()
-                for (m in mergedText) byId[m.id] = m
-                val seenClientIds = mutableSetOf<String>()
+                val baseById = LinkedHashMap<String, DriveChatMessage>()
+                for (m in baseList) baseById[m.id] = m
+                val seenVnClientIds = mutableSetOf<String>()
 
+                // Include VN messages BEFORE applyCloudBatch so REACT/PIN/HIDE events apply to VN too
                 docPage?.documents?.forEach { doc ->
-                    if (doc.messageId in hiddenIds) return@forEach
                     val fields = parseV2Fields(target, doc.caption) ?: return@forEach
                     if (fields["Type"]?.uppercase() != "VN") return@forEach
                     val cId = fields["MsgID"].orEmpty()
-                    if (cId.isNotBlank() && !seenClientIds.add(cId)) return@forEach
+                    if (cId.isNotBlank() && !seenVnClientIds.add(cId)) return@forEach
                     val tgKey = "tg_${doc.messageId}"
-                    if (byId.containsKey(tgKey)) return@forEach
+                    if (baseById.containsKey(tgKey)) return@forEach
                     val senderId = fields["UserID"]?.toLongOrNull() ?: 0L
                     val nick = fields["Nick"]?.takeIf { it.isNotBlank() } ?: "Member"
                     val dur = fields["Duration"]?.toIntOrNull() ?: 1
@@ -661,7 +651,7 @@ object DriveChatStorage {
                             rText = replyToRaw
                         }
                     }
-                    byId[tgKey] = DriveChatMessage(
+                    baseById[tgKey] = DriveChatMessage(
                         id = tgKey,
                         roomId = room,
                         senderId = senderId,
@@ -676,7 +666,8 @@ object DriveChatStorage {
                     )
                 }
 
-                CloudPageResult(byId.values.sortedBy { it.timestamp }, oldestId, hasMore)
+                val mergedAll = applyCloudBatch(target, rawBatch, baseById.values.toList())
+                CloudPageResult(mergedAll.sortedBy { it.timestamp }, oldestId, hasMore)
             }.getOrDefault(CloudPageResult(existing, 0L, false))
         }
     }
@@ -891,8 +882,8 @@ fun DriveChatDialog(
     fun resolveSenderName(senderId: Long, storedName: String): String {
         val profNick = profilesMap[senderId]?.nickname?.trim().orEmpty()
         if (profNick.isNotBlank()) return profNick
-        val memberDisplay = membersMap[senderId]?.displayName?.trim().orEmpty()
-        if (memberDisplay.isNotBlank()) return memberDisplay
+        val manifestNick = target.memberProfiles[senderId]?.trim().orEmpty()
+        if (manifestNick.isNotBlank()) return manifestNick
         val cleanStored = storedName.trim()
         if (cleanStored.isNotBlank() && cleanStored != "Me") return cleanStored
         return "Member"
@@ -1425,8 +1416,9 @@ fun DriveChatDialog(
         val tgId = msg.id.removePrefix("tg_").toLongOrNull()
         if (tgId != null && telegramClient != null && sharedChatId != null && sharedChatId != 0L) {
             scope.launch {
-                telegramClient.sendTextMessage(
+                telegramClient.sendTextMessageInTopic(
                     sharedChatId,
+                    target.forumTopicId,
                     DriveChatStorage.formatReactionEvent(target, tgId, currentUserId, chosenForCloud)
                 )
             }
@@ -1439,8 +1431,9 @@ fun DriveChatDialog(
         val tgId = msg.id.removePrefix("tg_").toLongOrNull()
         if (tgId != null && telegramClient != null && sharedChatId != null && sharedChatId != 0L) {
             scope.launch {
-                telegramClient.sendTextMessage(
+                telegramClient.sendTextMessageInTopic(
                     sharedChatId,
+                    target.forumTopicId,
                     DriveChatStorage.formatPinEvent(target, tgId, currentUserId, newPinned)
                 )
             }
@@ -1455,8 +1448,9 @@ fun DriveChatDialog(
             val myRole = if (isAdminOrOwner) "ADMIN" else "MEMBER"
             scope.launch {
                 // Opsi B: send Type: HIDE marker so original message in Telegram stays untouched
-                telegramClient.sendTextMessage(
+                telegramClient.sendTextMessageInTopic(
                     sharedChatId,
+                    target.forumTopicId,
                     DriveChatStorage.formatHideEvent(target, tgId, currentUserId, myRole)
                 )
             }

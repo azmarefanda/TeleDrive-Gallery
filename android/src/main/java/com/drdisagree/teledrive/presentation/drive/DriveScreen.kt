@@ -303,6 +303,7 @@ fun DriveScreen(
         }
     }
     var deleteConfirmTargets by remember { mutableStateOf<List<DriveEntry>>(emptyList()) }
+    var leaveFolderTarget by remember { mutableStateOf<DriveEntry?>(null) }
     var permanentDeleteTargets by remember { mutableStateOf<List<DriveEntry>>(emptyList()) }
 
     var currentUserId by remember { mutableStateOf(1001L) }
@@ -436,10 +437,14 @@ fun DriveScreen(
             }
             arr.put(obj)
         }
+        val deletedArr = JSONArray().apply {
+            allEntries.filter { it.channelType == DriveChannelType.SHARED && it.isTrashed }.forEach { put(it.id) }
+        }
         return JSONObject().apply {
-            put("v", 1)
+            put("v", 2)
             put("updatedAt", System.currentTimeMillis())
             put("entries", arr)
+            put("deletedIds", deletedArr)
         }.toString()
     }
 
@@ -615,7 +620,21 @@ fun DriveScreen(
                     } else remoteEntry
                     currentLocal[id] = mergedEntry
                 }
-                val mergedList = currentLocal.values.toList()
+                val remoteDeletedIds = buildSet {
+                    val dArr = root.optJSONArray("deletedIds")
+                    if (dArr != null) {
+                        for (di in 0 until dArr.length()) add(dArr.getString(di))
+                    }
+                }
+                val remoteActiveIds = buildSet {
+                    for (ri in 0 until arr.length()) add(arr.getJSONObject(ri).getString("id"))
+                }
+                val mergedList = currentLocal.values.filterNot { localItem ->
+                    localItem.channelType == DriveChannelType.SHARED &&
+                        !localItem.isTrashed &&
+                        (localItem.id in remoteDeletedIds ||
+                            (localItem.sharedChatId == chatId && localItem.id !in remoteActiveIds))
+                }
                 persist(mergedList)
                 foundManifest = true
                 statusMsg = "Synced ${arr.length()} shared item(s)"
@@ -2017,6 +2036,9 @@ fun DriveScreen(
                                         } else if (item.canDelete(currentUserId, isCurrentUserAdmin)) {
                                             DriveHaptics.deleteWarning(context)
                                             deleteConfirmTargets = listOf(item)
+                                        } else if (item.isFolder && item.isShared && currentUserId != 0L && item.uploaderUserId != currentUserId) {
+                                            DriveHaptics.deleteWarning(context)
+                                            leaveFolderTarget = item
                                         } else {
                                             DriveHaptics.deleteWarning(context)
                                             Toast.makeText(context, "You can only delete your own files", Toast.LENGTH_SHORT).show()
@@ -2093,6 +2115,9 @@ fun DriveScreen(
                                         } else if (item.canDelete(currentUserId, isCurrentUserAdmin)) {
                                             DriveHaptics.deleteWarning(context)
                                             deleteConfirmTargets = listOf(item)
+                                        } else if (item.isFolder && item.isShared && currentUserId != 0L && item.uploaderUserId != currentUserId) {
+                                            DriveHaptics.deleteWarning(context)
+                                            leaveFolderTarget = item
                                         } else {
                                             DriveHaptics.deleteWarning(context)
                                             Toast.makeText(context, "You can only delete your own files", Toast.LENGTH_SHORT).show()
@@ -3657,9 +3682,19 @@ fun DriveScreen(
                         DriveHaptics.deleteWarning(context)
                         val ids = deleteConfirmTargets.map { it.id }.toSet()
                         val now = System.currentTimeMillis()
-                        persist(entries.map {
+                        val updatedAfterDelete = entries.map {
                             if (it.id in ids) it.copy(trashedAt = now, originalParentId = it.parentId) else it
-                        })
+                        }
+                        persist(updatedAfterDelete)
+                        val sharedIdsToSync = deleteConfirmTargets
+                            .filter { it.channelType == DriveChannelType.SHARED }
+                            .mapNotNull { it.sharedChatId ?: store.sharedChannelId().takeIf { cid -> cid != 0L } }
+                            .distinct()
+                        if (telegramClient != null && sharedIdsToSync.isNotEmpty()) {
+                            scope.launch {
+                                sharedIdsToSync.forEach { cid -> publishSharedManifest(cid, updatedAfterDelete) }
+                            }
+                        }
                         deleteConfirmTargets = emptyList()
                         selectedIds = emptySet()
                         Toast.makeText(context, "Moved to Trash", Toast.LENGTH_SHORT).show()
@@ -3697,7 +3732,17 @@ fun DriveScreen(
                     onClick = {
                         DriveHaptics.deleteWarning(context)
                         val ids = permanentDeleteTargets.map { it.id }.toSet()
-                        persist(entries.filterNot { it.id in ids })
+                        val sharedIdsToSync = permanentDeleteTargets
+                            .filter { it.channelType == DriveChannelType.SHARED }
+                            .mapNotNull { it.sharedChatId ?: store.sharedChannelId().takeIf { cid -> cid != 0L } }
+                            .distinct()
+                        val updatedAfterPerm = entries.filterNot { it.id in ids }
+                        persist(updatedAfterPerm)
+                        if (telegramClient != null && sharedIdsToSync.isNotEmpty()) {
+                            scope.launch {
+                                sharedIdsToSync.forEach { cid -> publishSharedManifest(cid, updatedAfterPerm) }
+                            }
+                        }
                         permanentDeleteTargets = emptyList()
                         selectedIds = emptySet()
                         Toast.makeText(context, "Deleted forever", Toast.LENGTH_SHORT).show()
@@ -3709,6 +3754,63 @@ fun DriveScreen(
             dismissButton = {
                 TextButton(
                     onClick = { permanentDeleteTargets = emptyList() },
+                    colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
+                ) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Dialog: Leave Shared Folder confirmation
+    leaveFolderTarget?.let { folder ->
+        AlertDialog(
+            onDismissRequest = { leaveFolderTarget = null },
+            containerColor = DarkDialog,
+            titleContentColor = DarkTextPrimary,
+            textContentColor = DarkTextSecondary,
+            shape = RoundedCornerShape(26.dp),
+            title = { Text("Leave "${folder.name}"?", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    "You will leave this shared folder and it will be removed from your Drive list. The folder remains available for the owner and other members.",
+                    color = DarkTextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        DriveHaptics.deleteWarning(context)
+                        val updatedEntries = entries.mapNotNull { e ->
+                            if (e.id == folder.id) {
+                                val nextMembers = e.sharedMemberIds - currentUserId
+                                val nextRoles = e.memberRoles - currentUserId
+                                val nextProfiles = e.memberProfiles - currentUserId
+                                e.copy(
+                                    sharedMemberIds = nextMembers,
+                                    memberRoles = nextRoles,
+                                    memberProfiles = nextProfiles,
+                                    modifiedAt = System.currentTimeMillis()
+                                )
+                            } else e
+                        }
+                        val targetChat = folder.sharedChatId ?: store.sharedChannelId().takeIf { it != 0L }
+                        // Remove locally for the user who left
+                        persist(updatedEntries.filterNot { it.id == folder.id || it.parentId == folder.id })
+                        if (telegramClient != null && targetChat != null && targetChat != 0L) {
+                            scope.launch {
+                                publishSharedManifest(targetChat, updatedEntries)
+                            }
+                        }
+                        if (currentFolderId == folder.id) currentFolderId = null
+                        leaveFolderTarget = null
+                        Toast.makeText(context, "Left "${folder.name}"", Toast.LENGTH_SHORT).show()
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkDanger, contentColor = Color.White)
+                ) { Text("Leave Folder") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { leaveFolderTarget = null },
                     colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
                 ) { Text("Cancel") }
             }

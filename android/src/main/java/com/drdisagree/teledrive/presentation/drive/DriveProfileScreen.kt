@@ -296,8 +296,37 @@ object DriveProfileStorage {
                         remote.copy(avatarPath = validLocal)
                     }
                 }
+                // Download remote profile media items that do not exist locally on this device
+                val mediaDir = File(context.filesDir, "profile_media").apply { mkdirs() }
+                val syncedMedia = remote.mediaItems.map { item ->
+                    val hasLocal = !item.localPath.isNullOrBlank() && File(item.localPath).isFile
+                    if (hasLocal) return@map item
+                    val mediaTag = "#profile_media:${userId}:${item.id}"
+                    val remoteDoc = page.documents.firstOrNull {
+                        it.caption.trim().startsWith(mediaTag) || it.fileName.startsWith("profile_media_${userId}_${item.id}")
+                    }
+                    val remoteId = item.cloudFileId?.takeIf { it.isNotBlank() } ?: remoteDoc?.remoteFileId
+                    if (remoteId.isNullOrBlank()) return@map item
+                    val ext = item.name.substringAfterLast('.', if (item.isVideo) "mp4" else "jpg")
+                    val targetFile = File(mediaDir, "pm_${userId}_${item.id}.$ext")
+                    if (!targetFile.isFile) {
+                        var dlPath: String? = null
+                        runCatching {
+                            telegramClient.downloadDocument(remoteId).collect { ev ->
+                                if (ev is TelegramDownloadEvent.Completed) dlPath = ev.localPath
+                            }
+                        }
+                        if (!dlPath.isNullOrBlank()) {
+                            runCatching { File(dlPath!!).copyTo(targetFile, overwrite = true) }
+                        }
+                    }
+                    if (targetFile.isFile) item.copy(localPath = targetFile.absolutePath, cloudFileId = remoteId)
+                    else item.copy(cloudFileId = remoteId)
+                }
+                remote = remote.copy(mediaItems = syncedMedia)
                 if (remote.updatedAt >= local.updatedAt ||
-                    (local.avatarPath.isNullOrBlank() && !remote.avatarPath.isNullOrBlank())
+                    (local.avatarPath.isNullOrBlank() && !remote.avatarPath.isNullOrBlank()) ||
+                    remote.mediaItems.any { r -> r.localPath != null && File(r.localPath).isFile && local.mediaItems.none { it.id == r.id && !it.localPath.isNullOrBlank() && File(it.localPath).isFile } }
                 ) {
                     saveLocal(context, remote)
                     remote
@@ -344,10 +373,43 @@ object DriveProfileStorage {
                     }
                 }
 
-                val tag = tagFor(stamped.userId)
-                val targetName = fileNameFor(stamped.userId)
+                // Upload any new local profile media items so other users can preview them
+                val uploadedMedia = stamped.mediaItems.map { item ->
+                    if (!item.cloudFileId.isNullOrBlank()) return@map item
+                    val localFile = item.localPath?.let { File(it) }?.takeIf { it.isFile } ?: return@map item
+                    val mediaTag = "#profile_media:${stamped.userId}:${item.id}"
+                    val ext = item.name.substringAfterLast('.', if (item.isVideo) "mp4" else "jpg")
+                    val mediaFileName = "profile_media_${stamped.userId}_${item.id}.$ext"
+                    val existingMediaDoc = page.documents.firstOrNull {
+                        it.caption.trim().startsWith(mediaTag) || it.fileName == mediaFileName
+                    }
+                    if (existingMediaDoc != null) {
+                        return@map item.copy(cloudFileId = existingMediaDoc.remoteFileId)
+                    }
+                    var uploadedRemoteId: String? = null
+                    runCatching {
+                        telegramClient.uploadDocument(
+                            chatId = sharedChatId,
+                            localPath = localFile.absolutePath,
+                            fileName = mediaFileName,
+                            mimeType = item.mimeType,
+                            caption = mediaTag
+                        ).collect { ev ->
+                            if (ev is TelegramUploadEvent.Completed) {
+                                uploadedRemoteId = ev.document.remoteFileId
+                            }
+                        }
+                    }
+                    if (!uploadedRemoteId.isNullOrBlank()) item.copy(cloudFileId = uploadedRemoteId) else item
+                }
+                val stampedWithMedia = if (uploadedMedia != stamped.mediaItems) {
+                    stamped.copy(mediaItems = uploadedMedia).also { saveLocal(context, it) }
+                } else stamped
+
+                val tag = tagFor(stampedWithMedia.userId)
+                val targetName = fileNameFor(stampedWithMedia.userId)
                 val tmp = File(context.cacheDir, targetName)
-                val jsonObj = JSONObject(encodeProfile(stamped))
+                val jsonObj = JSONObject(encodeProfile(stampedWithMedia))
                 jsonObj.put("avatarRemoved", localAvatar == null)
                 tmp.writeText(jsonObj.toString())
                 val existing = page.documents.firstOrNull {
@@ -1215,6 +1277,7 @@ fun DriveUserProfileCardDialog(
                         ProfileMediaThumbCard(
                             item = item,
                             modifier = Modifier.weight(1f),
+                            canManage = false,
                             onClick = { previewMedia = item }
                         )
                     }
@@ -1251,6 +1314,7 @@ fun DriveUserProfileCardDialog(
 private fun ProfileMediaThumbCard(
     item: DriveProfileMediaItem,
     modifier: Modifier = Modifier,
+    canManage: Boolean = true,
     onClick: () -> Unit
 ) {
     val bmp = remember(item.localPath) {
@@ -1276,9 +1340,13 @@ private fun ProfileMediaThumbCard(
             )
         } else {
             Icon(
-                if (item.isVideo) Icons.Rounded.PlayArrow else Icons.Rounded.Add,
+                when {
+                    item.isVideo -> Icons.Rounded.PlayArrow
+                    canManage -> Icons.Rounded.Add
+                    else -> Icons.Rounded.Refresh
+                },
                 contentDescription = null,
-                tint = ProfileTextPrimary,
+                tint = if (canManage || item.isVideo) ProfileTextPrimary else ProfileTextMuted,
                 modifier = Modifier.size(26.dp)
             )
         }
@@ -1338,7 +1406,7 @@ private fun ProfileAllMediaDialog(
                 ) {
                     items(items, key = { it.id }) { item ->
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            ProfileMediaThumbCard(item = item, onClick = { onPreview(item) })
+                            ProfileMediaThumbCard(item = item, canManage = canManage, onClick = { onPreview(item) })
                             if (canManage) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
