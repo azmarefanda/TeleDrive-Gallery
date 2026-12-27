@@ -91,6 +91,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -127,6 +128,7 @@ import com.drdisagree.teledrive.core.telegram.TelegramTextMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
@@ -1027,6 +1029,7 @@ fun DriveChatDialog(
     var hasMoreMessages by remember(roomKey) { mutableStateOf(false) }
     var isLoadingMore by remember(roomKey) { mutableStateOf(false) }
     var endOfHistoryReached by remember(roomKey) { mutableStateOf(false) }
+    var lastAttemptedCursor by remember(roomKey) { mutableStateOf(-1L) }
     var membersMap by remember(sharedChatId) { mutableStateOf<Map<Long, SharedMemberInfo>>(emptyMap()) }
     var profilesMap by remember(sharedChatId) { mutableStateOf<Map<Long, DriveUserProfile>>(emptyMap()) }
 
@@ -1560,46 +1563,60 @@ fun DriveChatDialog(
         DriveChatStorage.markRead(context, roomKey)
     }
 
-    // Infinite scroll: load older batch (100 messages) when scrolling near the top (Discord/WhatsApp style)
-    LaunchedEffect(listState.firstVisibleItemIndex, hasMoreMessages, isLoadingMore, oldestMessageId) {
-        if (hasMoreMessages && !isLoadingMore && oldestMessageId > 0L && listState.firstVisibleItemIndex <= 5 && messages.isNotEmpty()) {
-            isLoadingMore = true
-            val prevSize = messages.size
-            val prevIndex = listState.firstVisibleItemIndex
-            val prevOffset = listState.firstVisibleItemScrollOffset
-            try {
-                val olderPage = DriveChatStorage.syncPullPage(
-                    telegramClient = telegramClient,
-                    chatId = sharedChatId,
-                    target = target,
-                    fromMessageId = oldestMessageId,
-                    batchSize = 100,
-                    existing = messages
-                )
-                if (olderPage.messages.isNotEmpty()) {
-                    messages = DriveChatStorage.mergeWithPending(olderPage.messages, messages)
+    // Infinite scroll: load older batch (100 messages) smoothly via snapshotFlow (Discord/WhatsApp style)
+    LaunchedEffect(roomKey, sharedChatId) {
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { firstIdx ->
+                if (!hasMoreMessages || isLoadingMore || oldestMessageId <= 0L || firstIdx > 5 || messages.isEmpty()) {
+                    return@collect
                 }
-                val cursorAdvanced = olderPage.oldestMessageId > 0L && olderPage.oldestMessageId < oldestMessageId
-                if (olderPage.oldestMessageId > 0L) {
-                    oldestMessageId = olderPage.oldestMessageId
+                val cursorToLoad = oldestMessageId
+                if (cursorToLoad == lastAttemptedCursor) {
+                    return@collect
                 }
-                val added = (messages.size - prevSize).coerceAtLeast(0)
-                if (added > 0) {
-                    DriveChatStorage.saveLocal(context, roomKey, messages)
-                    runCatching { listState.scrollToItem(prevIndex + added, prevOffset) }
-                    hasMoreMessages = olderPage.hasMore
-                    if (!olderPage.hasMore) endOfHistoryReached = true
-                } else if (olderPage.hasMore && cursorAdvanced) {
-                    // This batch had only other folders' messages; keep cursor moving older
-                    hasMoreMessages = true
-                } else {
-                    hasMoreMessages = false
-                    endOfHistoryReached = true
+                delay(120L)
+                if (!hasMoreMessages || isLoadingMore || oldestMessageId != cursorToLoad || listState.firstVisibleItemIndex > 5) {
+                    return@collect
                 }
-            } finally {
-                isLoadingMore = false
+                lastAttemptedCursor = cursorToLoad
+                isLoadingMore = true
+                val prevSize = messages.size
+                val prevIndex = listState.firstVisibleItemIndex
+                val prevOffset = listState.firstVisibleItemScrollOffset
+                try {
+                    val olderPage = DriveChatStorage.syncPullPage(
+                        telegramClient = telegramClient,
+                        chatId = sharedChatId,
+                        target = target,
+                        fromMessageId = cursorToLoad,
+                        batchSize = 100,
+                        existing = messages
+                    )
+                    if (olderPage.messages.isNotEmpty()) {
+                        messages = DriveChatStorage.mergeWithPending(olderPage.messages, messages)
+                    }
+                    val cursorAdvanced = olderPage.oldestMessageId > 0L && olderPage.oldestMessageId < cursorToLoad
+                    if (olderPage.oldestMessageId > 0L) {
+                        oldestMessageId = olderPage.oldestMessageId
+                    }
+                    val added = (messages.size - prevSize).coerceAtLeast(0)
+                    if (added > 0) {
+                        DriveChatStorage.saveLocal(context, roomKey, messages)
+                        runCatching { listState.scrollToItem(prevIndex + added, prevOffset) }
+                        hasMoreMessages = olderPage.hasMore
+                        if (!olderPage.hasMore) endOfHistoryReached = true
+                    } else if (olderPage.hasMore && cursorAdvanced) {
+                        // This batch had only other folders' messages; allow next older cursor
+                        hasMoreMessages = true
+                    } else {
+                        hasMoreMessages = false
+                        endOfHistoryReached = true
+                    }
+                } finally {
+                    isLoadingMore = false
+                }
             }
-        }
     }
 
     fun sendMessage() {
