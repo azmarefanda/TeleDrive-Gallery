@@ -1157,24 +1157,56 @@ class ViewerActivity : Activity() {
         var endMs = 3000
         var totalDurMs = 3000
         var rangeBarRef: RangeTrimBar? = null
+        var editorMp: MediaPlayer? = null
+        var editorSurface: android.view.Surface? = null
 
         val previewTarget: View = if (isVideo) {
-            VideoView(this).apply {
-                setVideoURI(pickedUri)
-                setOnPreparedListener { mp ->
-                    totalDurMs = mp.duration.coerceAtLeast(500)
-                    endMs = minOf(totalDurMs, 3000)
-                    rangeBarRef?.setTotalDuration(totalDurMs)
-                    mp.isLooping = true
-                    mp.setVolume(0f, 0f)
-                    val vw = mp.videoWidth.toFloat().coerceAtLeast(1f)
-                    val vh = mp.videoHeight.toFloat().coerceAtLeast(1f)
-                    videoFillScale = maxOf(previewSize / vw, previewSize / vh)
-                    scaleX = videoFillScale * cropScale
-                    scaleY = videoFillScale * cropScale
-                    start()
+            android.view.TextureView(this).apply {
+                surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
+                        runCatching {
+                            val surface = android.view.Surface(st)
+                            editorSurface = surface
+                            val mp = MediaPlayer()
+                            editorMp = mp
+                            mp.setDataSource(this@ViewerActivity, pickedUri)
+                            mp.setSurface(surface)
+                            mp.isLooping = true
+                            mp.setVolume(0f, 0f)
+                            mp.setOnPreparedListener { prepared ->
+                                totalDurMs = prepared.duration.coerceAtLeast(500)
+                                endMs = minOf(totalDurMs, 3000)
+                                rangeBarRef?.setTotalDuration(totalDurMs)
+                                val vw = prepared.videoWidth.toFloat().coerceAtLeast(1f)
+                                val vh = prepared.videoHeight.toFloat().coerceAtLeast(1f)
+                                val boxF = previewSize.toFloat().coerceAtLeast(1f)
+                                val s = maxOf(boxF / vw, boxF / vh)
+                                val tx = (boxF - vw * s) / 2f
+                                val ty = (boxF - vh * s) / 2f
+                                val m = android.graphics.Matrix()
+                                m.setScale((vw * s) / boxF, (vh * s) / boxF)
+                                m.postTranslate(tx, ty)
+                                setTransform(m)
+                                videoFillScale = 1f
+                                scaleX = cropScale
+                                scaleY = cropScale
+                                prepared.start()
+                            }
+                            mp.setOnErrorListener { _, _, _ -> true }
+                            mp.prepareAsync()
+                        }
+                    }
+                    override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
+                    override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
+                        runCatching { editorMp?.stop() }
+                        runCatching { editorMp?.release() }
+                        editorMp = null
+                        runCatching { editorSurface?.release() }
+                        editorSurface = null
+                        return true
+                    }
+                    override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
                 }
-                setOnErrorListener { _, _, _ -> true }
             }
         } else {
             ImageView(this).apply {
@@ -1269,6 +1301,7 @@ class ViewerActivity : Activity() {
                     startMs = sMs
                     endMs = eMs
                     durLabel.text = "${fmt(startMs)} – ${fmt(endMs)} / 3.0s"
+                    runCatching { editorMp?.seekTo(startMs) }
                 }
             }
             rangeBarRef = rangeBar
@@ -1281,9 +1314,10 @@ class ViewerActivity : Activity() {
             previewTarget.postDelayed(object : Runnable {
                 override fun run() {
                     if (!dialog.isShowing) return
-                    if (previewTarget is VideoView && previewTarget.isPlaying) {
-                        val pos = previewTarget.currentPosition
-                        if (pos < startMs || pos >= endMs) previewTarget.seekTo(startMs)
+                    val mp = editorMp
+                    if (mp != null && runCatching { mp.isPlaying }.getOrDefault(false)) {
+                        val pos = runCatching { mp.currentPosition }.getOrDefault(startMs)
+                        if (pos < startMs || pos >= endMs) runCatching { mp.seekTo(startMs) }
                     }
                     previewTarget.postDelayed(this, 120L)
                 }
@@ -1301,7 +1335,9 @@ class ViewerActivity : Activity() {
                 .setMessage("Continue editing or discard this cover?")
                 .setPositiveButton("Continue editing", null)
                 .setNegativeButton("Discard") { _, _ ->
-                    if (previewTarget is VideoView) runCatching { previewTarget.stopPlayback() }
+                    runCatching { editorMp?.stop() }
+                    runCatching { editorMp?.release() }
+                    editorMp = null
                     dialog.dismiss()
                 }
                 .show()
@@ -1312,7 +1348,9 @@ class ViewerActivity : Activity() {
                 .setMessage("Apply this 1:1 cover to this audio?")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Save") { _, _ ->
-                    if (previewTarget is VideoView) runCatching { previewTarget.stopPlayback() }
+                    runCatching { editorMp?.stop() }
+                    runCatching { editorMp?.release() }
+                    editorMp = null
                     audioCoverPrefs().edit()
                         .putFloat("scale_$audioCoverKey", cropScale)
                         .putFloat("tx_$audioCoverKey", cropTx)
@@ -1354,7 +1392,8 @@ class ViewerActivity : Activity() {
                 confirmDiscard(); true
             } else false
         }
-        dialog.setContentView(card, LinearLayout.LayoutParams(dp(310), -2))
+        dialog.setContentView(card, LinearLayout.LayoutParams(-1, -1))
+        dialog.window?.setLayout(-1, -1)
         dialog.show()
     }
 

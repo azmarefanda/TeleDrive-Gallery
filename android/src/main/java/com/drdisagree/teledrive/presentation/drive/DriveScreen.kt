@@ -177,6 +177,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.material3.OutlinedButton
 import com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent
 import org.json.JSONArray
@@ -3751,19 +3753,24 @@ fun DriveScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     previewBmp?.let { bmp ->
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = "Cover preview",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer(
-                                    scaleX = scale,
-                                    scaleY = scale,
-                                    translationX = offsetX,
-                                    translationY = offsetY
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val w = size.width
+                            val h = size.height
+                            val baseScale = maxOf(w / bmp.width.toFloat(), h / bmp.height.toFloat())
+                            val finalScale = baseScale * scale
+                            val matrix = android.graphics.Matrix().apply {
+                                postTranslate(-bmp.width / 2f, -bmp.height / 2f)
+                                postScale(finalScale, finalScale)
+                                postTranslate(w / 2f + offsetX, h / 2f + offsetY)
+                            }
+                            drawIntoCanvas { canvas ->
+                                canvas.nativeCanvas.drawBitmap(
+                                    bmp,
+                                    matrix,
+                                    android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
                                 )
-                        )
+                            }
+                        }
                         // Subtle 3x3 rule-of-thirds grid
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val gridColor = Color.White.copy(alpha = 0.28f)
