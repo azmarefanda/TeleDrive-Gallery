@@ -129,6 +129,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -365,8 +368,8 @@ object DriveChatStorage {
         return if (keepLocal.isEmpty()) pulled else (pulled + keepLocal).sortedBy { it.timestamp }
     }
 
-    private const val OLDER_PAGE_TIMEOUT_MS = 9_000L
-    private const val OLDER_PAGE_MAX_ATTEMPTS = 5
+    private const val OLDER_PAGE_TIMEOUT_MS = 5_000L
+    private const val OLDER_PAGE_MAX_ATTEMPTS = 3
 
     data class CloudPageResult(
         val messages: List<DriveChatMessage>,
@@ -636,11 +639,22 @@ object DriveChatStorage {
                 val folderTag = roomTag(target)
                 repeat(OLDER_PAGE_MAX_ATTEMPTS) { attempt ->
                     if (foundNew || cursor < 0L) return@repeat
-                    if (attempt > 0 && System.currentTimeMillis() > deadline) return@repeat
-                    val batch = telegramClient.fetchTextMessages(chatId, cursor, batchSize)
-                    val docs = runCatching {
-                        telegramClient.fetchDocuments(chatId, cursor, batchSize)
-                    }.getOrNull()
+                    val remaining = deadline - System.currentTimeMillis()
+                    if (attempt > 0 && remaining <= 0L) return@repeat
+                    val callTimeout = remaining.coerceIn(1_500L, OLDER_PAGE_TIMEOUT_MS)
+                    val (batch, docs) = coroutineScope {
+                        val textJob = async {
+                            withTimeoutOrNull(callTimeout) {
+                                runCatching { telegramClient.fetchTextMessages(chatId, cursor, batchSize) }.getOrDefault(emptyList())
+                            } ?: emptyList()
+                        }
+                        val docJob = async {
+                            withTimeoutOrNull(callTimeout) {
+                                runCatching { telegramClient.fetchDocuments(chatId, cursor, batchSize) }.getOrNull()
+                            }
+                        }
+                        textJob.await() to docJob.await()
+                    }
                     val textOldest = batch.minOfOrNull { it.messageId } ?: 0L
                     val docOldest = docs?.documents?.minOfOrNull { it.messageId } ?: 0L
                     val pageOldest = listOf(textOldest, docOldest).filter { it > 0L }.minOrNull() ?: 0L
@@ -649,8 +663,12 @@ object DriveChatStorage {
                     docPage = docPage?.let { prev -> docs?.let { RemoteDocumentPage(prev.documents + it.documents, it.nextFromMessageId) } } ?: docs
                     scanned += batch.size + (docs?.documents?.size ?: 0)
                     if (pageOldest > 0L) oldestId = pageOldest
-                    // Stop as soon as this page contributes a text message tagged for this room
-                    foundNew = batch.any { it.text.contains(folderTag) }
+                    // Stop as soon as this page contributes a text message OR a VN tagged for this room
+                    foundNew = batch.any { it.text.contains(folderTag) } ||
+                        (docs?.documents?.any { d ->
+                            val fields = parseV2Fields(target, d.caption)
+                            fields != null && fields["Type"]?.uppercase() == "VN"
+                        } == true)
                     hasMore = pageOldest > 0L && !pageEmpty && pageOldest != cursor
                     if (!foundNew) cursor = if (pageEmpty) -1L else (docs?.nextFromMessageId?.takeIf { it > 0L } ?: pageOldest)
                 }
