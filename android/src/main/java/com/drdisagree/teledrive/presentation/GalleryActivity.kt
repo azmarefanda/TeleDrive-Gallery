@@ -681,7 +681,7 @@ class GalleryActivity : ComponentActivity() {
                         lifecycleScope.launch(Dispatchers.IO) {
                             runCatching {
                                 val info = telegram.resolveFile(rid)
-                                telegram.cancelFileDownload(info.id)
+                                telegram.cancelFileDownload(info.fileId)
                             }
                         }
                     }
