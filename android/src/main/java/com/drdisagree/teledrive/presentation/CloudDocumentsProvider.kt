@@ -94,7 +94,7 @@ class CloudDocumentsProvider : DocumentsProvider() {
                 .add(Root.COLUMN_DOCUMENT_ID, "root")
                 .add(Root.COLUMN_TITLE, "TeleDrive Gallery")
                 .add(Root.COLUMN_SUMMARY, "TeleDrive cloud")
-                .add(Root.COLUMN_ICON, R.drawable.ic_g_cloud)
+                .add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
                 .add(Root.COLUMN_FLAGS, 0)
                 .add(Root.COLUMN_MIME_TYPES, "image/*\nvideo/*")
         }
@@ -115,13 +115,12 @@ class CloudDocumentsProvider : DocumentsProvider() {
         parentDocumentId: String, projection: Array<out String>?, sortOrder: String?
     ): Cursor = MatrixCursor(projection ?: docColumns).apply {
         when (parentDocumentId) {
-            "root" -> { folder("photos", "Photos"); folder("videos", "Videos") }
-            "photos", "videos" -> {
-                val category = if (parentDocumentId == "photos") FileCategory.IMAGE else FileCategory.VIDEO
-                cloud(category).groupBy { month(it.modifiedAt) }.forEach { (m, list) ->
-                    folder("$parentDocumentId/$m", "${monthName(m)} (${list.size})")
-                }
+            "root" -> {
+                // Show all cloud photos & videos directly at root, newest first (gallery-style flat grid)
+                cloud(null).forEach { file(it) }
             }
+            "photos" -> cloud(FileCategory.IMAGE).forEach { file(it) }
+            "videos" -> cloud(FileCategory.VIDEO).forEach { file(it) }
             else -> {
                 val category = if (parentDocumentId.startsWith("photos/")) FileCategory.IMAGE else FileCategory.VIDEO
                 val m = parentDocumentId.substringAfter('/')
