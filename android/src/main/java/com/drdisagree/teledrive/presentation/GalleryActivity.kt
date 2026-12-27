@@ -618,8 +618,10 @@ class GalleryActivity : ComponentActivity() {
             return
         }
         // Warn early if the Telegram session is not ready: cloud files cannot be fetched
-        if (runCatching { telegram.getCurrentUser() }.getOrNull() == null) {
-            Toast.makeText(this, "Telegram is not connected yet. Open TeleDrive Gallery, wait for sync, then try again.", Toast.LENGTH_LONG).show()
+        lifecycleScope.launch {
+            if (runCatching { telegram.getCurrentUser() }.getOrNull() == null) {
+                Toast.makeText(this@GalleryActivity, "Telegram is not connected yet. Open TeleDrive Gallery, wait for sync, then try again.", Toast.LENGTH_LONG).show()
+            }
         }
         var cancelled = false
         var activeJob: kotlinx.coroutines.Job? = null
