@@ -508,7 +508,7 @@ class GalleryActivity : ComponentActivity() {
                     Gallery(refresh, cloud) { refresh++ }
 
                     AnimatedVisibility(
-                        visible = showSettingsScreen,
+                        visible = !pickerMode && showSettingsScreen,
                         enter = slideInHorizontally(tween(380, easing = FastOutSlowInEasing)) { it } +
                             fadeIn(tween(320, easing = FastOutSlowInEasing)),
                         exit = slideOutHorizontally(tween(350, easing = FastOutSlowInEasing)) { it } +
@@ -522,7 +522,7 @@ class GalleryActivity : ComponentActivity() {
                     }
 
                     AnimatedVisibility(
-                        visible = showRecentlyDeleted,
+                        visible = !pickerMode && showRecentlyDeleted,
                         enter = slideInHorizontally(tween(380, easing = FastOutSlowInEasing)) { it } +
                             fadeIn(tween(320, easing = FastOutSlowInEasing)),
                         exit = slideOutHorizontally(tween(350, easing = FastOutSlowInEasing)) { it } +
@@ -535,7 +535,7 @@ class GalleryActivity : ComponentActivity() {
                     }
 
                     AnimatedVisibility(
-                        visible = showDriveMode,
+                        visible = !pickerMode && showDriveMode,
                         enter = slideInHorizontally(tween(380, easing = FastOutSlowInEasing)) { it } +
                             fadeIn(tween(320, easing = FastOutSlowInEasing)),
                         exit = slideOutHorizontally(tween(350, easing = FastOutSlowInEasing)) { it } +
@@ -548,7 +548,7 @@ class GalleryActivity : ComponentActivity() {
                     }
 
                     AnimatedVisibility(
-                        visible = activeCreativity != null,
+                        visible = !pickerMode && activeCreativity != null,
                         enter = slideInHorizontally(tween(380, easing = FastOutSlowInEasing)) { it } +
                             fadeIn(tween(320, easing = FastOutSlowInEasing)),
                         exit = slideOutHorizontally(tween(350, easing = FastOutSlowInEasing)) { it } +
