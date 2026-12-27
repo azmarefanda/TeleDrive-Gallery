@@ -699,18 +699,9 @@ class GalleryActivity : ComponentActivity() {
                 if (f != null && f.localPath?.let { File(it).isFile } != true) {
                     val remoteId = f.remoteFileId
                     currentRemoteId = remoteId
-                    if (remoteId.isNullOrEmpty()) {
-                        // No remote id known: fall back to the transfer queue and wait briefly
-                        runCatching { transfers.enqueueDownload(f.id) }
-                        withTimeoutOrNull(PICKER_QUEUE_FALLBACK_TIMEOUT_MS) {
-                            files.observeFile(f.id)
-                                .mapNotNull { df -> df?.localPath?.takeIf { File(it).isFile } }
-                                .first()
-                        }
-                    } else {
-                        // Download straight through TDLib instead of waiting on WorkManager,
-                        // showing real byte progress for this file.
-                        val fallbackPath = f.localPath
+                    if (!remoteId.isNullOrEmpty()) {
+                        // Download straight into TDLib's internal cache (never into Download/TeleDrive
+                        // so MediaStore never re-indexes picked cloud files as new "Today / On device" photos).
                         runCatching {
                             telegram.downloadDocument(remoteId).collect { ev ->
                                 when (ev) {
@@ -729,17 +720,9 @@ class GalleryActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        val ready = fallbackPath?.let { File(it).isFile } == true ||
-                            files.getFiles(listOf(f.id)).firstOrNull()?.localPath?.let { File(it).isFile } == true
-                        if (!ready) {
-                            // Direct download did not complete (offline/timeout): use the queue as fallback
-                            runCatching { transfers.enqueueDownload(f.id) }
-                            withTimeoutOrNull(PICKER_QUEUE_FALLBACK_TIMEOUT_MS) {
-                                files.observeFile(f.id)
-                                    .mapNotNull { df -> df?.localPath?.takeIf { File(it).isFile } }
-                                    .first()
-                            }
-                        }
+                        // Note: we deliberately do NOT call transfers.enqueueDownload(f.id) here.
+                        // If the TDLib direct download didn't produce a local file, finishDeliver()
+                        // safely falls back to the cloudocs streaming URI without saving to Downloads.
                     }
                 }
                 done++
