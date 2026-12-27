@@ -3789,7 +3789,7 @@ fun DriveScreen(
                         Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = Color.White)
                     }
                     Text(
-                        "Adjust Cover",
+                        AppI18n.tr("adjust_cover"),
                         color = Color.White,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold
@@ -3855,14 +3855,14 @@ fun DriveScreen(
                                 savingCover = false
                                 coverCropTarget = null
                                 folderSettingsTarget = null
-                                Toast.makeText(context, "Folder cover updated", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, AppI18n.tr("folder_cover_updated"), Toast.LENGTH_SHORT).show()
                             }
                         },
                         shape = RoundedCornerShape(20.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 8.dp)
                     ) {
-                        Text(if (savingCover) "Saving..." else "Save", fontWeight = FontWeight.SemiBold)
+                        Text(if (savingCover) AppI18n.tr("saving") else AppI18n.tr("save"), fontWeight = FontWeight.SemiBold)
                     }
                 }
 
@@ -3930,7 +3930,7 @@ fun DriveScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            "Zoom ${String.format(Locale.getDefault(), "%.1fx", scale)} • Pinch or drag",
+                            String.format(Locale.getDefault(), AppI18n.tr("zoom_pinch_drag"), String.format(Locale.getDefault(), "%.1fx", scale)),
                             color = Color.White.copy(alpha = 0.72f),
                             fontSize = 12.sp
                         )
@@ -3942,9 +3942,9 @@ fun DriveScreen(
                                 offsetY = 0f
                             }
                         ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Reset", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Refresh, contentDescription = AppI18n.tr("reset"), tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Reset", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+                            Text(AppI18n.tr("reset"), color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
                         }
                     }
                     Slider(

@@ -661,7 +661,7 @@ class ViewerActivity : Activity() {
         card.addView(titleView, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
 
         val subView = TextView(this).apply {
-            text = "TeleDrive Audio · $extBadge"
+            text = String.format(java.util.Locale.getDefault(), AppI18n.tr("teledrive_audio_fmt"), extBadge)
             setTextColor(android.graphics.Color.parseColor("#8E8E98"))
             textSize = 12f
             gravity = Gravity.CENTER
@@ -767,8 +767,8 @@ class ViewerActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        val loopBtn = makeMonoCircle("Loop: Off", bgHex = "#1B1B21", textHex = "#9A9AA3", sizeDp = 34).apply { setPadding(dp(12), 0, dp(12), 0) }
-        val autoBtn = makeMonoCircle("Auto: On", bgHex = "#2C2C34", textHex = "#F5F5F7", sizeDp = 34).apply { setPadding(dp(12), 0, dp(12), 0) }
+        val loopBtn = makeMonoCircle(AppI18n.tr("loop_off"), bgHex = "#1B1B21", textHex = "#9A9AA3", sizeDp = 34).apply { setPadding(dp(12), 0, dp(12), 0) }
+        val autoBtn = makeMonoCircle(AppI18n.tr("auto_on"), bgHex = "#2C2C34", textHex = "#F5F5F7", sizeDp = 34).apply { setPadding(dp(12), 0, dp(12), 0) }
         val speedBtn = makeMonoCircle("1.0x", bgHex = "#1B1B21", textHex = "#F5F5F7", sizeDp = 34).apply { setPadding(dp(12), 0, dp(12), 0) }
         val muteBtnAudio = makeMonoImageBtn(R.drawable.ic_g_volume, bgHex = "#1B1B21", tintHex = "#F5F5F7", sizeDp = 34, padDp = 8)
 
@@ -840,7 +840,7 @@ class ViewerActivity : Activity() {
             haptic(it)
             isLooping = !isLooping
             activePlayer?.isLooping = isLooping
-            loopBtn.text = if (isLooping) "Loop: On" else "Loop: Off"
+            loopBtn.text = if (isLooping) AppI18n.tr("loop_on") else AppI18n.tr("loop_off")
             loopBtn.setTextColor(android.graphics.Color.parseColor(if (isLooping) "#F5F5F7" else "#9A9AA3"))
             (loopBtn.background as? android.graphics.drawable.GradientDrawable)?.setColor(
                 android.graphics.Color.parseColor(if (isLooping) "#2C2C34" else "#1B1B21")
@@ -849,7 +849,7 @@ class ViewerActivity : Activity() {
         autoBtn.setOnClickListener {
             haptic(it)
             autoPlayNext = !autoPlayNext
-            autoBtn.text = if (autoPlayNext) "Auto: On" else "Auto: Off"
+            autoBtn.text = if (autoPlayNext) AppI18n.tr("auto_on") else AppI18n.tr("auto_off")
             autoBtn.setTextColor(android.graphics.Color.parseColor(if (autoPlayNext) "#F5F5F7" else "#9A9AA3"))
             (autoBtn.background as? android.graphics.drawable.GradientDrawable)?.setColor(
                 android.graphics.Color.parseColor(if (autoPlayNext) "#2C2C34" else "#1B1B21")
@@ -1127,7 +1127,7 @@ class ViewerActivity : Activity() {
         }
 
         card.addView(TextView(this).apply {
-            text = if (isVideo) "Crop 1:1 & Trim (max 3s)" else "Crop 1:1 Cover"
+            text = if (isVideo) AppI18n.tr("crop_trim_3s") else AppI18n.tr("crop_cover_11")
             setTextColor(Color.WHITE)
             textSize = 16f
             setTypeface(null, android.graphics.Typeface.BOLD)
@@ -1278,7 +1278,7 @@ class ViewerActivity : Activity() {
 
         // Zoom slider
         card.addView(TextView(this).apply {
-            text = "Zoom"
+            text = AppI18n.tr("zoom_label")
             setTextColor(Color.parseColor("#9A9AA3"))
             textSize = 12f
         }, LinearLayout.LayoutParams(-1, -2))
@@ -1366,10 +1366,10 @@ class ViewerActivity : Activity() {
         }
         fun confirmDiscard() {
             android.app.AlertDialog.Builder(this)
-                .setTitle("Discard changes?")
-                .setMessage("Continue editing or discard this cover?")
-                .setPositiveButton("Continue editing", null)
-                .setNegativeButton("Discard") { _, _ ->
+                .setTitle(AppI18n.tr("discard_changes_q"))
+                .setMessage(AppI18n.tr("discard_cover_desc"))
+                .setPositiveButton(AppI18n.tr("continue_editing"), null)
+                .setNegativeButton(AppI18n.tr("discard")) { _, _ ->
                     runCatching { editorMp?.stop() }
                     runCatching { editorMp?.release() }
                     editorMp = null
@@ -1379,10 +1379,10 @@ class ViewerActivity : Activity() {
         }
         fun confirmSave() {
             android.app.AlertDialog.Builder(this)
-                .setTitle("Save cover?")
-                .setMessage("Apply this 1:1 cover to this audio?")
+                .setTitle(AppI18n.tr("save_cover_q"))
+                .setMessage(AppI18n.tr("save_cover_desc"))
                 .setNegativeButton(AppI18n.tr("cancel"), null)
-                .setPositiveButton("Save") { _, _ ->
+                .setPositiveButton(AppI18n.tr("save")) { _, _ ->
                     runCatching { editorMp?.stop() }
                     runCatching { editorMp?.release() }
                     editorMp = null
@@ -2103,7 +2103,7 @@ class ViewerActivity : Activity() {
                 }
                 groupCard.addView(row, LinearLayout.LayoutParams(-1, -2))
             }
-            addAudioOption("Change cover (Photo / GIF / Video)") {
+            addAudioOption(AppI18n.tr("change_audio_cover")) {
                 val pickIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
@@ -2112,7 +2112,7 @@ class ViewerActivity : Activity() {
                 runCatching { startActivityForResult(pickIntent, 9912) }
                     .onFailure { toast("Cannot open media picker") }
             }
-            addAudioOption("Reset cover") { resetAudioCover() }
+            addAudioOption(AppI18n.tr("reset_cover_lower")) { resetAudioCover() }
         }
 
         fun addSheetRow(title: String, subtitle: String, showDivider: Boolean = true, action: () -> Unit) {
