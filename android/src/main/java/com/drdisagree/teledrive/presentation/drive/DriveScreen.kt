@@ -171,6 +171,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.Canvas
 import androidx.compose.material3.OutlinedButton
 import com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent
 import org.json.JSONArray
@@ -3592,11 +3598,12 @@ fun DriveScreen(
         )
     }
 
-    // Dialog: 1:1 Interactive Cover Crop & Pan
+    // Full-screen smooth 1:1 Interactive Cover Crop & Pan Editor
     coverCropTarget?.let { (folder, uri) ->
         var scale by remember(uri) { mutableStateOf(1f) }
         var offsetX by remember(uri) { mutableStateOf(0f) }
         var offsetY by remember(uri) { mutableStateOf(0f) }
+        var boxSizePx by remember(uri) { mutableStateOf(1f) }
         var savingCover by remember(uri) { mutableStateOf(false) }
         val previewBmp by produceState<Bitmap?>(initialValue = null, uri) {
             value = withContext(Dispatchers.IO) {
@@ -3605,133 +3612,218 @@ fun DriveScreen(
                 }.getOrNull()
             }
         }
-        AlertDialog(
+        fun clampOffsets(newScale: Float, rawX: Float, rawY: Float): Pair<Float, Float> {
+            val bmp = previewBmp
+            val extraX = if (bmp != null && bmp.height > 0) {
+                val baseW = if (bmp.width >= bmp.height) boxSizePx * (bmp.width.toFloat() / bmp.height.toFloat()) else boxSizePx
+                ((baseW * newScale) - boxSizePx).coerceAtLeast(0f) / 2f
+            } else {
+                (boxSizePx * (newScale - 1f)).coerceAtLeast(0f) / 2f
+            }
+            val extraY = if (bmp != null && bmp.width > 0) {
+                val baseH = if (bmp.height > bmp.width) boxSizePx * (bmp.height.toFloat() / bmp.width.toFloat()) else boxSizePx
+                ((baseH * newScale) - boxSizePx).coerceAtLeast(0f) / 2f
+            } else {
+                (boxSizePx * (newScale - 1f)).coerceAtLeast(0f) / 2f
+            }
+            val cx = rawX.coerceIn(-extraX, extraX)
+            val cy = rawY.coerceIn(-extraY, extraY)
+            return (if (kotlin.math.abs(cx) < 10f) 0f else cx) to (if (kotlin.math.abs(cy) < 10f) 0f else cy)
+        }
+        Dialog(
             onDismissRequest = { if (!savingCover) coverCropTarget = null },
-            containerColor = DarkDialog,
-            titleContentColor = DarkTextPrimary,
-            shape = RoundedCornerShape(26.dp),
-            title = { Text("Adjust Cover (1:1)", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(DarkSurfaceElevated)
-                            .pointerInput(Unit) {
-                                detectTransformGestures { _, pan, zoom, _ ->
-                                    scale = (scale * zoom).coerceIn(1f, 3.5f)
-                                    val rawX = (offsetX + pan.x).coerceIn(-300f, 300f)
-                                    val rawY = (offsetY + pan.y).coerceIn(-300f, 300f)
-                                    // Magnetic center snap within 18px
-                                    offsetX = if (kotlin.math.abs(rawX) < 18f) 0f else rawX
-                                    offsetY = if (kotlin.math.abs(rawY) < 18f) 0f else rawY
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        previewBmp?.let { bmp ->
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = "Cover preview",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer(
-                                        scaleX = scale,
-                                        scaleY = scale,
-                                        translationX = offsetX,
-                                        translationY = offsetY
-                                    )
-                            )
-                        } ?: CircularProgressIndicator(color = DarkAccent)
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                // Clean Top Bar
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(enabled = !savingCover, onClick = { coverCropTarget = null }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = Color.White)
                     }
-                    Text("Pinch or drag to adjust • Zoom ${String.format(Locale.getDefault(), "%.1fx", scale)}", color = DarkTextSecondary, fontSize = 11.sp)
-                    Slider(
-                        value = scale,
-                        onValueChange = { scale = it },
-                        valueRange = 1f..3.5f,
-                        modifier = Modifier.fillMaxWidth()
+                    Text(
+                        "Adjust Cover",
+                        color = Color.White,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !savingCover && previewBmp != null,
-                    onClick = {
-                        val srcBmp = previewBmp ?: return@Button
-                        savingCover = true
-                        DriveHaptics.tap(view)
-                        scope.launch {
-                            val savedFile = withContext(Dispatchers.IO) {
-                                val outSize = 512
-                                val outBmp = Bitmap.createBitmap(outSize, outSize, Bitmap.Config.ARGB_8888)
-                                val canvas = android.graphics.Canvas(outBmp)
-                                val baseScale = maxOf(outSize.toFloat() / srcBmp.width, outSize.toFloat() / srcBmp.height)
-                                val finalScale = baseScale * scale
-                                val matrix = android.graphics.Matrix().apply {
-                                    postTranslate(-srcBmp.width / 2f, -srcBmp.height / 2f)
-                                    postScale(finalScale, finalScale)
-                                    postTranslate(outSize / 2f + offsetX * 0.5f, outSize / 2f + offsetY * 0.5f)
+                    Button(
+                        enabled = !savingCover && previewBmp != null,
+                        onClick = {
+                            val srcBmp = previewBmp ?: return@Button
+                            savingCover = true
+                            DriveHaptics.tap(view)
+                            scope.launch {
+                                val savedFile = withContext(Dispatchers.IO) {
+                                    val outSize = 512
+                                    val outBmp = Bitmap.createBitmap(outSize, outSize, Bitmap.Config.ARGB_8888)
+                                    val canvas = android.graphics.Canvas(outBmp)
+                                    val baseScale = maxOf(outSize.toFloat() / srcBmp.width, outSize.toFloat() / srcBmp.height)
+                                    val finalScale = baseScale * scale
+                                    val pxRatio = outSize.toFloat() / boxSizePx.coerceAtLeast(1f)
+                                    val matrix = android.graphics.Matrix().apply {
+                                        postTranslate(-srcBmp.width / 2f, -srcBmp.height / 2f)
+                                        postScale(finalScale, finalScale)
+                                        postTranslate(outSize / 2f + offsetX * pxRatio, outSize / 2f + offsetY * pxRatio)
+                                    }
+                                    canvas.drawBitmap(srcBmp, matrix, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                                    val dir = java.io.File(context.filesDir, "folder_covers").apply { mkdirs() }
+                                    val fOut = java.io.File(dir, "cover_${folder.id}_${System.currentTimeMillis()}.jpg")
+                                    fOut.outputStream().use { outBmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                                    fOut
                                 }
-                                canvas.drawBitmap(srcBmp, matrix, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
-                                val dir = java.io.File(context.filesDir, "folder_covers").apply { mkdirs() }
-                                val fOut = java.io.File(dir, "cover_${folder.id}_${System.currentTimeMillis()}.jpg")
-                                fOut.outputStream().use { outBmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
-                                fOut
-                            }
-                            val localCoverUri = Uri.fromFile(savedFile).toString()
-                            var coverMsgId: Long? = null
-                            val chId = folder.sharedChatId ?: store.sharedChannelId().takeIf { it != 0L }
-                            if (folder.channelType == DriveChannelType.SHARED && telegramClient != null && chId != null) {
-                                runCatching {
-                                    telegramClient.uploadDocument(
-                                        chatId = chId,
-                                        localPath = savedFile.absolutePath,
-                                        fileName = "cover_${folder.id}.jpg",
-                                        mimeType = "image/jpeg",
-                                        caption = "#TD_FOLDER_COVER • ${folder.name}",
-                                        topicId = folder.forumTopicId
-                                    ).collect { ev ->
-                                        if (ev is TelegramUploadEvent.Completed) {
-                                            coverMsgId = ev.document.messageId
+                                val localCoverUri = Uri.fromFile(savedFile).toString()
+                                var coverMsgId: Long? = null
+                                val chId = folder.sharedChatId ?: store.sharedChannelId().takeIf { it != 0L }
+                                if (folder.channelType == DriveChannelType.SHARED && telegramClient != null && chId != null) {
+                                    runCatching {
+                                        telegramClient.uploadDocument(
+                                            chatId = chId,
+                                            localPath = savedFile.absolutePath,
+                                            fileName = "cover_${folder.id}.jpg",
+                                            mimeType = "image/jpeg",
+                                            caption = "#TD_FOLDER_COVER • ${folder.name}",
+                                            topicId = folder.forumTopicId
+                                        ).collect { ev ->
+                                            if (ev is TelegramUploadEvent.Completed) {
+                                                coverMsgId = ev.document.messageId
+                                            }
                                         }
                                     }
                                 }
+                                val updated = store.loadEntries().map {
+                                    if (it.id == folder.id) {
+                                        it.copy(
+                                            coverUri = localCoverUri,
+                                            coverMessageId = coverMsgId ?: it.coverMessageId,
+                                            coverChatId = if (coverMsgId != null) chId else it.coverChatId
+                                        )
+                                    } else it
+                                }
+                                persist(updated)
+                                if (folder.channelType == DriveChannelType.SHARED && chId != null) {
+                                    publishSharedManifest(chId, updated)
+                                }
+                                DriveHaptics.confirmAction(context)
+                                savingCover = false
+                                coverCropTarget = null
+                                folderSettingsTarget = null
+                                Toast.makeText(context, "Folder cover updated", Toast.LENGTH_SHORT).show()
                             }
-                            val updated = store.loadEntries().map {
-                                if (it.id == folder.id) {
-                                    it.copy(
-                                        coverUri = localCoverUri,
-                                        coverMessageId = coverMsgId ?: it.coverMessageId,
-                                        coverChatId = if (coverMsgId != null) chId else it.coverChatId
-                                    )
-                                } else it
-                            }
-                            persist(updated)
-                            if (folder.channelType == DriveChannelType.SHARED && chId != null) {
-                                publishSharedManifest(chId, updated)
-                            }
-                            DriveHaptics.confirmAction(context)
-                            savingCover = false
-                            coverCropTarget = null
-                            folderSettingsTarget = null
-                            Toast.makeText(context, "Folder cover updated", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
-                ) {
-                    Text(if (savingCover) "Saving..." else "Save Cover")
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 8.dp)
+                    ) {
+                        Text(if (savingCover) "Saving..." else "Save", fontWeight = FontWeight.SemiBold)
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(enabled = !savingCover, onClick = { coverCropTarget = null }) {
-                    Text("Cancel", color = DarkTextSecondary)
+
+                // Centered 1:1 Crop Canvas with crisp 3x3 rule-of-thirds grid
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp)
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF121216))
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+                        .onSizeChanged { boxSizePx = it.width.toFloat().coerceAtLeast(1f) }
+                        .pointerInput(previewBmp) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                                val (nx, ny) = clampOffsets(nextScale, offsetX + pan.x, offsetY + pan.y)
+                                scale = nextScale
+                                offsetX = nx
+                                offsetY = ny
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    previewBmp?.let { bmp ->
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "Cover preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer(
+                                    scaleX = scale,
+                                    scaleY = scale,
+                                    translationX = offsetX,
+                                    translationY = offsetY
+                                )
+                        )
+                        // Subtle 3x3 rule-of-thirds grid
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val gridColor = Color.White.copy(alpha = 0.28f)
+                            val w = size.width
+                            val h = size.height
+                            drawLine(gridColor, Offset(w / 3f, 0f), Offset(w / 3f, h), strokeWidth = 1.5f)
+                            drawLine(gridColor, Offset(w * 2f / 3f, 0f), Offset(w * 2f / 3f, h), strokeWidth = 1.5f)
+                            drawLine(gridColor, Offset(0f, h / 3f), Offset(w, h / 3f), strokeWidth = 1.5f)
+                            drawLine(gridColor, Offset(0f, h * 2f / 3f), Offset(w, h * 2f / 3f), strokeWidth = 1.5f)
+                        }
+                    } ?: CircularProgressIndicator(color = Color.White)
+                }
+
+                // Bottom Minimal Controls (Zoom Slider + Reset)
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp, start = 8.dp, end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Zoom ${String.format(Locale.getDefault(), "%.1fx", scale)} • Pinch or drag",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 12.sp
+                        )
+                        TextButton(
+                            enabled = scale != 1f || offsetX != 0f || offsetY != 0f,
+                            onClick = {
+                                scale = 1f
+                                offsetX = 0f
+                                offsetY = 0f
+                            }
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Reset", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Reset", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+                        }
+                    }
+                    Slider(
+                        value = scale,
+                        onValueChange = { next ->
+                            val (nx, ny) = clampOffsets(next, offsetX, offsetY)
+                            scale = next
+                            offsetX = nx
+                            offsetY = ny
+                        },
+                        valueRange = 1f..4f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = Color.White,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
-        )
+        }
     }
 
         // Dialog: Move to Trash confirmation

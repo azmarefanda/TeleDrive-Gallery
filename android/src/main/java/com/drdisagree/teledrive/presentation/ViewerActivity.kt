@@ -1114,20 +1114,16 @@ class ViewerActivity : Activity() {
         val isVideo = mime.startsWith("video/")
         val isGif = mime.contains("gif")
 
-        val dialog = Dialog(this)
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.BLACK))
         dialog.setCancelable(false)
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(20), dp(20), dp(20), dp(20))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(24).toFloat()
-                setColor(Color.parseColor("#141418"))
-                setStroke(dp(1), Color.parseColor("#2A2A32"))
-            }
+            gravity = Gravity.CENTER
+            setPadding(dp(20), dp(36), dp(20), dp(28))
+            setBackgroundColor(Color.BLACK)
         }
 
         card.addView(TextView(this).apply {
@@ -1138,7 +1134,7 @@ class ViewerActivity : Activity() {
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
-        val previewSize = dp(220)
+        val previewSize = (resources.displayMetrics.widthPixels - dp(48)).coerceIn(dp(240), dp(380))
         val previewBox = FrameLayout(this).apply {
             clipToOutline = true
             outlineProvider = object : android.view.ViewOutlineProvider() {
@@ -1276,33 +1272,10 @@ class ViewerActivity : Activity() {
                 }
             }
             rangeBarRef = rangeBar
-            card.addView(rangeBar, LinearLayout.LayoutParams(-1, dp(34)).apply { bottomMargin = dp(4) })
-
-            val startBar = SeekBar(this).apply {
-                max = 1000
-                progress = 0
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) {
-                        if (totalDurMs <= 3000) {
-                            startMs = 0
-                            endMs = totalDurMs
-                            durLabel.text = "Using full video (${"%.1f".format(totalDurMs / 1000f)}s)"
-                            rangeBar.setProgressFraction(0f, 1f)
-                            return
-                        }
-                        val maxStart = totalDurMs - 3000
-                        startMs = ((p / 1000f) * maxStart).toInt()
-                        endMs = startMs + 3000
-                        durLabel.text = "${fmt(startMs)} – ${fmt(endMs)} / 3.0s"
-                        rangeBar.setTotalDuration(totalDurMs)
-                        rangeBar.setProgressFraction(startMs.toFloat() / totalDurMs, endMs.toFloat() / totalDurMs)
-                        if (u && previewTarget is VideoView) previewTarget.seekTo(startMs)
-                    }
-                    override fun onStartTrackingTouch(s: SeekBar) {}
-                    override fun onStopTrackingTouch(s: SeekBar) {}
-                })
-            }
-            card.addView(startBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+            card.addView(rangeBar, LinearLayout.LayoutParams(-1, dp(48)).apply {
+                topMargin = dp(6)
+                bottomMargin = dp(14)
+            })
 
             // Loop preview: restart from startMs whenever playback passes endMs
             previewTarget.postDelayed(object : Runnable {
