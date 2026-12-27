@@ -2717,9 +2717,99 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
         }
 
 
+        val settingsContext = LocalContext.current
+        val langPrefs = remember { settingsContext.getSharedPreferences("teledrive_app_prefs", Context.MODE_PRIVATE) }
+        var selectedLangCode by remember { mutableStateOf(langPrefs.getString("app_language_code", "en") ?: "en") }
+        var showLanguageDialog by remember { mutableStateOf(false) }
+        val languageOptions = listOf(
+            "en" to "English",
+            "id" to "Bahasa Indonesia",
+            "ms" to "Bahasa Melayu",
+            "es" to "Español",
+            "pt" to "Português",
+            "fr" to "Français",
+            "de" to "Deutsch",
+            "ru" to "Русский",
+            "ar" to "العربية",
+            "hi" to "हिन्दी",
+            "ja" to "日本語",
+            "ko" to "한국어",
+            "zh" to "中文 (简体)",
+            "tr" to "Türkçe"
+        )
+        val currentLangLabel = languageOptions.firstOrNull { it.first == selectedLangCode }?.second ?: "English"
+
+        Spacer(Modifier.height(16.dp))
+        Text("General", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF1A1A1A))
+                .clickable { showLanguageDialog = true }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Rounded.Language, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Language", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(currentLangLabel, color = Color.Gray, fontSize = 12.sp)
+            }
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.Gray)
+        }
+        if (showLanguageDialog) {
+            AlertDialog(
+                onDismissRequest = { showLanguageDialog = false },
+                shape = RoundedCornerShape(28.dp),
+                containerColor = Color(0xFF1C1C1C),
+                title = { Text("Language", color = Color.White, fontWeight = FontWeight.Medium) },
+                text = {
+                    Column(
+                        Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        languageOptions.forEach { (code, label) ->
+                            val isSelected = code == selectedLangCode
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isSelected) Color(0xFF2B2B34) else Color.Transparent)
+                                    .clickable {
+                                        selectedLangCode = code
+                                        langPrefs.edit().putString("app_language_code", code).apply()
+                                        runCatching {
+                                            val locale = java.util.Locale(code)
+                                            java.util.Locale.setDefault(locale)
+                                            val config = android.content.res.Configuration(settingsContext.resources.configuration)
+                                            config.setLocale(locale)
+                                            @Suppress("DEPRECATION")
+                                            settingsContext.resources.updateConfiguration(config, settingsContext.resources.displayMetrics)
+                                        }
+                                        showLanguageDialog = false
+                                        android.widget.Toast.makeText(settingsContext, "Language: $label", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(label, color = if (isSelected) MiuiBlue else Color.White, fontSize = 15.sp, fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal)
+                                if (isSelected) {
+                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = MiuiBlue, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showLanguageDialog = false }) {
+                        Text("Close", color = Color.White)
+                    }
+                }
+            )
+        }
+
         Spacer(Modifier.height(20.dp))
         Text("About", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
-        val settingsContext = LocalContext.current
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF1A1A1A))
                 .clickable {

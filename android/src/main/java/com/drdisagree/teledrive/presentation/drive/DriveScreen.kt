@@ -90,6 +90,9 @@ import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Settings
@@ -3291,69 +3294,184 @@ fun DriveScreen(
         )
     }
 
-    // Dialog: Drive Settings
+    // Full-screen Drive Settings (matching Gallery mode Settings UI)
     if (showDriveSettingsDialog) {
-        AlertDialog(
+        val langPrefs = remember { context.getSharedPreferences("teledrive_app_prefs", Context.MODE_PRIVATE) }
+        var selectedLangCode by remember { mutableStateOf(langPrefs.getString("app_language_code", "en") ?: "en") }
+        var showLanguageDialog by remember { mutableStateOf(false) }
+        val languageOptions = listOf(
+            "en" to "English",
+            "id" to "Bahasa Indonesia",
+            "ms" to "Bahasa Melayu",
+            "es" to "Español",
+            "pt" to "Português",
+            "fr" to "Français",
+            "de" to "Deutsch",
+            "ru" to "Русский",
+            "ar" to "العربية",
+            "hi" to "हिन्दी",
+            "ja" to "日本語",
+            "ko" to "한국어",
+            "zh" to "中文 (简体)",
+            "tr" to "Türkçe"
+        )
+        val currentLangLabel = languageOptions.firstOrNull { it.first == selectedLangCode }?.second ?: "English"
+
+        Dialog(
             onDismissRequest = { showDriveSettingsDialog = false },
-            containerColor = DarkDialog,
-            titleContentColor = DarkTextPrimary,
-            textContentColor = DarkTextSecondary,
-            shape = RoundedCornerShape(26.dp),
-            title = { Text("Drive Settings", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(DarkSurfaceElevated)
-                            .clickable {
-                                viewMode = if (viewMode == DriveViewMode.GRID) DriveViewMode.LIST else DriveViewMode.GRID
-                            }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text("Default Layout", color = DarkTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text(if (viewMode == DriveViewMode.GRID) "Grid View" else "List View", color = DarkTextSecondary, fontSize = 12.sp)
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 36.dp, bottom = 28.dp)
+            ) {
+                IconButton(onClick = { showDriveSettingsDialog = false }) {
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                }
+                Text(
+                    "Drive",
+                    color = Color.White,
+                    fontSize = 32.sp,
+                    fontWeight = FontWeight.Light,
+                    modifier = Modifier.padding(start = 8.dp, bottom = 20.dp)
+                )
+
+                Text("Display", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF1A1A1A))
+                        .clickable {
+                            viewMode = if (viewMode == DriveViewMode.GRID) DriveViewMode.LIST else DriveViewMode.GRID
                         }
-                        Icon(
-                            imageVector = if (viewMode == DriveViewMode.GRID) Icons.Rounded.GridView else Icons.Rounded.ViewList,
-                            contentDescription = null,
-                            tint = DarkAccent
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (viewMode == DriveViewMode.GRID) Icons.Rounded.GridView else Icons.Rounded.ViewList,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Default Layout", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            if (viewMode == DriveViewMode.GRID) "Grid View" else "List View",
+                            color = Color.Gray,
+                            fontSize = 12.sp
                         )
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(DarkSurfaceElevated)
-                            .clickable {
-                                val cacheDir = java.io.File(context.cacheDir, "drive_uploads")
-                                if (cacheDir.exists()) cacheDir.deleteRecursively()
-                                Toast.makeText(context, "Temporary upload cache cleared", Toast.LENGTH_SHORT).show()
-                            }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text("Clear Temp Cache", color = DarkTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text("Free up local temporary upload files", color = DarkTextSecondary, fontSize = 12.sp)
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.Gray)
+                }
+
+                Spacer(Modifier.height(16.dp))
+                Text("General", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF1A1A1A))
+                        .clickable { showLanguageDialog = true }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Language, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Language", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(currentLangLabel, color = Color.Gray, fontSize = 12.sp)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.Gray)
+                }
+
+                Spacer(Modifier.height(16.dp))
+                Text("Storage", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF1A1A1A))
+                        .clickable {
+                            val cacheDir = java.io.File(context.cacheDir, "drive_uploads")
+                            if (cacheDir.exists()) cacheDir.deleteRecursively()
+                            Toast.makeText(context, "Temporary upload cache cleared", Toast.LENGTH_SHORT).show()
                         }
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = DarkDanger)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = DarkDanger, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Clear Temp Cache", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text("Free up local temporary upload files", color = Color.Gray, fontSize = 12.sp)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.Gray)
+                }
+            }
+        }
+
+        if (showLanguageDialog) {
+            AlertDialog(
+                onDismissRequest = { showLanguageDialog = false },
+                shape = RoundedCornerShape(28.dp),
+                containerColor = Color(0xFF1C1C1C),
+                title = { Text("Language", color = Color.White, fontWeight = FontWeight.Medium) },
+                text = {
+                    Column(
+                        Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        languageOptions.forEach { (code, label) ->
+                            val isSelected = code == selectedLangCode
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isSelected) Color(0xFF2B2B34) else Color.Transparent)
+                                    .clickable {
+                                        selectedLangCode = code
+                                        langPrefs.edit().putString("app_language_code", code).apply()
+                                        runCatching {
+                                            val locale = java.util.Locale(code)
+                                            java.util.Locale.setDefault(locale)
+                                            val config = android.content.res.Configuration(context.resources.configuration)
+                                            config.setLocale(locale)
+                                            @Suppress("DEPRECATION")
+                                            context.resources.updateConfiguration(config, context.resources.displayMetrics)
+                                        }
+                                        showLanguageDialog = false
+                                        Toast.makeText(context, "Language: $label", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    label,
+                                    color = if (isSelected) Color.White else Color(0xFFD0D0D8),
+                                    fontSize = 15.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                                if (isSelected) {
+                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showLanguageDialog = false }) {
+                        Text("Close", color = Color.White)
                     }
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = { showDriveSettingsDialog = false },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
-                ) { Text("Done") }
-            }
-        )
+            )
+        }
     }
 
     // Dialog: Share / Manage Members / Real Telegram Invite Link
