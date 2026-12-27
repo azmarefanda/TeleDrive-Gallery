@@ -643,7 +643,7 @@ fun ProfileAvatarColorDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = ProfileTextMuted) }
+            TextButton(onClick = onDismiss) { Text(AppI18n.tr("cancel"), color = ProfileTextMuted) }
         },
         confirmButton = {
             Button(
@@ -653,7 +653,7 @@ fun ProfileAvatarColorDialog(
                     onSaveHex(finalHex)
                 }
             ) {
-                Text("Save")
+                Text(AppI18n.tr("save"))
             }
         }
     )
@@ -756,7 +756,7 @@ fun ProfileAvatarCropDialog(
 
             Spacer(Modifier.height(16.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text("Cancel", color = ProfileTextMuted) }
+                TextButton(onClick = onDismiss) { Text(AppI18n.tr("cancel"), color = ProfileTextMuted) }
                 Spacer(Modifier.width(8.dp))
                 Button(
                     enabled = rawBitmap != null && !saving,
@@ -1147,7 +1147,7 @@ fun DriveProfileTabContent(
                     OutlinedTextField(
                         value = nick,
                         onValueChange = { if (it.length <= DriveUserProfile.MAX_NICKNAME_LENGTH) nick = it },
-                        label = { Text("Nickname (${nick.length}/${DriveUserProfile.MAX_NICKNAME_LENGTH})", color = ProfileTextMuted, fontSize = 12.sp) },
+                        label = { Text("${AppI18n.tr("nickname")} (${nick.length}/${DriveUserProfile.MAX_NICKNAME_LENGTH})", color = ProfileTextMuted, fontSize = 12.sp) },
                         singleLine = true,
                         colors = profileDarkTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
@@ -1166,7 +1166,7 @@ fun DriveProfileTabContent(
                     OutlinedTextField(
                         value = bio,
                         onValueChange = { if (it.length <= DriveUserProfile.MAX_BIO_LENGTH) bio = it },
-                        label = { Text("Bio (${bio.length}/${DriveUserProfile.MAX_BIO_LENGTH})", color = ProfileTextMuted, fontSize = 12.sp) },
+                        label = { Text("${AppI18n.tr("bio")} (${bio.length}/${DriveUserProfile.MAX_BIO_LENGTH})", color = ProfileTextMuted, fontSize = 12.sp) },
                         maxLines = 4,
                         colors = profileDarkTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
@@ -1177,7 +1177,7 @@ fun DriveProfileTabContent(
                 TextButton(onClick = {
                     DriveHaptics.tap(view)
                     if (hasUnsavedChanges) showDiscardConfirm = true else showEditInfoDialog = false
-                }) { Text("Cancel", color = ProfileTextMuted) }
+                }) { Text(AppI18n.tr("cancel"), color = ProfileTextMuted) }
             },
             confirmButton = {
                 Button(
@@ -1190,7 +1190,7 @@ fun DriveProfileTabContent(
                         showEditInfoDialog = false
                         scope.launch { DriveProfileStorage.syncPush(context, telegramClient, sharedChatId, updated) }
                     }
-                ) { Text("Save") }
+                ) { Text(AppI18n.tr("save")) }
             }
         )
         if (showDiscardConfirm) {
@@ -1224,7 +1224,7 @@ fun DriveProfileTabContent(
                                 showEditInfoDialog = false
                                 scope.launch { DriveProfileStorage.syncPush(context, telegramClient, sharedChatId, updated) }
                             }
-                        ) { Text("Save") }
+                        ) { Text(AppI18n.tr("save")) }
                     }
                 }
             )
@@ -1240,7 +1240,7 @@ fun DriveProfileTabContent(
             title = { Text("Remove profile photo?", color = ProfileTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
             text = { Text("Your avatar will return to your initial letter for everyone.", color = ProfileTextMuted, fontSize = 13.sp) },
             dismissButton = {
-                TextButton(onClick = { showRemovePhotoConfirm = false }) { Text("Cancel", color = ProfileTextMuted) }
+                TextButton(onClick = { showRemovePhotoConfirm = false }) { Text(AppI18n.tr("cancel"), color = ProfileTextMuted) }
             },
             confirmButton = {
                 Button(
@@ -1330,7 +1330,7 @@ fun DriveProfileTabContent(
                 TextButton(onClick = {
                     DriveHaptics.tap(view)
                     deleteMediaConfirmTarget = null
-                }) { Text("Cancel", color = ProfileTextMuted) }
+                }) { Text(AppI18n.tr("cancel"), color = ProfileTextMuted) }
             },
             confirmButton = {
                 Button(
@@ -1366,7 +1366,7 @@ fun DriveProfileTabContent(
                 )
             },
             dismissButton = {
-                TextButton(onClick = { captionTarget = null }) { Text("Cancel", color = ProfileTextMuted) }
+                TextButton(onClick = { captionTarget = null }) { Text(AppI18n.tr("cancel"), color = ProfileTextMuted) }
             },
             confirmButton = {
                 Button(
@@ -1382,7 +1382,7 @@ fun DriveProfileTabContent(
                         captionTarget = null
                         scope.launch { DriveProfileStorage.syncPush(context, telegramClient, sharedChatId, updated) }
                     }
-                ) { Text("Save") }
+                ) { Text(AppI18n.tr("save")) }
             }
         )
     }

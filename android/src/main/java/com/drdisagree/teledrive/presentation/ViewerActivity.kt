@@ -2136,21 +2136,21 @@ class ViewerActivity : Activity() {
 
         val items = mutableListOf<Triple<String, String, () -> Unit>>()
         if (local != null && Build.VERSION.SDK_INT >= 29) {
-            items.add(Triple("Add to album", "Copy this item into another album") { askAlbum() })
+            items.add(Triple(AppI18n.tr("add_to_album"), AppI18n.tr("add_to_album_sub")) { askAlbum() })
         }
         if (!video) {
-            items.add(Triple("Set as wallpaper", "Apply to home or lock screen") {
+            items.add(Triple(AppI18n.tr("set_wallpaper"), AppI18n.tr("set_wallpaper_sub")) {
                 withUri { uri, type -> open(Intent.ACTION_ATTACH_DATA, uri, type) }
             })
         }
-        items.add(Triple("Details", "Taken on, file info and path") { details() })
+        items.add(Triple(AppI18n.tr("details"), AppI18n.tr("details_sub")) { details() })
         if (!video) {
-            items.add(Triple("Adjust", "Document filters (Original, B&W, Enhanced) & Crop") { showAdjustSheet() })
-            items.add(Triple("Protective watermark", "Add diagonal text watermark and save a copy") { showProtectiveWatermarkDialog() })
+            items.add(Triple(AppI18n.tr("adjust"), AppI18n.tr("adjust_sub")) { showAdjustSheet() })
+            items.add(Triple(AppI18n.tr("watermark"), AppI18n.tr("watermark_sub")) { showProtectiveWatermarkDialog() })
         }
-        items.add(Triple("Cast", "Show on a nearby wireless display") { startActivity(Intent(Settings.ACTION_CAST_SETTINGS)) })
+        items.add(Triple(AppI18n.tr("cast"), AppI18n.tr("cast_sub")) { startActivity(Intent(Settings.ACTION_CAST_SETTINGS)) })
         if (!video) {
-            items.add(Triple("Google Lens", "Search visually with Google Lens") {
+            items.add(Triple(AppI18n.tr("google_lens"), AppI18n.tr("google_lens_sub")) {
                 withUri { uri, type -> open(Intent.ACTION_SEND, uri, type, "com.google.android.googlequicksearchbox") }
             })
         }
@@ -2159,7 +2159,7 @@ class ViewerActivity : Activity() {
         sheet.addView(groupCard, LinearLayout.LayoutParams(-1, -2))
 
         val cancelBtn = TextView(this).apply {
-            text = "Cancel"; setTextColor(Color.WHITE); textSize = 15f; gravity = Gravity.CENTER
+            text = AppI18n.tr("cancel"); setTextColor(Color.WHITE); textSize = 15f; gravity = Gravity.CENTER
             setPadding(0, dp(14), 0, dp(14))
             background = GradientDrawable().apply { setColor(0xFF28282B.toInt()); cornerRadius = dp(18).toFloat() }
             setOnClickListener { haptic(this); dismissAnimated() }
@@ -2223,7 +2223,7 @@ class ViewerActivity : Activity() {
             driveSynced && driveChannel == "SHARED" -> "Synced to TeleDrive Shared"
             driveSynced -> "On device & backed up"
             viewerQueue.firstOrNull { it.uri == local }?.backedUp == true -> "On device & backed up"
-            else -> "On device only"
+            else -> AppI18n.tr("on_device_only")
         }
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -2240,7 +2240,7 @@ class ViewerActivity : Activity() {
             }
         }
         card.addView(TextView(this).apply {
-            text = "Details"
+            text = AppI18n.tr("details")
             setTextColor(Color.WHITE)
             textSize = 19f
             setPadding(0, 0, 0, dp(14))
@@ -2264,13 +2264,13 @@ class ViewerActivity : Activity() {
             }
         }
 
-        addDetailItem("Taken on", takenOn)
-        addDetailItem("File info", "$name\n${Formatter.formatFileSize(this, size)}")
-        addDetailItem("Path", path)
-        addDetailItem("Status", statusText, showDivider = false)
+        addDetailItem(AppI18n.tr("taken_on"), takenOn)
+        addDetailItem(AppI18n.tr("file_info"), "$name\n${Formatter.formatFileSize(this, size)}")
+        addDetailItem(AppI18n.tr("path"), path)
+        addDetailItem(AppI18n.tr("status"), statusText, showDivider = false)
 
         val okBtn = TextView(this).apply {
-            text = "OK"
+            text = AppI18n.tr("ok")
             setTextColor(0xFF0A84FF.toInt())
             textSize = 15f
             gravity = Gravity.CENTER

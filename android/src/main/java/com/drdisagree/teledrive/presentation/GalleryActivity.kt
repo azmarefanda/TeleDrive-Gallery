@@ -1850,8 +1850,8 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                 sortedMedia.groupBy {
                     val t = if (albumInnerSortMode == "Date added") it.dateAdded else it.time
                     when {
-                        DateUtils.isToday(t) -> "Today"
-                        DateUtils.isToday(t + DateUtils.DAY_IN_MILLIS) -> "Yesterday"
+                        DateUtils.isToday(t) -> AppI18n.tr("today")
+                        DateUtils.isToday(t + DateUtils.DAY_IN_MILLIS) -> AppI18n.tr("yesterday")
                         else -> DateUtils.formatDateTime(context, t, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR)
                     }
                 }
@@ -2047,21 +2047,21 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                                 onDismissRequest = { showMoreMenu = false }
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Free up space", color = Color.White) },
+                                    text = { Text(AppI18n.tr("free_up_space"), color = Color.White) },
                                     onClick = {
                                         showMoreMenu = false
                                         onFreeUpSpace()
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Recently deleted items", color = Color.White) },
+                                    text = { Text(AppI18n.tr("recently_deleted_items"), color = Color.White) },
                                     onClick = {
                                         showMoreMenu = false
                                         showRecentlyDeleted = true
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Settings", color = Color.White) },
+                                    text = { Text(AppI18n.tr("settings"), color = Color.White) },
                                     onClick = {
                                         showMoreMenu = false
                                         showSettingsScreen = true
@@ -2122,7 +2122,15 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                                         .padding(horizontal = 12.dp, vertical = 7.dp)
                                 ) {
                                     Text(
-                                        chip,
+                                        when (chip) {
+                                            "All" -> AppI18n.tr("filter_all")
+                                            "Photos" -> AppI18n.tr("filter_photos")
+                                            "Videos" -> AppI18n.tr("filter_videos")
+                                            "Favorites" -> AppI18n.tr("filter_favorites")
+                                            "Cloud" -> AppI18n.tr("filter_cloud")
+                                            "On device" -> AppI18n.tr("filter_on_device")
+                                            else -> chip
+                                        },
                                         color = Color.White,
                                         fontSize = 12.sp,
                                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
@@ -2141,14 +2149,14 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                                         }
                                         .padding(horizontal = 12.dp, vertical = 7.dp)
                                 ) {
-                                    Text("Reset", color = Color(0xFFFF6961), fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                    Text(AppI18n.tr("reset"), color = Color(0xFFFF6961), fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                                 }
                             }
                         }
                       }
                     }
                     Text(
-                        "Photos",
+                        AppI18n.tr("photos"),
                         color = fg,
                         fontSize = 32.sp,
                         fontWeight = FontWeight.Light,
@@ -2314,21 +2322,21 @@ private fun Albums(
                             onDismissRequest = { showMoreMenu = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text("Free up space", color = Color.White) },
+                                text = { Text(AppI18n.tr("free_up_space"), color = Color.White) },
                                 onClick = {
                                     showMoreMenu = false
                                     onFreeUpSpace()
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Recently deleted items", color = Color.White) },
+                                text = { Text(AppI18n.tr("recently_deleted_items"), color = Color.White) },
                                 onClick = {
                                     showMoreMenu = false
                                     showRecentlyDeleted = true
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Settings", color = Color.White) },
+                                text = { Text(AppI18n.tr("settings"), color = Color.White) },
                                 onClick = {
                                     showMoreMenu = false
                                     showSettingsScreen = true
@@ -2369,7 +2377,7 @@ private fun Albums(
             }
         }
         if (showPinned) {
-            item(span = Full) { Heading("Pinned") }
+            item(span = Full) { Heading(AppI18n.tr("pinned")) }
             items(pinned, span = { GridItemSpan(3) }) { (name, list) ->
                 val customCoverUri = customAlbumCovers[name]
                 val coverItem = if (customCoverUri != null) list.firstOrNull { it.uri.toString() == customCoverUri } ?: list.firstOrNull() else list.firstOrNull()
@@ -2467,7 +2475,7 @@ private fun Albums(
             }
         }
         if (showMemories) {
-            item(span = Full) { Heading("Memories") }
+            item(span = Full) { Heading(AppI18n.tr("memories")) }
             item(span = Full) {
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card).padding(16.dp),
@@ -2476,33 +2484,33 @@ private fun Albums(
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(28.dp))
                     Spacer(Modifier.width(14.dp))
                     Column {
-                        Text("No memories here yet", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text("Memories will be organized when device is charging and screen is off", color = Color.Gray, fontSize = 12.sp)
+                        Text(AppI18n.tr("no_memories"), color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(AppI18n.tr("no_memories_sub"), color = Color.Gray, fontSize = 12.sp)
                     }
                 }
             }
         }
         if (showCreativity) {
-            item(span = Full) { Heading("Creativity") }
+            item(span = Full) { Heading(AppI18n.tr("creativity")) }
             item(span = Full) {
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card)) {
-                    MiuiListRow(Icons.Rounded.GridView, "Collage", Color(0xFF90CAF9)) {
+                    MiuiListRow(Icons.Rounded.GridView, AppI18n.tr("collage"), Color(0xFF90CAF9)) {
                         activeCreativity = "Collage"
                     }
-                    MiuiListRow(Icons.Rounded.Movie, "Video editor", Color(0xFFFFB74D)) {
+                    MiuiListRow(Icons.Rounded.Movie, AppI18n.tr("video_editor"), Color(0xFFFFB74D)) {
                         activeCreativity = "Video editor"
                     }
-                    MiuiListRow(Icons.Rounded.Videocam, "Clip", Color(0xFF9575CD)) {
+                    MiuiListRow(Icons.Rounded.Videocam, AppI18n.tr("clip"), Color(0xFF9575CD)) {
                         activeCreativity = "Clip"
                     }
                 }
             }
         }
         if (showMore) {
-            item(span = Full) { Heading("More") }
+            item(span = Full) { Heading(AppI18n.tr("more")) }
             item(span = Full) {
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card)) {
-                    MiuiListRow(Icons.Rounded.DeleteOutline, "Recently deleted", Color.White.copy(alpha = 0.85f)) {
+                    MiuiListRow(Icons.Rounded.DeleteOutline, AppI18n.tr("recently_deleted"), Color.White.copy(alpha = 0.85f)) {
                         showRecentlyDeleted = true
                     }
                 }
@@ -2514,7 +2522,7 @@ private fun Albums(
                     .clip(RoundedCornerShape(16.dp)).background(Card)
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                Text("Temporary Share Files", color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(AppI18n.tr("temp_share_files"), color = fg, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(6.dp))
                 CleanButton()
                 Spacer(Modifier.height(6.dp))
@@ -2548,7 +2556,7 @@ private fun Albums(
                     .padding(vertical = 14.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text("Customize", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(AppI18n.tr("customize"), color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             }
         }
         item(span = Full) {

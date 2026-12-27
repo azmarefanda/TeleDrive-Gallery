@@ -1250,10 +1250,10 @@ fun DriveScreen(
                                     Text(
                                         text = when {
                                             selectedIds.isNotEmpty() -> "${selectedIds.size} selected"
-                                            breadcrumbs.isNotEmpty() -> "Search in ${breadcrumbs.last().name}"
-                                            activeTab == DriveNavTab.RECENT -> "Search in Recent"
-                                            activeTab == DriveNavTab.STARRED -> "Search in Starred"
-                                            showingTrash -> "Search in Trash"
+                                            breadcrumbs.isNotEmpty() -> "${AppI18n.tr("search_in")} ${breadcrumbs.last().name}"
+                                            activeTab == DriveNavTab.RECENT -> AppI18n.tr("search_recent")
+                                            activeTab == DriveNavTab.STARRED -> AppI18n.tr("search_starred")
+                                            showingTrash -> AppI18n.tr("search_trash")
                                             else -> AppI18n.tr("search_drive")
                                         },
                                         color = DarkTextSecondary,
@@ -1648,12 +1648,12 @@ fun DriveScreen(
                         ) {
                             Text(
                                 text = if (activeTab == DriveNavTab.RECENT) {
-                                    "Latest"
+                                    AppI18n.tr("latest")
                                 } else when (sortField) {
-                                    DriveSortField.NAME -> "Name"
-                                    DriveSortField.DATE_MODIFIED -> "Modified"
-                                    DriveSortField.SIZE -> "Size"
-                                    DriveSortField.TYPE -> "Type"
+                                    DriveSortField.NAME -> AppI18n.tr("sort_name")
+                                    DriveSortField.DATE_MODIFIED -> AppI18n.tr("sort_modified")
+                                    DriveSortField.SIZE -> AppI18n.tr("sort_size")
+                                    DriveSortField.TYPE -> AppI18n.tr("sort_type")
                                 },
                                 color = DarkTextPrimary,
                                 fontSize = 14.sp,
@@ -1683,10 +1683,10 @@ fun DriveScreen(
                             containerColor = DarkDialog
                         ) {
                             listOf(
-                                DriveSortField.NAME to "Name",
-                                DriveSortField.DATE_MODIFIED to "Date modified",
-                                DriveSortField.SIZE to "Size",
-                                DriveSortField.TYPE to "Type"
+                                DriveSortField.NAME to AppI18n.tr("sort_name"),
+                                DriveSortField.DATE_MODIFIED to AppI18n.tr("sort_date_modified"),
+                                DriveSortField.SIZE to AppI18n.tr("sort_size"),
+                                DriveSortField.TYPE to AppI18n.tr("sort_type")
                             ).forEach { (field, label) ->
                                 DropdownMenuItem(
                                     text = { Text(label) },
@@ -1780,7 +1780,13 @@ fun DriveScreen(
                                 .padding(horizontal = 14.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = filter.label,
+                                text = when (filter) {
+                                    DriveTypeFilter.ALL -> AppI18n.tr("filter_all")
+                                    DriveTypeFilter.PHOTOS -> AppI18n.tr("filter_photos")
+                                    DriveTypeFilter.VIDEOS -> AppI18n.tr("filter_videos")
+                                    DriveTypeFilter.AUDIO -> AppI18n.tr("filter_audio")
+                                    DriveTypeFilter.DOCS -> AppI18n.tr("filter_docs")
+                                },
                                 color = if (selected) Color.Black else DarkTextSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
