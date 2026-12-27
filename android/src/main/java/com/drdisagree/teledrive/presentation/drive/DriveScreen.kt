@@ -93,6 +93,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Settings
