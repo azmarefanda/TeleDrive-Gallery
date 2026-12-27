@@ -2011,22 +2011,22 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                                 onDismissRequest = { showSortMenu = false }
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Sort by capture date", color = if (sortByCapture) MiuiBlue else Color.White) },
+                                    text = { Text(AppI18n.tr("sort_by_capture"), color = if (sortByCapture) MiuiBlue else Color.White) },
                                     trailingIcon = { if (sortByCapture) Icon(Icons.Rounded.Check, null, tint = MiuiBlue) },
                                     onClick = { sortByCapture = true; showSortMenu = false }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Sort by date added", color = if (!sortByCapture) MiuiBlue else Color.White) },
+                                    text = { Text(AppI18n.tr("sort_by_added"), color = if (!sortByCapture) MiuiBlue else Color.White) },
                                     trailingIcon = { if (!sortByCapture) Icon(Icons.Rounded.Check, null, tint = MiuiBlue) },
                                     onClick = { sortByCapture = false; showSortMenu = false }
                                 )
                                 HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
                                 DropdownMenuItem(
-                                    text = { Text("View mode (${columns} cols)", color = Color.White) },
+                                    text = { Text(String.format(java.util.Locale.getDefault(), AppI18n.tr("view_mode_cols"), columns), color = Color.White) },
                                     onClick = { columns = if (columns == 4) 3 else if (columns == 3) 5 else 4; showSortMenu = false }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Filter: $mediaFilter", color = Color.White) },
+                                    text = { Text(String.format(java.util.Locale.getDefault(), AppI18n.tr("filter_prefix"), when (mediaFilter) { "All" -> AppI18n.tr("filter_all"); "Photos" -> AppI18n.tr("photos"); "Videos" -> AppI18n.tr("videos"); else -> mediaFilter }), color = Color.White) },
                                     onClick = {
                                         mediaFilter = when (mediaFilter) {
                                             "All" -> "Photos"
@@ -2081,7 +2081,7 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            placeholder = { Text("Search photos or albums…", color = Color.White.copy(alpha = 0.55f)) },
+                            placeholder = { Text(AppI18n.tr("search_photos_albums"), color = Color.White.copy(alpha = 0.55f)) },
                             singleLine = true,
                             leadingIcon = {
                                 Icon(Icons.Rounded.Search, contentDescription = "Search", tint = Color.White)

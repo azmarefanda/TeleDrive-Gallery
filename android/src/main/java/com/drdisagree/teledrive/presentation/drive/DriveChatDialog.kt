@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import android.widget.Toast
+import com.drdisagree.teledrive.presentation.AppI18n
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -1866,9 +1867,9 @@ fun DriveChatDialog(
                     )
                     Text(
                         text = when {
-                            currentMode == "READ_ONLY" -> "Read-only · Admins only"
-                            currentMode == "HIDDEN" -> "Hidden from members"
-                            target.isFolder -> "Folder chat"
+                            currentMode == "READ_ONLY" -> AppI18n.tr("chat_read_only_sub")
+                            currentMode == "HIDDEN" -> AppI18n.tr("chat_hidden_sub")
+                            target.isFolder -> AppI18n.tr("chat_folder_sub")
                             else -> "File chat"
                         },
                         color = ChatTextMuted,
@@ -2554,7 +2555,7 @@ fun DriveChatDialog(
                         },
                         modifier = Modifier.size(24.dp)
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = ChatTextMuted, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = AppI18n.tr("cancel"), tint = ChatTextMuted, modifier = Modifier.size(16.dp))
                     }
                 }
             }
@@ -2795,7 +2796,7 @@ fun DriveChatDialog(
                         ) {
                             Box(modifier = Modifier.weight(1f)) {
                                 if (inputText.isEmpty()) {
-                                    Text("Message #${target.name}", color = ChatTextMuted, fontSize = 14.sp)
+                                    Text(String.format(java.util.Locale.getDefault(), AppI18n.tr("message_channel_hint"), target.name), color = ChatTextMuted, fontSize = 14.sp)
                                 }
                                 BasicTextField(
                                     value = inputText,
@@ -3001,7 +3002,7 @@ fun DriveChatDialog(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { actionTarget = null }) { Text("Close", color = ChatTextMuted) }
+                TextButton(onClick = { actionTarget = null }) { Text(AppI18n.tr("close"), color = ChatTextMuted) }
             }
         )
     }
@@ -3083,7 +3084,7 @@ fun DriveChatDialog(
                     showEmojiPickerForMessage = null
                     showEmojiPickerForInput = false
                 }) {
-                    Text("Close", color = ChatTextMuted)
+                    Text(AppI18n.tr("close"), color = ChatTextMuted)
                 }
             }
         )
@@ -3123,7 +3124,7 @@ fun DriveChatDialog(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showPinnedDialog = false }) { Text("Close", color = ChatAccentWhite) }
+                TextButton(onClick = { showPinnedDialog = false }) { Text(AppI18n.tr("close"), color = ChatAccentWhite) }
             }
         )
     }
@@ -3144,14 +3145,14 @@ fun DriveChatDialog(
     // Admin Chat Mode Settings Dialog
     if (showSettingsDialog && isAdminOrOwner) {
         val modes = listOf(
-            "ACTIVE" to "Active — Everyone can chat",
-            "READ_ONLY" to "Read-only — Admins/Owners only",
-            "HIDDEN" to "Hidden — Hide chat button from members"
+            "ACTIVE" to AppI18n.tr("chat_mode_active"),
+            "READ_ONLY" to AppI18n.tr("chat_mode_readonly"),
+            "HIDDEN" to AppI18n.tr("chat_mode_hidden")
         )
         AlertDialog(
             onDismissRequest = { showSettingsDialog = false },
             containerColor = ChatHeader,
-            title = { Text("Chat Settings", color = ChatTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            title = { Text(AppI18n.tr("chat_settings"), color = ChatTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     modes.forEach { (code, label) ->
@@ -3180,7 +3181,7 @@ fun DriveChatDialog(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showSettingsDialog = false }) { Text("Close", color = ChatTextMuted) }
+                TextButton(onClick = { showSettingsDialog = false }) { Text(AppI18n.tr("close"), color = ChatTextMuted) }
             }
         )
     }
@@ -3262,7 +3263,7 @@ fun DriveChatDialog(
                 TextButton(onClick = {
                     DriveHaptics.tap(view)
                     showNotifSettingsDialog = false
-                }) { Text("Close", color = ChatTextMuted) }
+                }) { Text(AppI18n.tr("close"), color = ChatTextMuted) }
             }
         )
     }

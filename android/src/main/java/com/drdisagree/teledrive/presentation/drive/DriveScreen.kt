@@ -1345,7 +1345,7 @@ fun DriveScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Forum,
-                                    contentDescription = "Folder chat",
+                                    contentDescription = AppI18n.tr("folder_chat"),
                                     tint = DarkTextPrimary,
                                     modifier = Modifier.size(19.dp)
                                 )
@@ -1474,7 +1474,7 @@ fun DriveScreen(
                         ) {
                             if (currentFolder?.isShared == true && !showingTrash) {
                                 DropdownMenuItem(
-                                    text = { Text("Members") },
+                                    text = { Text(AppI18n.tr("members")) },
                                     leadingIcon = { Icon(Icons.Rounded.FolderShared, contentDescription = null) },
                                     colors = darkMenuItemColors(),
                                     onClick = {
@@ -1484,7 +1484,7 @@ fun DriveScreen(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Add People") },
+                                    text = { Text(AppI18n.tr("add_people_cap")) },
                                     leadingIcon = { Icon(Icons.Rounded.PersonAdd, contentDescription = null) },
                                     colors = darkMenuItemColors(),
                                     onClick = {
@@ -1597,9 +1597,9 @@ fun DriveScreen(
                             val memberCount = currentFolder.sharedMemberIds.size
                             Text(
                                 text = if (memberCount == 0) {
-                                    "Shared Folder • Only you"
+                                    AppI18n.tr("shared_folder_only_you")
                                 } else {
-                                    "Shared Folder • $memberCount member(s)"
+                                    String.format(java.util.Locale.getDefault(), AppI18n.tr("shared_folder_members"), memberCount)
                                 },
                                 color = DarkTextPrimary,
                                 fontSize = 12.sp,
@@ -1617,7 +1617,7 @@ fun DriveScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Add people",
+                                text = AppI18n.tr("add_people"),
                                 color = DarkSharedTint,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -2268,7 +2268,7 @@ fun DriveScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Uploads & Transfers", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                    Text(AppI18n.tr("uploads_transfers"), color = DarkTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
                     if (activeTransferCount > 0) {
                         Text(
                             text = "$activeTransferCount active",
@@ -2354,7 +2354,7 @@ fun DriveScreen(
                         if (completedTransfers.isNotEmpty()) {
                             item {
                                 Spacer(Modifier.height(4.dp))
-                                Text("Completed", color = DarkSuccess, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(AppI18n.tr("completed"), color = DarkSuccess, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                             items(completedTransfers.take(10), key = { it.id }) { task ->
                                 TransferProgressRow(
@@ -2374,14 +2374,14 @@ fun DriveScreen(
                     onClick = { showTransfersDialog = false },
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
-                ) { Text("Close") }
+                ) { Text(AppI18n.tr("close")) }
             },
             dismissButton = if (completedTransfers.isNotEmpty()) {
                 {
                     TextButton(
                         onClick = { scope.launch { transferRepo?.clearFinished() } },
                         colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
-                    ) { Text("Clear finished") }
+                    ) { Text(AppI18n.tr("clear_finished")) }
                 }
             } else null
         )
@@ -2557,7 +2557,7 @@ fun DriveScreen(
                 TextButton(
                     onClick = { showCreateFolderDialog = false },
                     colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
-                ) { Text("Cancel") }
+                ) { Text(AppI18n.tr("cancel")) }
             }
         )
     }
@@ -2597,7 +2597,7 @@ fun DriveScreen(
             titleContentColor = DarkTextPrimary,
             textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(26.dp),
-            title = { Text("Rename", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text(AppI18n.tr("rename"), color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 OutlinedTextField(
                     value = newName,
@@ -2633,13 +2633,13 @@ fun DriveScreen(
                     },
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
-                ) { Text("Save") }
+                ) { Text(AppI18n.tr("save")) }
             },
             dismissButton = {
                 TextButton(
                     onClick = { renameTarget = null },
                     colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
-                ) { Text("Cancel") }
+                ) { Text(AppI18n.tr("cancel")) }
             }
         )
     }
@@ -2675,7 +2675,7 @@ fun DriveScreen(
                         }
                     } else {
                         Text(
-                            text = "Items in a shared folder can only be moved into another shared folder.",
+                            text = AppI18n.tr("shared_move_hint"),
                             style = MaterialTheme.typography.bodySmall,
                             color = DarkTextSecondary
                         )
@@ -2707,7 +2707,7 @@ fun DriveScreen(
                 TextButton(
                     onClick = { moveTarget = null },
                     colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
-                ) { Text("Close") }
+                ) { Text(AppI18n.tr("close")) }
             }
         )
     }
@@ -2771,7 +2771,7 @@ fun DriveScreen(
             shape = RoundedCornerShape(26.dp),
             title = {
                 Text(
-                    "Members • ${folder.name}",
+                    "${AppI18n.tr("members")} • ${folder.name}",
                     color = DarkTextPrimary,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -2796,7 +2796,7 @@ fun DriveScreen(
                         }
                         membersList.isEmpty() -> {
                             Text(
-                                "No members found yet. Invite someone via Add People.",
+                                AppI18n.tr("no_members_yet"),
                                 color = DarkTextSecondary,
                                 fontSize = 13.sp
                             )
@@ -2818,9 +2818,9 @@ fun DriveScreen(
                             val regularMembers = folderMembers.filter { roleOf(it) != "OWNER" && roleOf(it) != "ADMIN" }
 
                             val sections = buildList {
-                                if (owners.isNotEmpty()) add("OWNER — ${owners.size}" to owners)
-                                if (admins.isNotEmpty()) add("ADMIN — ${admins.size}" to admins)
-                                if (regularMembers.isNotEmpty()) add("MEMBERS — ${regularMembers.size}" to regularMembers)
+                                if (owners.isNotEmpty()) add(String.format(java.util.Locale.getDefault(), AppI18n.tr("owner_section"), owners.size) to owners)
+                                if (admins.isNotEmpty()) add(String.format(java.util.Locale.getDefault(), AppI18n.tr("admin_section"), admins.size) to admins)
+                                if (regularMembers.isNotEmpty()) add(String.format(java.util.Locale.getDefault(), AppI18n.tr("members_section"), regularMembers.size) to regularMembers)
                             }
 
                             sections.forEach { (header, groupMembers) ->
@@ -2892,10 +2892,10 @@ fun DriveScreen(
                                                     modifier = Modifier.weight(1f, fill = false)
                                                 )
                                                 val (badgeText, badgeColor) = when (currentRole) {
-                                                    "OWNER" -> "Owner" to DarkAccent
-                                                    "ADMIN" -> "Admin" to DarkSharedTint
-                                                    "VIEWER" -> "View only" to DarkTextSecondary
-                                                    else -> "Can edit" to DarkSuccess
+                                                    "OWNER" -> AppI18n.tr("role_owner") to DarkAccent
+                                                    "ADMIN" -> AppI18n.tr("role_admin") to DarkSharedTint
+                                                    "VIEWER" -> AppI18n.tr("role_viewer") to DarkTextSecondary
+                                                    else -> AppI18n.tr("role_editor") to DarkSuccess
                                                 }
                                                 Box(
                                                     modifier = Modifier
@@ -2958,7 +2958,7 @@ fun DriveScreen(
                                                     modifier = Modifier.border(1.dp, DarkBorder, RoundedCornerShape(14.dp))
                                                 ) {
                                                     DropdownMenuItem(
-                                                        text = { Text("Edit admin rights") },
+                                                        text = { Text(AppI18n.tr("edit_admin_rights")) },
                                                         colors = darkMenuItemColors(),
                                                         onClick = {
                                                             roleMenuOpen = false
@@ -2966,7 +2966,7 @@ fun DriveScreen(
                                                         }
                                                     )
                                                     DropdownMenuItem(
-                                                        text = { Text("Remove from folder", color = DarkDanger) },
+                                                        text = { Text(AppI18n.tr("remove_from_folder"), color = DarkDanger) },
                                                         colors = darkMenuItemColors(),
                                                         onClick = {
                                                             roleMenuOpen = false
@@ -2985,7 +2985,7 @@ fun DriveScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showMembersDialog = false }) {
-                    Text("Close", color = DarkAccent)
+                    Text(AppI18n.tr("close"), color = DarkAccent)
                 }
             },
             dismissButton = {
@@ -2993,7 +2993,7 @@ fun DriveScreen(
                     showMembersDialog = false
                     shareTarget = folder
                 }) {
-                    Text("Add People", color = DarkTextSecondary)
+                    Text(AppI18n.tr("add_people_cap"), color = DarkTextSecondary)
                 }
             }
         )
@@ -3018,7 +3018,7 @@ fun DriveScreen(
                 shape = RoundedCornerShape(24.dp),
                 title = {
                     Text(
-                        "Edit admin rights",
+                        AppI18n.tr("edit_admin_rights"),
                         color = DarkTextPrimary,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -3051,13 +3051,13 @@ fun DriveScreen(
                                 Switch(checked = checked, onCheckedChange = onChange)
                             }
                         }
-                        RightRow("Upload / Post files", canPost) { canPost = it }
-                        RightRow("Edit files", canEdit) { canEdit = it }
-                        RightRow("Delete files", canDelete) { canDelete = it }
-                        RightRow("Rename others' files", canRename) { canRename = it }
-                        RightRow("Invite people", canInvite) { canInvite = it }
+                        RightRow(AppI18n.tr("right_post"), canPost) { canPost = it }
+                        RightRow(AppI18n.tr("right_edit"), canEdit) { canEdit = it }
+                        RightRow(AppI18n.tr("right_delete"), canDelete) { canDelete = it }
+                        RightRow(AppI18n.tr("right_rename"), canRename) { canRename = it }
+                        RightRow(AppI18n.tr("right_invite"), canInvite) { canInvite = it }
                         if (callerIsOwner) {
-                            RightRow("Manage admins", canPromote) { canPromote = it }
+                            RightRow(AppI18n.tr("right_promote"), canPromote) { canPromote = it }
                         }
                         Spacer(Modifier.height(4.dp))
                         TextButton(
@@ -3066,13 +3066,13 @@ fun DriveScreen(
                                 banConfirmTarget = target
                             }
                         ) {
-                            Text("Ban from folder", color = DarkDanger, fontWeight = FontWeight.SemiBold)
+                            Text(AppI18n.tr("ban_from_folder"), color = DarkDanger, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 },
                 dismissButton = {
                     TextButton(enabled = !isSaving, onClick = { editRightsTarget = null }) {
-                        Text("Cancel", color = DarkTextSecondary)
+                        Text(AppI18n.tr("cancel"), color = DarkTextSecondary)
                     }
                 },
                 confirmButton = {
@@ -3151,17 +3151,17 @@ fun DriveScreen(
                 titleContentColor = DarkTextPrimary,
                 textContentColor = DarkTextSecondary,
                 shape = RoundedCornerShape(24.dp),
-                title = { Text("Ban member?", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+                title = { Text(AppI18n.tr("ban_member_q"), color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
                 text = {
                     Text(
-                        "$targetLabel will be banned from \"${folder.name}\" and cannot rejoin even with an invite link unless re-added by an admin or owner.",
+                        String.format(java.util.Locale.getDefault(), AppI18n.tr("ban_member_desc"), targetLabel, folder.name),
                         color = DarkTextSecondary,
                         fontSize = 13.sp
                     )
                 },
                 dismissButton = {
                     TextButton(onClick = { banConfirmTarget = null }) {
-                        Text("Cancel", color = DarkTextSecondary)
+                        Text(AppI18n.tr("cancel"), color = DarkTextSecondary)
                     }
                 },
                 confirmButton = {
@@ -3194,7 +3194,7 @@ fun DriveScreen(
                             }
                         }
                     ) {
-                        Text("Ban")
+                        Text(AppI18n.tr("ban"))
                     }
                 }
             )
@@ -3208,17 +3208,17 @@ fun DriveScreen(
                 titleContentColor = DarkTextPrimary,
                 textContentColor = DarkTextSecondary,
                 shape = RoundedCornerShape(24.dp),
-                title = { Text("Remove member?", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+                title = { Text(AppI18n.tr("remove_member_q"), color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
                 text = {
                     Text(
-                        "Are you sure you want to remove $targetLabel from \"${folder.name}\"? They will stay in the Telegram channel, but this folder and its subfolders will be hidden from their app.",
+                        String.format(java.util.Locale.getDefault(), AppI18n.tr("remove_member_desc"), targetLabel, folder.name),
                         color = DarkTextSecondary,
                         fontSize = 13.sp
                     )
                 },
                 dismissButton = {
                     TextButton(onClick = { kickConfirmTarget = null }) {
-                        Text("Cancel", color = DarkTextSecondary)
+                        Text(AppI18n.tr("cancel"), color = DarkTextSecondary)
                     }
                 },
                 confirmButton = {
@@ -3518,13 +3518,13 @@ fun DriveScreen(
             titleContentColor = DarkTextPrimary,
             textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(26.dp),
-            title = { Text("Add People • ${latestTarget.name}", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text("${AppI18n.tr("add_people_cap")} • ${latestTarget.name}", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         value = usernameInput,
                         onValueChange = { usernameInput = it },
-                        label = { Text("Add via @username") },
+                        label = { Text(AppI18n.tr("add_via_username")) },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         colors = darkTextFieldColors(),
@@ -3593,7 +3593,7 @@ fun DriveScreen(
                             Icon(Icons.Rounded.PersonAdd, contentDescription = null)
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(if (isWorking) "Working..." else "Add Member")
+                        Text(if (isWorking) AppI18n.tr("working") else AppI18n.tr("add_member"))
                     }
                 }
             },
@@ -3602,7 +3602,7 @@ fun DriveScreen(
                     onClick = { shareTarget = null },
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
-                ) { Text("Done") }
+                ) { Text(AppI18n.tr("done")) }
             }
         )
     }
@@ -3617,19 +3617,19 @@ fun DriveScreen(
             titleContentColor = DarkTextPrimary,
             textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(26.dp),
-            title = { Text("File Details", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text(AppI18n.tr("file_details"), color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Name: ${target.name}", color = DarkTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Text("Folder: $path", color = DarkTextSecondary, fontSize = 12.sp)
-                    Text("Type: ${target.kind.name} ($ext)", color = DarkTextSecondary, fontSize = 12.sp)
+                    Text(String.format(java.util.Locale.getDefault(), AppI18n.tr("detail_name"), target.name), color = DarkTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(String.format(java.util.Locale.getDefault(), AppI18n.tr("detail_folder"), path), color = DarkTextSecondary, fontSize = 12.sp)
+                    Text(String.format(java.util.Locale.getDefault(), AppI18n.tr("detail_type"), target.kind.name, ext), color = DarkTextSecondary, fontSize = 12.sp)
                     if (!target.isFolder) {
-                        Text("Size: ${formatSize(target.sizeBytes)}", color = DarkTextSecondary, fontSize = 12.sp)
+                        Text(String.format(java.util.Locale.getDefault(), AppI18n.tr("detail_size"), formatSize(target.sizeBytes)), color = DarkTextSecondary, fontSize = 12.sp)
                     }
-                    Text("Uploaded by: ${target.uploaderName.ifBlank { "Me" }}", color = DarkTextSecondary, fontSize = 12.sp)
-                    Text("Date: ${formatWibDate(target.createdAt)}", color = DarkTextSecondary, fontSize = 12.sp)
+                    Text(String.format(java.util.Locale.getDefault(), AppI18n.tr("detail_uploaded_by"), target.uploaderName.ifBlank { "Me" }), color = DarkTextSecondary, fontSize = 12.sp)
+                    Text(String.format(java.util.Locale.getDefault(), AppI18n.tr("detail_date"), formatWibDate(target.createdAt)), color = DarkTextSecondary, fontSize = 12.sp)
                     Text(
-                        "Status: ${if (target.isCloudSynced) "Synced to TeleDrive" else "Local only"}",
+                        String.format(java.util.Locale.getDefault(), AppI18n.tr("detail_status"), if (target.isCloudSynced) AppI18n.tr("synced_to_teledrive") else AppI18n.tr("local_only")),
                         color = if (target.isCloudSynced) Color(0xFF4CAF50) else DarkTextSecondary,
                         fontSize = 12.sp
                     )
@@ -3637,7 +3637,7 @@ fun DriveScreen(
             },
             confirmButton = {
                 TextButton(onClick = { detailsTarget = null }) {
-                    Text("Close", color = DarkAccent)
+                    Text(AppI18n.tr("close"), color = DarkAccent)
                 }
             }
         )
@@ -3656,7 +3656,7 @@ fun DriveScreen(
             titleContentColor = DarkTextPrimary,
             textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(26.dp),
-            title = { Text("Folder Settings • ${latest.name}", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text("${AppI18n.tr("folder_settings")} • ${latest.name}", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     // Cover is always tappable (no need to remove the old cover first)
@@ -3676,7 +3676,7 @@ fun DriveScreen(
                     ) {
                         Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Change Cover (1:1 Crop)")
+                        Text(AppI18n.tr("change_cover"))
                     }
                     if (!latest.coverUri.isNullOrBlank() || latest.coverMessageId != null) {
                         OutlinedButton(
@@ -3696,7 +3696,7 @@ fun DriveScreen(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Reset Cover", color = DarkDanger)
+                            Text(AppI18n.tr("reset_cover"), color = DarkDanger)
                         }
                     }
                     if (isOwnerOrAdmin) {
@@ -3705,7 +3705,7 @@ fun DriveScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Members can change cover", color = DarkTextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            Text(AppI18n.tr("members_can_change_cover"), color = DarkTextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
                             Switch(
                                 checked = latest.membersCanChangeCover,
                                 onCheckedChange = { allowed ->
@@ -3729,7 +3729,7 @@ fun DriveScreen(
             },
             confirmButton = {
                 TextButton(onClick = { folderSettingsTarget = null }) {
-                    Text("Done", color = DarkAccent)
+                    Text(AppI18n.tr("done"), color = DarkAccent)
                 }
             }
         )
@@ -3976,10 +3976,10 @@ fun DriveScreen(
             titleContentColor = DarkTextPrimary,
             textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(26.dp),
-            title = { Text("Move to Trash?", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text(AppI18n.tr("move_to_trash_q"), color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
-                    "${deleteConfirmTargets.size} item(s) will be moved to Trash for 30 days before permanent deletion. You can restore them anytime.",
+                    String.format(java.util.Locale.getDefault(), AppI18n.tr("move_to_trash_desc"), deleteConfirmTargets.size),
                     color = DarkTextSecondary
                 )
             },
@@ -4008,13 +4008,13 @@ fun DriveScreen(
                     },
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = DarkDanger, contentColor = Color.White)
-                ) { Text("Delete") }
+                ) { Text(AppI18n.tr("delete")) }
             },
             dismissButton = {
                 TextButton(
                     onClick = { deleteConfirmTargets = emptyList() },
                     colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
-                ) { Text("Cancel") }
+                ) { Text(AppI18n.tr("cancel")) }
             }
         )
     }
@@ -4062,7 +4062,7 @@ fun DriveScreen(
                 TextButton(
                     onClick = { permanentDeleteTargets = emptyList() },
                     colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
-                ) { Text("Cancel") }
+                ) { Text(AppI18n.tr("cancel")) }
             }
         )
     }
@@ -4119,7 +4119,7 @@ fun DriveScreen(
                 TextButton(
                     onClick = { leaveFolderTarget = null },
                     colors = ButtonDefaults.textButtonColors(contentColor = DarkTextSecondary)
-                ) { Text("Cancel") }
+                ) { Text(AppI18n.tr("cancel")) }
             }
         )
     }
@@ -4185,7 +4185,7 @@ private fun TransferProgressRow(
         }
         val statusText = when {
             isFailed -> task.errorMessage ?: "Upload failed"
-            isDone -> "Synced to cloud • ${formatSize(task.sizeBytes)}"
+            isDone -> String.format(java.util.Locale.getDefault(), AppI18n.tr("synced_to_cloud_size"), formatSize(task.sizeBytes))
             else -> {
                 val pct = (task.progress * 100).toInt()
                 val speed = if (task.speedBytesPerSecond > 0) " • ${formatSize(task.speedBytesPerSecond)}/s" else ""
@@ -4661,33 +4661,33 @@ private fun ItemDropdownMenu(
                 )
             }
             DropdownMenuItem(
-                text = { Text(if (isFolder) "Folder Chat" else "File Chat") },
+                text = { Text(if (isFolder) AppI18n.tr("folder_chat") else AppI18n.tr("file_chat")) },
                 leadingIcon = { Icon(Icons.Rounded.Forum, contentDescription = null) },
                 colors = darkMenuItemColors(),
                 onClick = { onDismiss(); onOpenChat() }
             )
             DropdownMenuItem(
-                text = { Text("File Details") },
+                text = { Text(AppI18n.tr("file_details")) },
                 leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
                 colors = darkMenuItemColors(),
                 onClick = { onDismiss(); onDetails() }
             )
             if (isFolder) {
                 DropdownMenuItem(
-                    text = { Text(if (isPinned) "Unpin Folder" else "Pin Folder") },
+                    text = { Text(if (isPinned) AppI18n.tr("unpin_folder") else AppI18n.tr("pin_folder")) },
                     leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
                     colors = darkMenuItemColors(if (isPinned) DarkAccent else DarkTextPrimary),
                     onClick = { onDismiss(); onTogglePin() }
                 )
                 DropdownMenuItem(
-                    text = { Text("Folder Settings") },
+                    text = { Text(AppI18n.tr("folder_settings")) },
                     leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
                     colors = darkMenuItemColors(),
                     onClick = { onDismiss(); onFolderSettings() }
                 )
             }
             DropdownMenuItem(
-                text = { Text(if (isStarred) "Remove Star" else "Add Star") },
+                text = { Text(if (isStarred) AppI18n.tr("remove_star") else AppI18n.tr("add_star")) },
                 leadingIcon = {
                     Icon(
                         if (isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
@@ -4698,25 +4698,25 @@ private fun ItemDropdownMenu(
                 onClick = { onDismiss(); onToggleStar() }
             )
             DropdownMenuItem(
-                text = { Text("Rename") },
+                text = { Text(AppI18n.tr("rename")) },
                 leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
                 colors = darkMenuItemColors(),
                 onClick = { onDismiss(); onRename() }
             )
             DropdownMenuItem(
-                text = { Text("Move") },
+                text = { Text(AppI18n.tr("move")) },
                 leadingIcon = { Icon(Icons.Rounded.DriveFileMove, contentDescription = null) },
                 colors = darkMenuItemColors(),
                 onClick = { onDismiss(); onMove() }
             )
             DropdownMenuItem(
-                text = { Text("Share / Add Member") },
+                text = { Text(AppI18n.tr("share_add_member")) },
                 leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
                 colors = darkMenuItemColors(),
                 onClick = { onDismiss(); onShare() }
             )
             DropdownMenuItem(
-                text = { Text("Delete") },
+                text = { Text(AppI18n.tr("delete")) },
                 leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
                 colors = darkMenuItemColors(DarkDanger),
                 onClick = { onDismiss(); onDelete() }
