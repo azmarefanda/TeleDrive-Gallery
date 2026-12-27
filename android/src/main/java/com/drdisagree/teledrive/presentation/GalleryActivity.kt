@@ -678,9 +678,10 @@ class GalleryActivity : ComponentActivity() {
                     // Cancel the active download job and the underlying TDLib download
                     runCatching { activeJob?.cancel() }
                     currentRemoteId?.let { rid ->
-                        runCatching {
-                            telegram.resolveFile(rid).let { info ->
-                                lifecycleScope.launch(Dispatchers.IO) { runCatching { telegram.cancelFileDownload(info.id) } }
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            runCatching {
+                                val info = telegram.resolveFile(rid)
+                                telegram.cancelFileDownload(info.id)
                             }
                         }
                     }
