@@ -686,7 +686,7 @@ object DriveChatStorage {
                     return@withContext CloudPageResult(existing, fromMessageId, false)
                 }
 
-                val baseList = if (fromMessageId == 0L) emptyList() else existing
+                val baseList = existing
                 val room = roomKey(target)
                 val baseById = LinkedHashMap<String, DriveChatMessage>()
                 for (m in baseList) baseById[m.id] = m
@@ -1558,8 +1558,8 @@ fun DriveChatDialog(
     LaunchedEffect(listState.firstVisibleItemIndex, hasMoreMessages, isLoadingMore, oldestMessageId) {
         if (hasMoreMessages && !isLoadingMore && oldestMessageId > 0L && listState.firstVisibleItemIndex <= 3 && messages.isNotEmpty()) {
             isLoadingMore = true
+            val prevSize = messages.size
             try {
-                val prevSize = messages.size
                 val olderPage = DriveChatStorage.syncPullPage(
                     telegramClient = telegramClient,
                     chatId = sharedChatId,
@@ -1568,7 +1568,9 @@ fun DriveChatDialog(
                     batchSize = 50,
                     existing = messages
                 )
-                messages = olderPage.messages
+                if (olderPage.messages.isNotEmpty()) {
+                    messages = olderPage.messages
+                }
                 oldestMessageId = olderPage.oldestMessageId
                 hasMoreMessages = olderPage.hasMore
                 val added = (messages.size - prevSize).coerceAtLeast(0)

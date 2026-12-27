@@ -93,14 +93,14 @@ fun DriveModeSwitcherButton(
             shape = RoundedCornerShape(28.dp),
             title = {
                 Text(
-                    text = "Beralih ke Drive?",
+                    text = "Switch to Drive?",
                     color = Color.White,
                     fontWeight = FontWeight.SemiBold
                 )
             },
             text = {
                 Text(
-                    text = "Tampilan akan berpindah ke mode Drive untuk mengelola semua format file, folder pribadi, folder bersama, dan Trash.",
+                    text = "This will switch to Drive mode to manage all file formats, private folders, shared folders, and Trash.",
                     color = DriveTextSecondary
                 )
             },
@@ -117,7 +117,7 @@ fun DriveModeSwitcherButton(
                         contentColor = Color.White
                     )
                 ) {
-                    Text("Buka Drive")
+                    Text("Open Drive")
                 }
             },
             dismissButton = {
@@ -131,7 +131,7 @@ fun DriveModeSwitcherButton(
                         contentColor = DriveTextSecondary
                     )
                 ) {
-                    Text("Batal")
+                    Text("Cancel")
                 }
             }
         )
