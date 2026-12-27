@@ -1450,7 +1450,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
             onDismissRequest = { confirmDeleteAlbumTarget = null },
             shape = RoundedCornerShape(28.dp),
             containerColor = Color(0xFF1C1C1E),
-            title = { Text("Delete album?", color = Color.White, fontWeight = FontWeight.Medium) },
+            title = { Text(AppI18n.tr("delete_album_q"), color = Color.White, fontWeight = FontWeight.Medium) },
             text = {
                 Text(
                     "Delete \"${albumDisplayTitle(targetKey)}\" and move its ${itemsToDelete.size} item(s) to Recently deleted? Items will be kept for 30 days before permanent deletion.",
@@ -1460,7 +1460,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
             },
             dismissButton = {
                 TextButton(shape = RoundedCornerShape(14.dp), onClick = { confirmDeleteAlbumTarget = null }) {
-                    Text("Cancel", color = Color.White)
+                    Text(AppI18n.tr("cancel"), color = Color.White)
                 }
             },
             confirmButton = {
@@ -1489,7 +1489,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                         confirmDeleteAlbumTarget = null
                     }
                 ) {
-                    Text("Delete", color = Color(0xFFFF453A), fontWeight = FontWeight.SemiBold)
+                    Text(AppI18n.tr("delete"), color = Color(0xFFFF453A), fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -1578,7 +1578,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { pendingDeletePicks = null }) {
-                    Text("Cancel", color = Color.White)
+                    Text(AppI18n.tr("cancel"), color = Color.White)
                 }
             }
         )
@@ -1612,7 +1612,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
             },
             dismissButton = {
                 TextButton(onClick = { confirmDeleteScope = null }) {
-                    Text("Cancel", color = Color.White)
+                    Text(AppI18n.tr("cancel"), color = Color.White)
                 }
             },
             confirmButton = {
@@ -1726,7 +1726,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
             },
             dismissButton = {
                 TextButton(shape = RoundedCornerShape(14.dp), onClick = { albumRenameTarget = null }) {
-                    Text("Cancel", color = Color.Gray)
+                    Text(AppI18n.tr("cancel"), color = Color.Gray)
                 }
             }
         )
@@ -1802,7 +1802,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
             },
             confirmButton = {
                 TextButton(shape = RoundedCornerShape(14.dp), onClick = { showAddToAlbumDialog = false }) {
-                    Text("Cancel", color = Color.Gray)
+                    Text(AppI18n.tr("cancel"), color = Color.Gray)
                 }
             }
         )
@@ -2415,7 +2415,7 @@ private fun Albums(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        "Albums",
+                        AppI18n.tr("albums"),
                         color = fg,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Medium
@@ -2599,8 +2599,8 @@ private fun MiuiCustomAlbumsSheet(onDismiss: () -> Unit) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Custom", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text("Rearrange items or hide content", color = Color.Gray, fontSize = 12.sp)
+                    Text(AppI18n.tr("custom"), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(AppI18n.tr("custom_sub"), color = Color.Gray, fontSize = 12.sp)
                 }
                 IconButton(onClick = {
                     prefs.edit()
@@ -2614,11 +2614,11 @@ private fun MiuiCustomAlbumsSheet(onDismiss: () -> Unit) {
                 }) { Icon(Icons.Rounded.Check, null, tint = Color.White) }
             }
             listOf(
-                "Pinned" to (showPinned to { v: Boolean -> showPinned = v }),
-                "Albums" to (showAlbumsSection to { v: Boolean -> showAlbumsSection = v }),
-                "Memories" to (showMemories to { v: Boolean -> showMemories = v }),
-                "Creativity" to (showCreativity to { v: Boolean -> showCreativity = v }),
-                "More" to (showMore to { v: Boolean -> showMore = v })
+                AppI18n.tr("pinned") to (showPinned to { v: Boolean -> showPinned = v }),
+                AppI18n.tr("albums") to (showAlbumsSection to { v: Boolean -> showAlbumsSection = v }),
+                AppI18n.tr("memories") to (showMemories to { v: Boolean -> showMemories = v }),
+                AppI18n.tr("creativity") to (showCreativity to { v: Boolean -> showCreativity = v }),
+                AppI18n.tr("more") to (showMore to { v: Boolean -> showMore = v })
             ).forEach { (title, pair) ->
                 val (checked, setChecked) = pair
                 Row(
@@ -2911,7 +2911,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
                     shape = RoundedCornerShape(14.dp),
                     onClick = { showAlbumsCountDialog = false }
                 ) {
-                    Text("Cancel", color = Color.Gray)
+                    Text(AppI18n.tr("cancel"), color = Color.Gray)
                 }
             }
         )
@@ -2977,7 +2977,7 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
                         confirmEmptyAll = true
                     }
                 ) {
-                    Text("Empty", color = Color(0xFFFF453A), fontWeight = FontWeight.SemiBold)
+                    Text(AppI18n.tr("empty"), color = Color(0xFFFF453A), fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -3003,7 +3003,7 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
                         tint = Color.Gray.copy(alpha = 0.5f),
                         modifier = Modifier.size(56.dp)
                     )
-                    Text("No recently deleted items", color = Color.Gray, fontSize = 15.sp)
+                    Text(AppI18n.tr("no_recently_deleted"), color = Color.Gray, fontSize = 15.sp)
                 }
             }
         } else {
@@ -3085,7 +3085,7 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
                                 Toast.makeText(context, "Restored", Toast.LENGTH_SHORT).show()
                             }
                         ) {
-                            Text("Restore", color = MiuiBlue, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text(AppI18n.tr("restore"), color = MiuiBlue, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         }
                         IconButton(
                             onClick = {
@@ -3106,7 +3106,7 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
             onDismissRequest = { confirmEmptyAll = false },
             shape = RoundedCornerShape(28.dp),
             containerColor = Color(0xFF1C1C1E),
-            title = { Text("Empty Recently deleted?", color = Color.White, fontWeight = FontWeight.Medium) },
+            title = { Text(AppI18n.tr("empty_recently_deleted_q"), color = Color.White, fontWeight = FontWeight.Medium) },
             text = {
                 Text(
                     "Permanently delete all ${items.size} item(s)? This action cannot be undone.",
@@ -3116,7 +3116,7 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
             },
             dismissButton = {
                 TextButton(shape = RoundedCornerShape(14.dp), onClick = { confirmEmptyAll = false }) {
-                    Text("Cancel", color = Color.White)
+                    Text(AppI18n.tr("cancel"), color = Color.White)
                 }
             },
             confirmButton = {
@@ -3139,7 +3139,7 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
                         Toast.makeText(context, "Recently deleted emptied", Toast.LENGTH_SHORT).show()
                     }
                 ) {
-                    Text("Delete all", color = Color(0xFFFF453A), fontWeight = FontWeight.SemiBold)
+                    Text(AppI18n.tr("delete_all"), color = Color(0xFFFF453A), fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -3150,7 +3150,7 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
             onDismissRequest = { itemToDelete = null },
             shape = RoundedCornerShape(28.dp),
             containerColor = Color(0xFF1C1C1E),
-            title = { Text("Delete permanently?", color = Color.White, fontWeight = FontWeight.Medium) },
+            title = { Text(AppI18n.tr("delete_permanently_q"), color = Color.White, fontWeight = FontWeight.Medium) },
             text = {
                 Text(
                     "Permanently delete \"${target.name}\"? This action cannot be undone.",
@@ -3160,7 +3160,7 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
             },
             dismissButton = {
                 TextButton(shape = RoundedCornerShape(14.dp), onClick = { itemToDelete = null }) {
-                    Text("Cancel", color = Color.White)
+                    Text(AppI18n.tr("cancel"), color = Color.White)
                 }
             },
             confirmButton = {
@@ -3183,7 +3183,7 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
                         Toast.makeText(context, "Deleted permanently", Toast.LENGTH_SHORT).show()
                     }
                 ) {
-                    Text("Delete", color = Color(0xFFFF453A), fontWeight = FontWeight.SemiBold)
+                    Text(AppI18n.tr("delete"), color = Color(0xFFFF453A), fontWeight = FontWeight.SemiBold)
                 }
             }
         )
@@ -3453,7 +3453,7 @@ private fun MiuiAllAlbumsScreen(
                     }) {
                         Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = Color.White)
                     }
-                    Text("${selectedKeys.size} selected", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                    Text("${selectedKeys.size} ${AppI18n.tr("selected_suffix")}", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(
@@ -3464,7 +3464,7 @@ private fun MiuiAllAlbumsScreen(
                         }
                     ) {
                         Text(
-                            if (selectedKeys.size == albums.size) "Clear" else "All",
+                            if (selectedKeys.size == albums.size) AppI18n.tr("clear") else AppI18n.tr("filter_all"),
                             color = MiuiBlue,
                             fontSize = 13.sp
                         )
@@ -3479,7 +3479,7 @@ private fun MiuiAllAlbumsScreen(
                         }
                     ) {
                         Text(
-                            "Move",
+                            AppI18n.tr("move"),
                             color = if (selectedKeys.isNotEmpty()) MiuiBlue else Color.Gray,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp
@@ -3509,7 +3509,13 @@ private fun MiuiAllAlbumsScreen(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            mode,
+                                            when (mode) {
+                                                "Date created" -> AppI18n.tr("date_created")
+                                                "Date modified" -> AppI18n.tr("sort_date_modified")
+                                                "Name" -> AppI18n.tr("sort_name")
+                                                "Custom" -> AppI18n.tr("custom")
+                                                else -> mode
+                                            },
                                             color = if (sortMode == mode) MiuiBlue else Color.White,
                                             fontSize = 14.sp
                                         )
@@ -3534,7 +3540,7 @@ private fun MiuiAllAlbumsScreen(
             }
         }
         Text(
-            "Albums",
+            AppI18n.tr("albums"),
             color = Color.White,
             fontSize = 30.sp,
             fontWeight = FontWeight.Light,
@@ -3542,14 +3548,14 @@ private fun MiuiAllAlbumsScreen(
         )
         if (selectionMode) {
             Text(
-                "Select albums and tap Move to put them in More albums",
+                AppI18n.tr("select_albums_hint"),
                 color = Color.Gray,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(start = 8.dp, bottom = 12.dp)
             )
         } else if (sortMode == "Custom") {
             Text(
-                "Long-press an album to reorder or move it to More albums",
+                AppI18n.tr("custom_albums_hint"),
                 color = Color.Gray,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(start = 8.dp, bottom = 12.dp)
@@ -3692,12 +3698,12 @@ private fun MiuiAllAlbumsScreen(
             onDismissRequest = { showCreateDialog = false },
             shape = RoundedCornerShape(28.dp),
             containerColor = Color(0xFF1C1C1C),
-            title = { Text("Create an album", color = Color.White, fontWeight = FontWeight.Medium) },
+            title = { Text(AppI18n.tr("create_album"), color = Color.White, fontWeight = FontWeight.Medium) },
             text = {
                 OutlinedTextField(
                     value = newAlbumName,
                     onValueChange = { newAlbumName = it },
-                    placeholder = { Text("Album name", color = Color.White.copy(alpha = 0.55f)) },
+                    placeholder = { Text(AppI18n.tr("album_name"), color = Color.White.copy(alpha = 0.55f)) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = Color.White,
@@ -3724,7 +3730,7 @@ private fun MiuiAllAlbumsScreen(
                         showCreateDialog = false
                     }
                 ) {
-                    Text("Create", color = MiuiBlue, fontWeight = FontWeight.SemiBold)
+                    Text(AppI18n.tr("create"), color = MiuiBlue, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -3732,7 +3738,7 @@ private fun MiuiAllAlbumsScreen(
                     shape = RoundedCornerShape(14.dp),
                     onClick = { showCreateDialog = false }
                 ) {
-                    Text("Cancel", color = Color.Gray)
+                    Text(AppI18n.tr("cancel"), color = Color.Gray)
                 }
             }
         )
@@ -3840,7 +3846,7 @@ private fun MiuiMoreAlbumsScreen(
                     }) {
                         Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = Color.White)
                     }
-                    Text("${selectedKeys.size} selected", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                    Text("${selectedKeys.size} ${AppI18n.tr("selected_suffix")}", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(
@@ -3851,7 +3857,7 @@ private fun MiuiMoreAlbumsScreen(
                         }
                     ) {
                         Text(
-                            if (selectedKeys.size == albums.size) "Clear" else "All",
+                            if (selectedKeys.size == albums.size) AppI18n.tr("clear") else AppI18n.tr("filter_all"),
                             color = MiuiBlue,
                             fontSize = 13.sp
                         )
@@ -3866,7 +3872,7 @@ private fun MiuiMoreAlbumsScreen(
                         }
                     ) {
                         Text(
-                            "Remove",
+                            AppI18n.tr("remove"),
                             color = if (selectedKeys.isNotEmpty()) MiuiBlue else Color.Gray,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp

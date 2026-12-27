@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.drdisagree.teledrive.presentation.AppI18n
 
 private val DrivePopupBg = Color(0xFF1C1C1E)
 private val DriveAccent = Color(0xFF0D84FF)
@@ -93,14 +94,14 @@ fun DriveModeSwitcherButton(
             shape = RoundedCornerShape(28.dp),
             title = {
                 Text(
-                    text = "Switch to Drive?",
+                    text = AppI18n.tr("switch_drive_title"),
                     color = Color.White,
                     fontWeight = FontWeight.SemiBold
                 )
             },
             text = {
                 Text(
-                    text = "This will switch to Drive mode to manage all file formats, private folders, shared folders, and Trash.",
+                    text = AppI18n.tr("switch_drive_desc"),
                     color = DriveTextSecondary
                 )
             },
@@ -117,7 +118,7 @@ fun DriveModeSwitcherButton(
                         contentColor = Color.White
                     )
                 ) {
-                    Text("Open Drive")
+                    Text(AppI18n.tr("open_drive"))
                 }
             },
             dismissButton = {
@@ -131,7 +132,7 @@ fun DriveModeSwitcherButton(
                         contentColor = DriveTextSecondary
                     )
                 ) {
-                    Text("Cancel")
+                    Text(AppI18n.tr("cancel"))
                 }
             }
         )
