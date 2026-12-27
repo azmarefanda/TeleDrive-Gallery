@@ -160,6 +160,7 @@ import com.drdisagree.teledrive.core.telegram.TelegramUploadEvent
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.GalleryActivity
 import com.drdisagree.teledrive.presentation.ViewerActivity
+import com.drdisagree.teledrive.presentation.AppI18n
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
@@ -243,6 +244,7 @@ fun DriveScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    remember { AppI18n.init(context); true }
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val store = remember { DriveStore(context) }
@@ -1252,7 +1254,7 @@ fun DriveScreen(
                                             activeTab == DriveNavTab.RECENT -> "Search in Recent"
                                             activeTab == DriveNavTab.STARRED -> "Search in Starred"
                                             showingTrash -> "Search in Trash"
-                                            else -> "Search in Drive"
+                                            else -> AppI18n.tr("search_drive")
                                         },
                                         color = DarkTextSecondary,
                                         fontSize = 15.sp,
@@ -1494,7 +1496,7 @@ fun DriveScreen(
                             }
                             if (visibleItems.isNotEmpty()) {
                                 DropdownMenuItem(
-                                    text = { Text("Select All") },
+                                    text = { Text(AppI18n.tr("select_all")) },
                                     leadingIcon = { Icon(Icons.Rounded.CheckCircle, contentDescription = null) },
                                     colors = darkMenuItemColors(),
                                     onClick = {
@@ -1505,7 +1507,7 @@ fun DriveScreen(
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text("Storage Info") },
+                                text = { Text(AppI18n.tr("storage_info")) },
                                 leadingIcon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
                                 colors = darkMenuItemColors(),
                                 onClick = {
@@ -1515,7 +1517,7 @@ fun DriveScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Settings") },
+                                text = { Text(AppI18n.tr("settings")) },
                                 leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
                                 colors = darkMenuItemColors(),
                                 onClick = {
@@ -1942,7 +1944,7 @@ fun DriveScreen(
                     ) {
                         BottomNavItem(
                             icon = Icons.Rounded.Home,
-                            label = "Home",
+                            label = AppI18n.tr("home"),
                             selected = activeTab == DriveNavTab.HOME,
                             onClick = {
                                 DriveHaptics.tap(view)
@@ -1952,7 +1954,7 @@ fun DriveScreen(
                         )
                         BottomNavItem(
                             icon = Icons.Rounded.History,
-                            label = "Recent",
+                            label = AppI18n.tr("recent"),
                             selected = activeTab == DriveNavTab.RECENT,
                             onClick = {
                                 DriveHaptics.tap(view)
@@ -1962,7 +1964,7 @@ fun DriveScreen(
                         )
                         BottomNavItem(
                             icon = Icons.Rounded.StarOutline,
-                            label = "Starred",
+                            label = AppI18n.tr("starred"),
                             selected = activeTab == DriveNavTab.STARRED,
                             onClick = {
                                 DriveHaptics.tap(view)
@@ -1972,7 +1974,7 @@ fun DriveScreen(
                         )
                         BottomNavItem(
                             icon = Icons.Rounded.DeleteOutline,
-                            label = "Trash",
+                            label = AppI18n.tr("trash"),
                             selected = activeTab == DriveNavTab.TRASH,
                             onClick = {
                                 DriveHaptics.tap(view)
@@ -2002,7 +2004,7 @@ fun DriveScreen(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "Profile",
+                                text = AppI18n.tr("profile"),
                                 color = if (activeTab == DriveNavTab.PROFILE) DarkTextPrimary else DarkTextSecondary,
                                 fontSize = 11.sp,
                                 fontWeight = if (activeTab == DriveNavTab.PROFILE) FontWeight.SemiBold else FontWeight.Normal
@@ -2064,8 +2066,8 @@ fun DriveScreen(
                     Text(
                         text = when (activeTab) {
                             DriveNavTab.TRASH -> "Trash is empty"
-                            DriveNavTab.PROFILE -> "Profile"
-                            DriveNavTab.STARRED -> "No starred items yet"
+                            DriveNavTab.PROFILE -> AppI18n.tr("profile")
+                            DriveNavTab.STARRED -> AppI18n.tr("no_starred")
                             DriveNavTab.RECENT -> "No recent files"
                             DriveNavTab.HOME -> "No folders or files yet"
                         },
@@ -2079,7 +2081,7 @@ fun DriveScreen(
                         text = when (activeTab) {
                             DriveNavTab.TRASH -> "Deleted items stay here for 30 days before permanent removal."
                             DriveNavTab.PROFILE -> ""
-                            DriveNavTab.STARRED -> "Star important folders or files to find them quickly."
+                            DriveNavTab.STARRED -> AppI18n.tr("no_starred_sub")
                             DriveNavTab.RECENT -> "Files you upload or open will appear here."
                             DriveNavTab.HOME -> "Tap the + button to create a folder or upload files."
                         },
@@ -3341,7 +3343,7 @@ fun DriveScreen(
                     modifier = Modifier.padding(start = 8.dp, bottom = 20.dp)
                 )
 
-                Text("Display", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+                Text(AppI18n.tr("display"), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -3361,9 +3363,9 @@ fun DriveScreen(
                     )
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Default Layout", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(AppI18n.tr("default_layout"), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         Text(
-                            if (viewMode == DriveViewMode.GRID) "Grid View" else "List View",
+                            if (viewMode == DriveViewMode.GRID) AppI18n.tr("grid_view") else AppI18n.tr("list_view"),
                             color = Color.Gray,
                             fontSize = 12.sp
                         )
@@ -3372,7 +3374,7 @@ fun DriveScreen(
                 }
 
                 Spacer(Modifier.height(16.dp))
-                Text("General", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+                Text(AppI18n.tr("general"), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -3385,14 +3387,14 @@ fun DriveScreen(
                     Icon(Icons.Rounded.Language, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Language", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(AppI18n.tr("language"), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         Text(currentLangLabel, color = Color.Gray, fontSize = 12.sp)
                     }
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.Gray)
                 }
 
                 Spacer(Modifier.height(16.dp))
-                Text("Storage", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+                Text(AppI18n.tr("storage"), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -3409,8 +3411,8 @@ fun DriveScreen(
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = DarkDanger, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Clear Temp Cache", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text("Free up local temporary upload files", color = Color.Gray, fontSize = 12.sp)
+                        Text(AppI18n.tr("clear_cache"), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(AppI18n.tr("clear_cache_sub"), color = Color.Gray, fontSize = 12.sp)
                     }
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.Gray)
                 }
@@ -3422,7 +3424,7 @@ fun DriveScreen(
                 onDismissRequest = { showLanguageDialog = false },
                 shape = RoundedCornerShape(28.dp),
                 containerColor = Color(0xFF1C1C1C),
-                title = { Text("Language", color = Color.White, fontWeight = FontWeight.Medium) },
+                title = { Text(AppI18n.tr("language"), color = Color.White, fontWeight = FontWeight.Medium) },
                 text = {
                     Column(
                         Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
@@ -3437,15 +3439,7 @@ fun DriveScreen(
                                     .background(if (isSelected) Color(0xFF2B2B34) else Color.Transparent)
                                     .clickable {
                                         selectedLangCode = code
-                                        langPrefs.edit().putString("app_language_code", code).apply()
-                                        runCatching {
-                                            val locale = java.util.Locale(code)
-                                            java.util.Locale.setDefault(locale)
-                                            val config = android.content.res.Configuration(context.resources.configuration)
-                                            config.setLocale(locale)
-                                            @Suppress("DEPRECATION")
-                                            context.resources.updateConfiguration(config, context.resources.displayMetrics)
-                                        }
+                                        AppI18n.setLanguage(context, code)
                                         showLanguageDialog = false
                                         Toast.makeText(context, "Language: $label", Toast.LENGTH_SHORT).show()
                                     }
@@ -3468,7 +3462,7 @@ fun DriveScreen(
                 },
                 confirmButton = {
                     TextButton(onClick = { showLanguageDialog = false }) {
-                        Text("Close", color = Color.White)
+                        Text(AppI18n.tr("close"), color = Color.White)
                     }
                 }
             )

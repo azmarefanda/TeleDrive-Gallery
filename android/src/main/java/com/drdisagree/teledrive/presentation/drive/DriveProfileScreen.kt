@@ -12,6 +12,7 @@ import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.drdisagree.teledrive.presentation.GalleryActivity
+import com.drdisagree.teledrive.presentation.AppI18n
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -897,7 +898,7 @@ fun DriveProfileTabContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "My Profile",
+                    text = AppI18n.tr("my_profile"),
                     color = ProfileTextMuted,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
@@ -966,7 +967,7 @@ fun DriveProfileTabContent(
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                text = profile.bio.ifBlank { "No bio yet" },
+                text = profile.bio.ifBlank { AppI18n.tr("no_bio") },
                 color = if (profile.bio.isBlank()) ProfileTextMuted else ProfileTextPrimary.copy(alpha = 0.9f),
                 fontSize = 13.sp,
                 fontStyle = if (profile.bio.isBlank()) FontStyle.Italic else FontStyle.Normal
@@ -980,7 +981,7 @@ fun DriveProfileTabContent(
                 ) {
                     Icon(Icons.Rounded.Edit, contentDescription = null, tint = ProfileTextPrimary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("Edit Profile", color = ProfileTextPrimary, fontSize = 12.sp)
+                    Text(AppI18n.tr("edit_profile"), color = ProfileTextPrimary, fontSize = 12.sp)
                 }
                 OutlinedButton(
                     onClick = { DriveHaptics.tap(view); showColorDialog = true },
@@ -988,7 +989,7 @@ fun DriveProfileTabContent(
                 ) {
                     Icon(Icons.Rounded.Palette, contentDescription = null, tint = ProfileTextPrimary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("Color", color = ProfileTextPrimary, fontSize = 12.sp)
+                    Text(AppI18n.tr("color"), color = ProfileTextPrimary, fontSize = 12.sp)
                 }
             }
 
@@ -998,7 +999,7 @@ fun DriveProfileTabContent(
                 ) {
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = ProfileDanger, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Remove Photo", color = ProfileDanger, fontSize = 12.sp)
+                    Text(AppI18n.tr("remove_photo"), color = ProfileDanger, fontSize = 12.sp)
                 }
             }
         }
@@ -1086,7 +1087,7 @@ fun DriveProfileTabContent(
             },
             containerColor = ProfileCard,
             shape = RoundedCornerShape(22.dp),
-            title = { Text("Edit Profile", color = ProfileTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            title = { Text(AppI18n.tr("edit_profile"), color = ProfileTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1137,7 +1138,7 @@ fun DriveProfileTabContent(
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Change Photo",
+                            text = AppI18n.tr("change_photo"),
                             color = ProfileAccentWhite,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
@@ -1458,7 +1459,7 @@ fun DriveUserProfileCardDialog(
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                text = profile.bio.ifBlank { "No bio yet" },
+                text = profile.bio.ifBlank { AppI18n.tr("no_bio") },
                 color = if (profile.bio.isBlank()) ProfileTextMuted else ProfileTextPrimary.copy(alpha = 0.9f),
                 fontSize = 13.sp,
                 fontStyle = if (profile.bio.isBlank()) FontStyle.Italic else FontStyle.Normal

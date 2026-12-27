@@ -2662,7 +2662,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
         IconButton(onClick = onBack, modifier = Modifier.padding(top = 8.dp)) {
             Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
         }
-        Text("Gallery", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Light, modifier = Modifier.padding(start = 8.dp, bottom = 20.dp))
+        Text(AppI18n.tr("gallery"), color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Light, modifier = Modifier.padding(start = 8.dp, bottom = 20.dp))
 
         // Header Backup TeleDrive (pengganti Google Photos)
         Row(
@@ -2673,23 +2673,23 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
             Icon(Icons.Rounded.Cloud, contentDescription = null, tint = MiuiBlue, modifier = Modifier.size(32.dp))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(if (signedIn) "TeleDrive Backup is on" else "TeleDrive Backup is off", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("Back up your photos and videos with TeleDrive", color = Color.Gray, fontSize = 13.sp)
+                Text(if (signedIn) AppI18n.tr("backup_on") else AppI18n.tr("backup_off"), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text(AppI18n.tr("backup_sub"), color = Color.Gray, fontSize = 13.sp)
             }
             Icon(Icons.Rounded.ChevronRight, null, tint = Color.Gray)
         }
 
         Spacer(Modifier.height(20.dp))
-        Text("Gallery's picks", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
-        MiuiSwitchRow("Select best photo", "Prioritize highest-resolution shots in albums", settingBestPhoto) { settingBestPhoto = it }
-        MiuiSwitchRow("On this day", "Show Memories card from past years", settingOnThisDay) { settingOnThisDay = it }
+        Text(AppI18n.tr("gallery_picks"), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+        MiuiSwitchRow(AppI18n.tr("best_photo"), AppI18n.tr("best_photo_sub"), settingBestPhoto) { settingBestPhoto = it }
+        MiuiSwitchRow(AppI18n.tr("on_this_day"), AppI18n.tr("on_this_day_sub"), settingOnThisDay) { settingOnThisDay = it }
 
         Spacer(Modifier.height(16.dp))
-        Text("Send", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
-        MiuiSwitchRow("Convert HEIF before sending", "Convert HEIF images to JPEG when sharing", settingConvertHeif) { settingConvertHeif = it }
+        Text(AppI18n.tr("send"), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+        MiuiSwitchRow(AppI18n.tr("convert_heif"), AppI18n.tr("convert_heif_sub"), settingConvertHeif) { settingConvertHeif = it }
 
         Spacer(Modifier.height(16.dp))
-        Text("Browse", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+        Text(AppI18n.tr("browse"), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
         Row(
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
@@ -2699,7 +2699,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Albums shown on main tab", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(AppI18n.tr("albums_main_tab"), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Text(
                     if (albumsPreviewCount <= 0) "Show all albums" else "Show $albumsPreviewCount albums (default: 3)",
                     color = Color.Gray,
@@ -2718,6 +2718,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
 
 
         val settingsContext = LocalContext.current
+        remember { AppI18n.init(settingsContext); true }
         val langPrefs = remember { settingsContext.getSharedPreferences("teledrive_app_prefs", Context.MODE_PRIVATE) }
         var selectedLangCode by remember { mutableStateOf(langPrefs.getString("app_language_code", "en") ?: "en") }
         var showLanguageDialog by remember { mutableStateOf(false) }
@@ -2740,7 +2741,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
         val currentLangLabel = languageOptions.firstOrNull { it.first == selectedLangCode }?.second ?: "English"
 
         Spacer(Modifier.height(16.dp))
-        Text("General", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+        Text(AppI18n.tr("general"), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
         Row(
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
@@ -2752,7 +2753,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
             Icon(Icons.Rounded.Language, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text("Language", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(AppI18n.tr("language"), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Text(currentLangLabel, color = Color.Gray, fontSize = 12.sp)
             }
             Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.Gray)
@@ -2762,7 +2763,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
                 onDismissRequest = { showLanguageDialog = false },
                 shape = RoundedCornerShape(28.dp),
                 containerColor = Color(0xFF1C1C1C),
-                title = { Text("Language", color = Color.White, fontWeight = FontWeight.Medium) },
+                title = { Text(AppI18n.tr("language"), color = Color.White, fontWeight = FontWeight.Medium) },
                 text = {
                     Column(
                         Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
@@ -2776,15 +2777,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
                                     .background(if (isSelected) Color(0xFF2B2B34) else Color.Transparent)
                                     .clickable {
                                         selectedLangCode = code
-                                        langPrefs.edit().putString("app_language_code", code).apply()
-                                        runCatching {
-                                            val locale = java.util.Locale(code)
-                                            java.util.Locale.setDefault(locale)
-                                            val config = android.content.res.Configuration(settingsContext.resources.configuration)
-                                            config.setLocale(locale)
-                                            @Suppress("DEPRECATION")
-                                            settingsContext.resources.updateConfiguration(config, settingsContext.resources.displayMetrics)
-                                        }
+                                        AppI18n.setLanguage(settingsContext, code)
                                         showLanguageDialog = false
                                         android.widget.Toast.makeText(settingsContext, "Language: $label", android.widget.Toast.LENGTH_SHORT).show()
                                     }
@@ -2802,14 +2795,14 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
                 },
                 confirmButton = {
                     TextButton(onClick = { showLanguageDialog = false }) {
-                        Text("Close", color = Color.White)
+                        Text(AppI18n.tr("close"), color = Color.White)
                     }
                 }
             )
         }
 
         Spacer(Modifier.height(20.dp))
-        Text("About", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+        Text(AppI18n.tr("about"), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF1A1A1A))
                 .clickable {
