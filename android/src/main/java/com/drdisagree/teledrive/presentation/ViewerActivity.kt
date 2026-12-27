@@ -1263,7 +1263,7 @@ class ViewerActivity : Activity() {
                             startMs = 0
                             endMs = totalDurMs
                             durLabel.text = "Using full video (${"%.1f".format(totalDurMs / 1000f)}s)"
-                            rangeBar.setProgressFraction(0f, totalDurMs)
+                            rangeBar.setProgressFraction(0f, 1f)
                             return
                         }
                         val maxStart = totalDurMs - 3000
