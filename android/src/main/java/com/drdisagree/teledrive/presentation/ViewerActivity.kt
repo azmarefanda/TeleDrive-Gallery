@@ -1168,6 +1168,20 @@ class ViewerActivity : Activity() {
         var lastX = 0f
         var lastY = 0f
         val maxPanPx = dp(160).toFloat()
+        val zoomBar = SeekBar(this).apply {
+            max = 400
+            progress = 0
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) {
+                    cropScale = 1f + (p / 100f)
+                    val effective = if (isVideo) videoFillScale * cropScale else cropScale
+                    previewTarget.scaleX = effective
+                    previewTarget.scaleY = effective
+                }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            })
+        }
         fun applyTransform() {
             val effective = if (isVideo) videoFillScale * cropScale else cropScale
             previewTarget.scaleX = effective
@@ -1216,20 +1230,6 @@ class ViewerActivity : Activity() {
             setTextColor(Color.parseColor("#9A9AA3"))
             textSize = 12f
         }, LinearLayout.LayoutParams(-1, -2))
-        val zoomBar = SeekBar(this).apply {
-            max = 400
-            progress = 0
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) {
-                    cropScale = 1f + (p / 100f)
-                    val effective = if (isVideo) videoFillScale * cropScale else cropScale
-                    previewTarget.scaleX = effective
-                    previewTarget.scaleY = effective
-                }
-                override fun onStartTrackingTouch(s: SeekBar) {}
-                override fun onStopTrackingTouch(s: SeekBar) {}
-            })
-        }
         card.addView(zoomBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
         // Trim duration slider (video only, max 3s; if video <= 3s, uses full duration)
