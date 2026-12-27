@@ -455,7 +455,11 @@ class GalleryActivity : ComponentActivity() {
             intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false) ||
                 intent.getIntExtra("android.provider.extra.PICK_IMAGES_MAX", 1) > 1
             )
-        pickerMimeFilter = intent.type?.takeIf { pickerMode }
+        if (pickerMode) {
+            pickerMimeFilter = intent.type
+        } else {
+            pickerMimeFilter = null
+        }
         picks.clear()
         onPick = { chosen -> deliver(chosen) }
 
@@ -782,6 +786,7 @@ class GalleryActivity : ComponentActivity() {
                     uris.drop(1).forEach { addItem(ClipData.Item(it)) }
                 }
                 setResult(RESULT_OK, result)
+                pickerMimeFilter = null
                 picks.clear()
                 finish()
             }
