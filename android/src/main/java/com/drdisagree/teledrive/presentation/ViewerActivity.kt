@@ -1294,34 +1294,69 @@ class ViewerActivity : Activity() {
             }
             card.addView(durLabel, LinearLayout.LayoutParams(-1, -2))
 
-            // 3-second range scrubber: the highlighted window and both handles move together
+            // 3-second filmstrip range scrubber (Instagram/CapCut style)
             val rangeBar = RangeTrimBar(this).apply {
                 rangeDurationMs = 3000
                 onRangeChanged = { sMs, eMs ->
                     startMs = sMs
                     endMs = eMs
                     durLabel.text = "${fmt(startMs)} – ${fmt(endMs)} / 3.0s"
+                    setPlayheadMs(startMs)
                     runCatching { editorMp?.seekTo(startMs) }
                 }
             }
             rangeBarRef = rangeBar
-            card.addView(rangeBar, LinearLayout.LayoutParams(-1, dp(48)).apply {
-                topMargin = dp(6)
-                bottomMargin = dp(14)
+            card.addView(rangeBar, LinearLayout.LayoutParams(-1, dp(58)).apply {
+                topMargin = dp(8)
+                bottomMargin = dp(16)
             })
 
-            // Loop preview: restart from startMs whenever playback passes endMs
+            // Extract 10 filmstrip frames asynchronously so the user can see the video timeline
+            scope.launch(Dispatchers.IO) {
+                val retriever = android.media.MediaMetadataRetriever()
+                val frames = mutableListOf<android.graphics.Bitmap>()
+                runCatching {
+                    retriever.setDataSource(this@ViewerActivity, pickedUri)
+                    val durMs = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 3000L
+                    val count = 10
+                    val thumbH = dp(52)
+                    for (i in 0 until count) {
+                        val tUs = ((durMs * i) / count.coerceAtLeast(1)) * 1000L
+                        val raw = retriever.getFrameAtTime(tUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        if (raw != null) {
+                            val ratio = raw.width.toFloat() / raw.height.toFloat().coerceAtLeast(1f)
+                            val thumbW = (thumbH * ratio).toInt().coerceIn(dp(28), dp(72))
+                            val scaled = android.graphics.Bitmap.createScaledBitmap(raw, thumbW, thumbH, true)
+                            if (scaled !== raw) raw.recycle()
+                            frames.add(scaled)
+                        }
+                    }
+                }
+                runCatching { retriever.release() }
+                if (frames.isNotEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        if (dialog.isShowing) rangeBar.setThumbnails(frames)
+                    }
+                }
+            }
+
+            // Loop preview & update moving playhead inside the 3s selection window
             previewTarget.postDelayed(object : Runnable {
                 override fun run() {
                     if (!dialog.isShowing) return
                     val mp = editorMp
                     if (mp != null && runCatching { mp.isPlaying }.getOrDefault(false)) {
                         val pos = runCatching { mp.currentPosition }.getOrDefault(startMs)
-                        if (pos < startMs || pos >= endMs) runCatching { mp.seekTo(startMs) }
+                        if (pos < startMs || pos >= endMs) {
+                            runCatching { mp.seekTo(startMs) }
+                            rangeBar.setPlayheadMs(startMs)
+                        } else {
+                            rangeBar.setPlayheadMs(pos)
+                        }
                     }
-                    previewTarget.postDelayed(this, 120L)
+                    previewTarget.postDelayed(this, 80L)
                 }
-            }, 120L)
+            }, 80L)
         }
 
         // Action row: Cancel (discard confirmation) & Done (save confirmation)
@@ -2302,18 +2337,45 @@ private class RangeTrimBar(context: android.content.Context) : android.view.View
     private var totalMs: Int = 3000
     private var startFrac: Float = 0f
     private var endFrac: Float = 1f
+    private var playheadFrac: Float = 0f
+    private var thumbnails: List<android.graphics.Bitmap> = emptyList()
+    private var dragOffsetFrac: Float = 0f
+    private var draggingWindow: Boolean = false
 
-    private val trackPaint = android.graphics.Paint().apply { color = android.graphics.Color.parseColor("#2C2C34") }
-    private val windowPaint = android.graphics.Paint().apply { color = android.graphics.Color.WHITE }
-    private val handlePaint = android.graphics.Paint().apply { color = android.graphics.Color.WHITE }
-    private val handleBarPaint = android.graphics.Paint().apply {
-        color = android.graphics.Color.parseColor("#09090B")
-        strokeWidth = 2f
+    private val bgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#1D1D24")
     }
+    private val dimPaint = android.graphics.Paint().apply {
+        color = android.graphics.Color.parseColor("#A8000000")
+    }
+    private val borderPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = 3f * resources.displayMetrics.density
+    }
+    private val handlePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+    }
+    private val handleBarPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#111114")
+        strokeWidth = 2f * resources.displayMetrics.density
+        strokeCap = android.graphics.Paint.Cap.ROUND
+    }
+    private val playheadPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        strokeWidth = 2f * resources.displayMetrics.density
+        strokeCap = android.graphics.Paint.Cap.ROUND
+    }
+    private val imgPaint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+    private val clipPath = android.graphics.Path()
+    private val clipRect = android.graphics.RectF()
+    private val srcRect = android.graphics.Rect()
+    private val dstRect = android.graphics.RectF()
 
     private val density = resources.displayMetrics.density
-    private val handleW = 14f * density
-    private val trackH = 4f * density
+    private val handleW = 10f * density
+    private val cornerR = 10f * density
+    private val minWindowPx = 36f * density
 
     fun setTotalDuration(ms: Int) {
         totalMs = ms.coerceAtLeast(1)
@@ -2321,9 +2383,20 @@ private class RangeTrimBar(context: android.content.Context) : android.view.View
         invalidate()
     }
 
+    fun setThumbnails(frames: List<android.graphics.Bitmap>) {
+        thumbnails = frames
+        invalidate()
+    }
+
+    fun setPlayheadMs(ms: Int) {
+        playheadFrac = (ms.toFloat() / totalMs.coerceAtLeast(1)).coerceIn(startFrac, endFrac)
+        invalidate()
+    }
+
     fun setProgressFraction(start: Float, end: Float) {
         startFrac = start.coerceIn(0f, 1f)
         endFrac = end.coerceIn(0f, 1f)
+        playheadFrac = playheadFrac.coerceIn(startFrac, endFrac)
         invalidate()
     }
 
@@ -2331,50 +2404,123 @@ private class RangeTrimBar(context: android.content.Context) : android.view.View
         if (totalMs <= rangeDurationMs) {
             startFrac = 0f
             endFrac = 1f
+            playheadFrac = playheadFrac.coerceIn(0f, 1f)
             return
         }
         val rangeFrac = rangeDurationMs.toFloat() / totalMs
         startFrac = startFrac.coerceIn(0f, 1f - rangeFrac)
         endFrac = startFrac + rangeFrac
+        playheadFrac = playheadFrac.coerceIn(startFrac, endFrac)
     }
 
     override fun onDraw(canvas: android.graphics.Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
-        val cy = h * 0.5f
-        val left = handleW / 2f
-        val right = w - handleW / 2f
-        val trackW = right - left
-        val sx = left + startFrac * trackW
-        val ex = left + endFrac * trackW
-        canvas.drawRoundRect(left, cy - trackH / 2f, right, cy + trackH / 2f, trackH / 2f, trackH / 2f, trackPaint)
-        canvas.drawRoundRect(sx, cy - trackH, ex, cy + trackH, trackH, trackH, windowPaint)
-        // Start handle
-        canvas.drawRoundRect(sx - handleW / 2f, cy - 13f * density, sx + handleW / 2f, cy + 13f * density, 4f * density, 4f * density, handlePaint)
-        canvas.drawLine(sx, cy - 7f * density, sx, cy + 7f * density, handleBarPaint)
-        // End handle
-        canvas.drawRoundRect(ex - handleW / 2f, cy - 13f * density, ex + handleW / 2f, cy + 13f * density, 4f * density, 4f * density, handlePaint)
-        canvas.drawLine(ex, cy - 7f * density, ex, cy + 7f * density, handleBarPaint)
+        val padV = 4f * density
+        val left = handleW
+        val right = w - handleW
+        val top = padV
+        val bottom = h - padV
+        val trackW = (right - left).coerceAtLeast(1f)
+
+        // 1. Rounded filmstrip background & video frame thumbnails
+        clipRect.set(left, top, right, bottom)
+        clipPath.reset()
+        clipPath.addRoundRect(clipRect, cornerR, cornerR, android.graphics.Path.Direction.CW)
+        canvas.save()
+        canvas.clipPath(clipPath)
+        canvas.drawRect(clipRect, bgPaint)
+        if (thumbnails.isNotEmpty()) {
+            val tileW = trackW / thumbnails.size.toFloat()
+            val tileH = bottom - top
+            thumbnails.forEachIndexed { idx, bmp ->
+                val dx = left + idx * tileW
+                dstRect.set(dx, top, dx + tileW + 1f, bottom)
+                val bmpRatio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
+                val dstRatio = tileW / tileH.coerceAtLeast(1f)
+                if (bmpRatio > dstRatio) {
+                    val cropW = (bmp.height * dstRatio).toInt()
+                    val sx0 = ((bmp.width - cropW) / 2).coerceAtLeast(0)
+                    srcRect.set(sx0, 0, sx0 + cropW, bmp.height)
+                } else {
+                    val cropH = (bmp.width / dstRatio).toInt()
+                    val sy0 = ((bmp.height - cropH) / 2).coerceAtLeast(0)
+                    srcRect.set(0, sy0, bmp.width, sy0 + cropH)
+                }
+                canvas.drawBitmap(bmp, srcRect, dstRect, imgPaint)
+            }
+        }
+
+        // 2. Compute selection window (enforce minimum visual width so it's easy to grab)
+        var sx = left + startFrac * trackW
+        var ex = left + endFrac * trackW
+        if (ex - sx < minWindowPx) {
+            val center = (sx + ex) / 2f
+            sx = (center - minWindowPx / 2f).coerceIn(left, right - minWindowPx)
+            ex = sx + minWindowPx
+        }
+
+        // 3. Dim inactive regions outside the 3s selection window
+        if (sx > left) canvas.drawRect(left, top, sx, bottom, dimPaint)
+        if (ex < right) canvas.drawRect(ex, top, right, bottom, dimPaint)
+
+        // 4. Moving playhead line inside the selected window
+        val px = (left + playheadFrac * trackW).coerceIn(sx + 2f * density, ex - 2f * density)
+        canvas.drawLine(px, top + 3f * density, px, bottom - 3f * density, playheadPaint)
+        canvas.restore()
+
+        // 5. Crisp white top/bottom selection border + vertical pill handles
+        canvas.drawRect(sx, top + 1.5f * density, ex, top + 4f * density, handlePaint)
+        canvas.drawRect(sx, bottom - 4f * density, ex, bottom - 1.5f * density, handlePaint)
+        canvas.drawRoundRect(sx - handleW, top, sx + 2f * density, bottom, 6f * density, 6f * density, handlePaint)
+        canvas.drawLine(sx - handleW * 0.45f, (top + bottom) / 2f - 8f * density, sx - handleW * 0.45f, (top + bottom) / 2f + 8f * density, handleBarPaint)
+        canvas.drawRoundRect(ex - 2f * density, top, ex + handleW, bottom, 6f * density, 6f * density, handlePaint)
+        canvas.drawLine(ex + handleW * 0.45f, (top + bottom) / 2f - 8f * density, ex + handleW * 0.45f, (top + bottom) / 2f + 8f * density, handleBarPaint)
     }
 
     override fun onTouchEvent(ev: android.view.MotionEvent): Boolean {
+        val left = handleW
+        val trackW = (width.toFloat() - handleW * 2f).coerceAtLeast(1f)
         when (ev.actionMasked) {
-            android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE -> {
+            android.view.MotionEvent.ACTION_DOWN -> {
                 parent.requestDisallowInterceptTouchEvent(true)
-                val w = width.toFloat()
-                val left = handleW / 2f
-                val trackW = (w - handleW).coerceAtLeast(1f)
+                val rawFrac = ((ev.x - left) / trackW).coerceIn(0f, 1f)
+                if (rawFrac in startFrac..endFrac) {
+                    draggingWindow = true
+                    dragOffsetFrac = rawFrac - startFrac
+                } else {
+                    draggingWindow = false
+                    dragOffsetFrac = (endFrac - startFrac) / 2f
+                    if (totalMs > rangeDurationMs) {
+                        val rangeFrac = rangeDurationMs.toFloat() / totalMs
+                        startFrac = (rawFrac - dragOffsetFrac).coerceIn(0f, 1f - rangeFrac)
+                        endFrac = startFrac + rangeFrac
+                        playheadFrac = startFrac
+                        onRangeChanged?.invoke((startFrac * totalMs).toInt(), (endFrac * totalMs).toInt().coerceAtMost(totalMs))
+                        invalidate()
+                    }
+                }
+                return true
+            }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                parent.requestDisallowInterceptTouchEvent(true)
                 val rawFrac = ((ev.x - left) / trackW).coerceIn(0f, 1f)
                 if (totalMs > rangeDurationMs) {
-                    startFrac = rawFrac.coerceIn(0f, 1f - rangeDurationMs.toFloat() / totalMs)
-                    endFrac = startFrac + rangeDurationMs.toFloat() / totalMs
+                    val rangeFrac = rangeDurationMs.toFloat() / totalMs
+                    startFrac = (rawFrac - dragOffsetFrac).coerceIn(0f, 1f - rangeFrac)
+                    endFrac = startFrac + rangeFrac
+                    playheadFrac = startFrac
                     onRangeChanged?.invoke((startFrac * totalMs).toInt(), (endFrac * totalMs).toInt().coerceAtMost(totalMs))
                 }
                 invalidate()
                 return true
             }
-            android.view.MotionEvent.ACTION_UP -> { parent.requestDisallowInterceptTouchEvent(false); return true }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                draggingWindow = false
+                parent.requestDisallowInterceptTouchEvent(false)
+                return true
+            }
         }
         return super.onTouchEvent(ev)
     }
