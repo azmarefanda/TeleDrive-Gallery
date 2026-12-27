@@ -1382,7 +1382,9 @@ fun DriveChatDialog(
             runCatching { telegramClient.openChat(sharedChatId) }
             telegramClient.messageChanges(sharedChatId).collect {
                 val firstPage = DriveChatStorage.syncPullPage(telegramClient, sharedChatId, target, fromMessageId = 0L, batchSize = 50)
-                messages = DriveChatStorage.mergeWithPending(firstPage.messages, messages)
+                if (firstPage.messages.isNotEmpty() || messages.isEmpty()) {
+                    messages = DriveChatStorage.mergeWithPending(firstPage.messages, messages)
+                }
                 oldestMessageId = firstPage.oldestMessageId
                 hasMoreMessages = firstPage.hasMore
                 DriveChatStorage.markRead(context, roomKey)
@@ -1440,7 +1442,9 @@ fun DriveChatDialog(
             val merged = DriveChatStorage.mergeWithPending(pulled, messages)
             if (merged != messages) {
                 val newlyArrived = merged.filter { it.id !in prevIds }
-                messages = merged
+                if (merged.isNotEmpty() || messages.isEmpty()) {
+                    messages = merged
+                }
                 val incomingFromOthers = newlyArrived.filter { it.senderId != currentUserId }
                 if (incomingFromOthers.isNotEmpty()) {
                     if (isAtBottom) {
@@ -1525,7 +1529,9 @@ fun DriveChatDialog(
             fromMessageId = 0L,
             batchSize = 50
         )
-        messages = firstLoadedPage.messages
+        if (firstLoadedPage.messages.isNotEmpty() || messages.isEmpty()) {
+            messages = DriveChatStorage.mergeWithPending(firstLoadedPage.messages, messages)
+        }
         if (firstLoadedPage.messages.isNotEmpty()) {
             DriveChatStorage.saveLocal(context, roomKey, firstLoadedPage.messages)
         }
@@ -1801,7 +1807,9 @@ fun DriveChatDialog(
                         scope.launch {
                             isSyncing = true
                             val pulledMessages = DriveChatStorage.syncPull(context, telegramClient, sharedChatId, target)
-                            messages = pulledMessages
+                            if (pulledMessages.isNotEmpty()) {
+                                messages = DriveChatStorage.mergeWithPending(pulledMessages, messages)
+                            }
                             val senderIds = (pulledMessages.map { it.senderId } + currentUserId).filter { it != 0L }.distinct()
                             senderIds.forEach { uid ->
                                 runCatching {
