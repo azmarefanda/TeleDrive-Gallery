@@ -430,23 +430,31 @@ class ViewerActivity : Activity() {
                     val f = java.io.File(p)
                     if (f.isFile && f.length() > 0L) Uri.fromFile(f) else null
                 }
-                val url = if (file != null) {
+                val fallbackUri = localFileUri ?: local
+                val canReadFallback = fallbackUri != null && runCatching {
+                    contentResolver.openAssetFileDescriptor(fallbackUri, "r")?.use { it.length != 0L } ?: false
+                }.getOrDefault(false)
+                val url = if (!canReadFallback && file != null) {
                     runCatching {
-                        if (localFileUri == null && !isOnline()) throw IOException("No internet connection")
+                        if (!isOnline()) throw IOException("No internet connection")
                         server.serve(
                             file.name, file.mimeType,
                             sources.sourceFor(file) ?: error("File is not synced yet. Open TeleDrive once.")
                         )
                     }.getOrElse { streamErr ->
-                        if (localFileUri != null || local != null) null else throw streamErr
+                        if (fallbackUri != null) null else throw streamErr
                     }
                 } else null
-                val fallbackUri = localFileUri ?: local
                 heading.text = info().let { (_, _, time) -> if (time > 0) DateFormat.format("MMMM d, yyyy\nHH:mm", time) else "" }
                 if (video) {
-                    showVideo(url?.let(Uri::parse) ?: fallbackUri ?: error("File unavailable"))
+                    val primaryUri = if (canReadFallback) fallbackUri!! else (url?.let(Uri::parse) ?: fallbackUri ?: error("File unavailable"))
+                    val secondaryUri = if (primaryUri != fallbackUri) fallbackUri else null
+                    showVideo(primaryUri, secondaryUri)
                 } else {
-                    if (url != null) {
+                    if (canReadFallback && fallbackUri != null) {
+                        local = fallbackUri
+                        showImage(null)
+                    } else if (url != null) {
                         showImage(url)
                     } else if (fallbackUri != null) {
                         local = fallbackUri
@@ -480,7 +488,7 @@ class ViewerActivity : Activity() {
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
-    private fun showVideo(uri: Uri) {
+    private fun showVideo(uri: Uri, fallbackUri: Uri? = null) {
         val view = VideoView(this)
         stage.removeAllViews()
         val m = (intent.type ?: local?.let(contentResolver::getType)).orEmpty().lowercase()
@@ -488,7 +496,7 @@ class ViewerActivity : Activity() {
         val isAudio = m.startsWith("audio/") ||
             listOf(".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac", ".opus", ".wma").any { n.endsWith(it) }
         if (isAudio) {
-            setupCenteredAudioUi(view, uri)
+            setupCenteredAudioUi(view, uri, fallbackUri)
             return
         }
         stage.addView(view, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
@@ -504,7 +512,15 @@ class ViewerActivity : Activity() {
             playBtn.setImageResource(R.drawable.ic_g_pause)
         }
         view.setOnCompletionListener { playBtn.setImageResource(R.drawable.ic_g_play) }
+        var triedFallback = false
         view.setOnErrorListener { _, what, extra ->
+            if (!triedFallback && fallbackUri != null && fallbackUri != uri) {
+                triedFallback = true
+                runCatching {
+                    view.setVideoURI(fallbackUri)
+                    return@setOnErrorListener true
+                }
+            }
             toast(if (!isOnline() && cloud != null) "No internet connection" else "This video can't be played here ($what/$extra)")
             true
         }
@@ -537,7 +553,7 @@ class ViewerActivity : Activity() {
     }
 
 
-    private fun setupCenteredAudioUi(videoView: VideoView, uri: Uri) {
+    private fun setupCenteredAudioUi(videoView: VideoView, uri: Uri, fallbackUri: Uri? = null) {
         isAudioOnly = true
         controls.visibility = View.GONE
         controls.alpha = 0f
@@ -928,7 +944,15 @@ class ViewerActivity : Activity() {
                 }
             }
         }
+        var triedAudioFallback = false
         videoView.setOnErrorListener { _, what, extra ->
+            if (!triedAudioFallback && fallbackUri != null && fallbackUri != uri) {
+                triedAudioFallback = true
+                runCatching {
+                    videoView.setVideoURI(fallbackUri)
+                    return@setOnErrorListener true
+                }
+            }
             toast(if (!isOnline() && cloud != null) "No internet connection" else "Audio can't be played ($what/$extra)")
             true
         }
