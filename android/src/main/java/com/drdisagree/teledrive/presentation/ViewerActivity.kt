@@ -1381,7 +1381,7 @@ class ViewerActivity : Activity() {
             android.app.AlertDialog.Builder(this)
                 .setTitle("Save cover?")
                 .setMessage("Apply this 1:1 cover to this audio?")
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton(AppI18n.tr("cancel"), null)
                 .setPositiveButton("Save") { _, _ ->
                     runCatching { editorMp?.stop() }
                     runCatching { editorMp?.release() }
@@ -1862,7 +1862,7 @@ class ViewerActivity : Activity() {
             }
         }
         sheet.addView(TextView(this).apply {
-            text = "Edit document"
+            text = AppI18n.tr("edit_document")
             setTextColor(Color.WHITE)
             textSize = 18f
             gravity = Gravity.CENTER
@@ -1908,7 +1908,7 @@ class ViewerActivity : Activity() {
         }
         listOf("Original", "B&W", "Enhanced").forEach { mode ->
             val tv = TextView(this).apply {
-                text = mode
+                text = when (mode) { "Original" -> AppI18n.tr("filter_original"); "B&W" -> AppI18n.tr("filter_bw"); "Enhanced" -> AppI18n.tr("filter_enhanced"); else -> mode }
                 textSize = 14f
                 gravity = Gravity.CENTER
                 setPadding(dp(18), dp(10), dp(18), dp(10))
@@ -1941,8 +1941,8 @@ class ViewerActivity : Activity() {
                 setOnClickListener { haptic(this); onClick() }
             }
         }
-        toolsRow.addView(toolCard("Effects", true) {}, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
-        toolsRow.addView(toolCard("Crop", false) {
+        toolsRow.addView(toolCard(AppI18n.tr("effects"), true) {}, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+        toolsRow.addView(toolCard(AppI18n.tr("crop"), false) {
             dialog.dismiss()
             if (local != null) {
                 startActivity(Intent(this, EditActivity::class.java).setData(local))
@@ -1992,13 +1992,13 @@ class ViewerActivity : Activity() {
         val drawable = imgView.drawable as? BitmapDrawable ?: return toast("Image not ready yet")
         val input = EditText(this).apply {
             hint = "e.g. For ID verification only"
-            setText("For verification only")
+            setText(AppI18n.tr("for_verification_only"))
         }
         AlertDialog.Builder(this)
-            .setTitle("Protective watermark")
+            .setTitle(AppI18n.tr("watermark"))
             .setView(input)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Save copy") { _, _ ->
+            .setNegativeButton(AppI18n.tr("cancel"), null)
+            .setPositiveButton(AppI18n.tr("save_copy")) { _, _ ->
                 val text = input.text.toString().trim()
                 if (text.isEmpty()) return@setPositiveButton
                 scope.launch {
@@ -2296,9 +2296,9 @@ class ViewerActivity : Activity() {
 
     private fun askAlbum() {
         val input = EditText(this)
-        AlertDialog.Builder(this).setTitle("Copy to album").setView(input)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Copy") { _, _ ->
+        AlertDialog.Builder(this).setTitle(AppI18n.tr("copy_to_album")).setView(input)
+            .setNegativeButton(AppI18n.tr("cancel"), null)
+            .setPositiveButton(AppI18n.tr("copy")) { _, _ ->
                 val album = input.text.toString().trim().replace('/', '_')
                 if (album.isNotEmpty()) copyTo(album)
             }.show()

@@ -1817,7 +1817,7 @@ fun DriveScreen(
                         containerColor = DarkDialog
                     ) {
                         DropdownMenuItem(
-                            text = { Text("New Folder") },
+                            text = { Text(AppI18n.tr("new_folder")) },
                             leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
                             colors = darkMenuItemColors(),
                             onClick = {
@@ -1827,7 +1827,7 @@ fun DriveScreen(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Upload File") },
+                            text = { Text(AppI18n.tr("upload_file")) },
                             leadingIcon = { Icon(Icons.Rounded.UploadFile, contentDescription = null) },
                             colors = darkMenuItemColors(),
                             onClick = {
@@ -2399,7 +2399,7 @@ fun DriveScreen(
             titleContentColor = DarkTextPrimary,
             textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(26.dp),
-            title = { Text("New Folder", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text(AppI18n.tr("new_folder"), color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     OutlinedTextField(
@@ -3279,15 +3279,15 @@ fun DriveScreen(
             titleContentColor = DarkTextPrimary,
             textContentColor = DarkTextSecondary,
             shape = RoundedCornerShape(26.dp),
-            title = { Text("Storage & Info", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text(AppI18n.tr("storage_and_info"), color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Files: ${activeFiles.size} ($syncedCount synced to cloud)", color = DarkTextPrimary, fontSize = 14.sp)
-                    Text("Folders: ${activeFolders.size} ($sharedCount shared)", color = DarkTextPrimary, fontSize = 14.sp)
-                    Text("Total size: ${android.text.format.Formatter.formatFileSize(context, totalBytes)}", color = DarkTextPrimary, fontSize = 14.sp)
+                    Text(String.format(java.util.Locale.getDefault(), AppI18n.tr("files_stat"), activeFiles.size, syncedCount), color = DarkTextPrimary, fontSize = 14.sp)
+                    Text(String.format(java.util.Locale.getDefault(), AppI18n.tr("folders_stat"), activeFolders.size, sharedCount), color = DarkTextPrimary, fontSize = 14.sp)
+                    Text(String.format(java.util.Locale.getDefault(), AppI18n.tr("total_size_stat"), android.text.format.Formatter.formatFileSize(context, totalBytes)), color = DarkTextPrimary, fontSize = 14.sp)
                     val sharedCh = store.sharedChannelId()
                     Text(
-                        "Shared Channel: ${if (sharedCh != 0L) "Connected" else "Not created yet"}",
+                        String.format(java.util.Locale.getDefault(), AppI18n.tr("shared_channel_stat"), if (sharedCh != 0L) AppI18n.tr("connected") else AppI18n.tr("not_created_yet")),
                         color = DarkTextSecondary,
                         fontSize = 13.sp
                     )
@@ -3298,7 +3298,7 @@ fun DriveScreen(
                     onClick = { showStorageInfoDialog = false },
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
-                ) { Text("OK") }
+                ) { Text(AppI18n.tr("ok")) }
             }
         )
     }

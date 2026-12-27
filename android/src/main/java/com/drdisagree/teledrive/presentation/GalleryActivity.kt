@@ -1329,16 +1329,16 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                     Modifier.fillMaxWidth().padding(vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    MiuiBottomAction(Icons.Rounded.Share, "Send") {
+                    MiuiBottomAction(Icons.Rounded.Share, AppI18n.tr("send")) {
                         picks.values.firstOrNull()?.let { share(context, it.uri, it.video) }
                     }
-                    MiuiBottomAction(Icons.Rounded.AutoAwesome, "Creativity") {
+                    MiuiBottomAction(Icons.Rounded.AutoAwesome, AppI18n.tr("creativity")) {
                         activeCreativity = "Collage"
                     }
-                    MiuiBottomAction(Icons.Rounded.AddCircleOutline, "Add to album") {
+                    MiuiBottomAction(Icons.Rounded.AddCircleOutline, AppI18n.tr("add_to_album")) {
                         showAddToAlbumDialog = true
                     }
-                    MiuiBottomAction(Icons.Rounded.DeleteOutline, "Delete") {
+                    MiuiBottomAction(Icons.Rounded.DeleteOutline, AppI18n.tr("delete")) {
                         val toDelete = picks.values.toList()
                         if (toDelete.isNotEmpty()) {
                             pendingDeletePicks = toDelete
@@ -1722,7 +1722,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                         }
                         albumRenameTarget = null
                     }
-                ) { Text("Save", color = MiuiBlue, fontWeight = FontWeight.SemiBold) }
+                ) { Text(AppI18n.tr("save"), color = MiuiBlue, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(shape = RoundedCornerShape(14.dp), onClick = { albumRenameTarget = null }) {
@@ -1878,7 +1878,7 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                         Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = fg)
                     }
                     Text(
-                        "${picks.size} items selected",
+                        String.format(java.util.Locale.getDefault(), AppI18n.tr("items_selected"), picks.size),
                         color = fg,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Medium
@@ -2544,7 +2544,7 @@ private fun Albums(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Clear picker temp cache (auto >24h)", color = fg, fontSize = 12.sp)
+                    Text(AppI18n.tr("clear_picker_temp"), color = fg, fontSize = 12.sp)
                     Text(tempMb, color = Color(0xFF9A9AA3), fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
             }
@@ -2710,13 +2710,13 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
             Column(Modifier.weight(1f)) {
                 Text(AppI18n.tr("albums_main_tab"), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    if (albumsPreviewCount <= 0) "Show all albums" else "Show $albumsPreviewCount albums (default: 3)",
+                    if (albumsPreviewCount <= 0) AppI18n.tr("show_all_albums") else String.format(java.util.Locale.getDefault(), AppI18n.tr("show_n_albums"), albumsPreviewCount),
                     color = Color.Gray,
                     fontSize = 12.sp
                 )
             }
             Text(
-                if (albumsPreviewCount <= 0) "All" else "$albumsPreviewCount",
+                if (albumsPreviewCount <= 0) AppI18n.tr("filter_all") else "$albumsPreviewCount",
                 color = MiuiBlue,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -2840,11 +2840,11 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
             onDismissRequest = { showAlbumsCountDialog = false },
             shape = RoundedCornerShape(28.dp),
             containerColor = Color(0xFF1C1C1C),
-            title = { Text("Albums on main tab", color = Color.White, fontWeight = FontWeight.Medium) },
+            title = { Text(AppI18n.tr("albums_on_main_tab"), color = Color.White, fontWeight = FontWeight.Medium) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text(
-                        "Choose how many albums appear on the main tab before tapping >.",
+                        AppI18n.tr("albums_on_main_tab_desc"),
                         color = Color.Gray,
                         fontSize = 13.sp
                     )
@@ -2859,7 +2859,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
                             Icon(Icons.Rounded.Remove, contentDescription = "Decrease", tint = Color.White)
                         }
                         Text(
-                            if (tempCount <= 0) "All" else "$tempCount",
+                            if (tempCount <= 0) AppI18n.tr("filter_all") else "$tempCount",
                             color = Color.White,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.SemiBold
@@ -2874,7 +2874,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(3 to "3", 6 to "6", 9 to "9", 12 to "12", 0 to "All").forEach { (valCount, label) ->
+                        listOf(3 to "3", 6 to "6", 9 to "9", 12 to "12", 0 to AppI18n.tr("filter_all")).forEach { (valCount, label) ->
                             val selected = tempCount == valCount
                             Box(
                                 Modifier.weight(1f)
@@ -2903,7 +2903,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
                         showAlbumsCountDialog = false
                     }
                 ) {
-                    Text("Save", color = MiuiBlue, fontWeight = FontWeight.SemiBold)
+                    Text(AppI18n.tr("save"), color = MiuiBlue, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -2989,7 +2989,7 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
             modifier = Modifier.padding(start = 8.dp, bottom = 6.dp)
         )
         Text(
-            "Items are automatically removed permanently after 30 days.",
+            AppI18n.tr("auto_removed_30"),
             color = Color.Gray,
             fontSize = 13.sp,
             modifier = Modifier.padding(start = 8.dp, bottom = 16.dp)
@@ -3213,7 +3213,7 @@ private fun MiuiCreativityScreen(mode: String, cloudFiles: List<DriveFile>, onBa
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "+ Add",
+                    AppI18n.tr("add_plus"),
                     color = Color.White,
                     fontSize = 14.sp,
                     modifier = Modifier
@@ -3266,7 +3266,7 @@ private fun MiuiCreativityScreen(mode: String, cloudFiles: List<DriveFile>, onBa
                         when (mode) {
                             "Video editor" -> "Video Editor Ready"
                             "Clip" -> "Slideshow Clip ($clipDuration)"
-                            else -> "Collage Layout: $selectedLayout"
+                            else -> "${AppI18n.tr("collage_layout_prefix")} " + when (selectedLayout) { "2 Side-by-Side" -> AppI18n.tr("layout_side_by_side"); "2x2 Grid" -> AppI18n.tr("layout_2x2"); "1 Large + 2 Small" -> AppI18n.tr("layout_1l_2s"); else -> selectedLayout }
                         },
                         color = Color.White,
                         fontSize = 16.sp,
@@ -3280,7 +3280,7 @@ private fun MiuiCreativityScreen(mode: String, cloudFiles: List<DriveFile>, onBa
                             .clickable { showPicker = true }
                             .padding(horizontal = 20.dp, vertical = 10.dp)
                     ) {
-                        Text("+ Add photos / videos", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(AppI18n.tr("add_photos_videos"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             } else {

@@ -62,20 +62,20 @@ fun cleanShared(context: Context, maxAge: Long = 24 * 60 * 60 * 1000L) {
 fun CleanButton() {
     val context = LocalContext.current
     var ask by remember { mutableStateOf(false) }
-    Text("Delete temporary share files", color = Color(0xFF1E88E5),
+    Text(AppI18n.tr("delete_temp_share"), color = Color(0xFF1E88E5),
         modifier = Modifier.clickable { ask = true }.padding(8.dp))
     if (ask) AlertDialog(
         onDismissRequest = { ask = false },
-        title = { Text("Delete temporary files?") },
-        text = { Text("Copies prepared for sharing will be removed. Your photos are not affected.") },
+        title = { Text(AppI18n.tr("delete_temp_q")) },
+        text = { Text(AppI18n.tr("delete_temp_desc")) },
         confirmButton = {
             TextButton(onClick = {
                 cleanShared(context, 0)
                 ask = false
-                Toast.makeText(context, "Temporary files deleted", Toast.LENGTH_SHORT).show()
-            }) { Text("Delete") }
+                Toast.makeText(context, AppI18n.tr("temp_deleted"), Toast.LENGTH_SHORT).show()
+            }) { Text(AppI18n.tr("delete")) }
         },
-        dismissButton = { TextButton(onClick = { ask = false }) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = { ask = false }) { Text(AppI18n.tr("cancel")) } }
     )
 }
 
@@ -137,7 +137,7 @@ fun ShareBar(modifier: Modifier) {
                 send.clipData = ClipData.newRawUri(null, uris[0]).apply {
                     uris.drop(1).forEach { addItem(ClipData.Item(it)) }
                 }
-                context.startActivity(Intent.createChooser(send, "Share"))
+                context.startActivity(Intent.createChooser(send, AppI18n.tr("share")))
                 picks.clear()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -155,7 +155,7 @@ fun ShareBar(modifier: Modifier) {
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        TextButton(onClick = { picks.clear() }) { Text("Cancel", color = Color.White) }
+        TextButton(onClick = { picks.clear() }) { Text(AppI18n.tr("cancel"), color = Color.White) }
         Button(
             onClick = { if (pickerMode) onPick(picks.values.toList()) else start() },
             enabled = job == null, shape = RoundedCornerShape(24.dp)
@@ -165,13 +165,13 @@ fun ShareBar(modifier: Modifier) {
     }
     if (job != null) AlertDialog(
         onDismissRequest = {},
-        title = { Text(label.ifEmpty { "Preparing" }) },
+        title = { Text(label.ifEmpty { AppI18n.tr("preparing") }) },
         text = { LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth()) },
         confirmButton = {
             TextButton(onClick = {
                 job?.cancel()
                 job = null
-            }) { Text("Cancel") }
+            }) { Text(AppI18n.tr("cancel")) }
         }
     )
 }
