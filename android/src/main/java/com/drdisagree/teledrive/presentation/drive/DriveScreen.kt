@@ -2405,7 +2405,7 @@ fun DriveScreen(
                     OutlinedTextField(
                         value = folderName,
                         onValueChange = { folderName = it },
-                        label = { Text("Folder name") },
+                        label = { Text(AppI18n.tr("folder_name_label")) },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         colors = darkTextFieldColors(),
@@ -2424,16 +2424,16 @@ fun DriveScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Shared folder",
+                                text = AppI18n.tr("shared_folder_label"),
                                 color = DarkTextPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
                                 text = when {
-                                    parentIsShared -> "Inherits Shared (channel s)"
-                                    isSharedFolder -> "Synced to Shared channel (s)"
-                                    else -> "Private • personal channel (p)"
+                                    parentIsShared -> AppI18n.tr("inherits_shared_sub")
+                                    isSharedFolder -> AppI18n.tr("synced_shared_sub")
+                                    else -> AppI18n.tr("private_personal_sub")
                                 },
                                 color = DarkTextSecondary,
                                 fontSize = 11.sp
@@ -2550,7 +2550,7 @@ fun DriveScreen(
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
                 ) {
-                    Text("Create")
+                    Text(AppI18n.tr("create_btn"))
                 }
             },
             dismissButton = {

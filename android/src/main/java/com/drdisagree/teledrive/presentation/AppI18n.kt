@@ -345,7 +345,13 @@ object AppI18n {
             "adjust_cover" to "Adjust Cover",
             "folder_cover_updated" to "Folder cover updated",
             "saving" to "Saving...",
-            "zoom_pinch_drag" to "Zoom %s • Pinch or drag"
+            "zoom_pinch_drag" to "Zoom %s • Pinch or drag",
+            "folder_name_label" to "Folder name",
+            "shared_folder_label" to "Shared folder",
+            "inherits_shared_sub" to "Inherits Shared (channel s)",
+            "synced_shared_sub" to "Synced to Shared channel (s)",
+            "private_personal_sub" to "Private • personal channel (p)",
+            "create_btn" to "Create"
         ),
         "id" to mapOf(
             "search_drive" to "Cari di Drive",
@@ -620,7 +626,13 @@ object AppI18n {
             "adjust_cover" to "Sesuaikan Sampul",
             "folder_cover_updated" to "Sampul folder diperbarui",
             "saving" to "Menyimpan...",
-            "zoom_pinch_drag" to "Zoom %s • Cubit atau geser"
+            "zoom_pinch_drag" to "Zoom %s • Cubit atau geser",
+            "folder_name_label" to "Nama folder",
+            "shared_folder_label" to "Folder bersama",
+            "inherits_shared_sub" to "Mewarisi Bersama (saluran s)",
+            "synced_shared_sub" to "Tersinkron ke saluran Bersama (s)",
+            "private_personal_sub" to "Pribadi • saluran pribadi (p)",
+            "create_btn" to "Buat"
         ),
         "ms" to mapOf(
             "search_drive" to "Cari dalam Drive",
@@ -895,7 +907,13 @@ object AppI18n {
             "adjust_cover" to "Laras Muka Depan",
             "folder_cover_updated" to "Muka depan folder dikemas kini",
             "saving" to "Menyimpan...",
-            "zoom_pinch_drag" to "Zum %s • Cubit atau seret"
+            "zoom_pinch_drag" to "Zum %s • Cubit atau seret",
+            "folder_name_label" to "Nama folder",
+            "shared_folder_label" to "Folder kongsi",
+            "inherits_shared_sub" to "Mewarisi Kongsi (saluran s)",
+            "synced_shared_sub" to "Disegerakkan ke saluran Kongsi (s)",
+            "private_personal_sub" to "Peribadi • saluran peribadi (p)",
+            "create_btn" to "Cipta"
         ),
         "es" to mapOf(
             "search_drive" to "Buscar en Drive",
@@ -1170,7 +1188,13 @@ object AppI18n {
             "adjust_cover" to "Ajustar portada",
             "folder_cover_updated" to "Portada de carpeta actualizada",
             "saving" to "Guardando...",
-            "zoom_pinch_drag" to "Zoom %s • Pellizca o arrastra"
+            "zoom_pinch_drag" to "Zoom %s • Pellizca o arrastra",
+            "folder_name_label" to "Nombre de carpeta",
+            "shared_folder_label" to "Carpeta compartida",
+            "inherits_shared_sub" to "Hereda Compartida (canal s)",
+            "synced_shared_sub" to "Sincronizada al canal compartido (s)",
+            "private_personal_sub" to "Privada • canal personal (p)",
+            "create_btn" to "Crear"
         ),
         "pt" to mapOf(
             "search_drive" to "Pesquisar no Drive",
@@ -1445,7 +1469,13 @@ object AppI18n {
             "adjust_cover" to "Ajustar capa",
             "folder_cover_updated" to "Capa da pasta atualizada",
             "saving" to "Salvando...",
-            "zoom_pinch_drag" to "Zoom %s • belisque ou arraste"
+            "zoom_pinch_drag" to "Zoom %s • belisque ou arraste",
+            "folder_name_label" to "Nome da pasta",
+            "shared_folder_label" to "Pasta compartilhada",
+            "inherits_shared_sub" to "Herda Compartilhada (canal s)",
+            "synced_shared_sub" to "Sincronizada no canal compartilhado (s)",
+            "private_personal_sub" to "Privada • canal pessoal (p)",
+            "create_btn" to "Criar"
         ),
         "fr" to mapOf(
             "search_drive" to "Rechercher dans Drive",
@@ -1720,7 +1750,13 @@ object AppI18n {
             "adjust_cover" to "Ajuster la couverture",
             "folder_cover_updated" to "Couverture du dossier mise à jour",
             "saving" to "Enregistrement...",
-            "zoom_pinch_drag" to "Zoom %s • Pincez ou glissez"
+            "zoom_pinch_drag" to "Zoom %s • Pincez ou glissez",
+            "folder_name_label" to "Nom du dossier",
+            "shared_folder_label" to "Dossier partagé",
+            "inherits_shared_sub" to "Hérite de Partagé (canal s)",
+            "synced_shared_sub" to "Synchronisé au canal partagé (s)",
+            "private_personal_sub" to "Privé • canal personnel (p)",
+            "create_btn" to "Créer"
         ),
         "de" to mapOf(
             "search_drive" to "In Drive suchen",
@@ -1995,7 +2031,13 @@ object AppI18n {
             "adjust_cover" to "Cover anpassen",
             "folder_cover_updated" to "Ordnercover aktualisiert",
             "saving" to "Speichern...",
-            "zoom_pinch_drag" to "Zoom %s • Zoomen oder ziehen"
+            "zoom_pinch_drag" to "Zoom %s • Zoomen oder ziehen",
+            "folder_name_label" to "Ordnername",
+            "shared_folder_label" to "Geteilter Ordner",
+            "inherits_shared_sub" to "Erbt Geteilt (Kanal s)",
+            "synced_shared_sub" to "Mit geteiltem Kanal synchronisiert (s)",
+            "private_personal_sub" to "Privat • persönlicher Kanal (p)",
+            "create_btn" to "Erstellen"
         ),
         "ru" to mapOf(
             "search_drive" to "Поиск в Drive",
@@ -2270,7 +2312,13 @@ object AppI18n {
             "adjust_cover" to "Настроить обложку",
             "folder_cover_updated" to "Обложка папки обновлена",
             "saving" to "Сохранение...",
-            "zoom_pinch_drag" to "Масштаб %s • Щипок или сдвиг"
+            "zoom_pinch_drag" to "Масштаб %s • Щипок или сдвиг",
+            "folder_name_label" to "Имя папки",
+            "shared_folder_label" to "Общая папка",
+            "inherits_shared_sub" to "Наследует Общую (канал s)",
+            "synced_shared_sub" to "Синхронизировано с общим каналом (s)",
+            "private_personal_sub" to "Личная • личный канал (p)",
+            "create_btn" to "Создать"
         ),
         "ar" to mapOf(
             "search_drive" to "البحث في Drive",
@@ -2545,7 +2593,13 @@ object AppI18n {
             "adjust_cover" to "ضبط الغلاف",
             "folder_cover_updated" to "تم تحديث غلاف المجلد",
             "saving" to "جارٍ الحفظ...",
-            "zoom_pinch_drag" to "تكبير %s • قرص أو سحب"
+            "zoom_pinch_drag" to "تكبير %s • قرص أو سحب",
+            "folder_name_label" to "اسم المجلد",
+            "shared_folder_label" to "مجلد مشترك",
+            "inherits_shared_sub" to "يرث المشترك (قناة s)",
+            "synced_shared_sub" to "تمت المزامنة مع القناة المشتركة (s)",
+            "private_personal_sub" to "خاص • قناة شخصية (p)",
+            "create_btn" to "إنشاء"
         ),
         "hi" to mapOf(
             "search_drive" to "Drive में खोजें",
@@ -2820,7 +2874,13 @@ object AppI18n {
             "adjust_cover" to "कवर समायोजित करें",
             "folder_cover_updated" to "फ़ोल्डर कवर अपडेट हुआ",
             "saving" to "सहेजा जा रहा है...",
-            "zoom_pinch_drag" to "ज़ूम %s • पिंच या ड्रैग करें"
+            "zoom_pinch_drag" to "ज़ूम %s • पिंच या ड्रैग करें",
+            "folder_name_label" to "फ़ोल्डर का नाम",
+            "shared_folder_label" to "शेयर फ़ोल्डर",
+            "inherits_shared_sub" to "शेयर से प्राप्त (चैनल s)",
+            "synced_shared_sub" to "शेयर चैनल से सिंक (s)",
+            "private_personal_sub" to "निजी • व्यक्तिगत चैनल (p)",
+            "create_btn" to "बनाएँ"
         ),
         "ja" to mapOf(
             "search_drive" to "Drive内を検索",
@@ -3095,7 +3155,13 @@ object AppI18n {
             "adjust_cover" to "カバーを調整",
             "folder_cover_updated" to "フォルダカバーを更新しました",
             "saving" to "保存中...",
-            "zoom_pinch_drag" to "ズーム %s • ピンチまたはドラッグ"
+            "zoom_pinch_drag" to "ズーム %s • ピンチまたはドラッグ",
+            "folder_name_label" to "フォルダ名",
+            "shared_folder_label" to "共有フォルダ",
+            "inherits_shared_sub" to "共有を継承 (チャンネル s)",
+            "synced_shared_sub" to "共有チャンネルと同期 (s)",
+            "private_personal_sub" to "プライベート • 個人チャンネル (p)",
+            "create_btn" to "作成"
         ),
         "ko" to mapOf(
             "search_drive" to "Drive 검색",
@@ -3370,7 +3436,13 @@ object AppI18n {
             "adjust_cover" to "커버 조정",
             "folder_cover_updated" to "폴더 커버가 업데이트됨",
             "saving" to "저장 중...",
-            "zoom_pinch_drag" to "확대 %s • 핀치 또는 드래그"
+            "zoom_pinch_drag" to "확대 %s • 핀치 또는 드래그",
+            "folder_name_label" to "폴더 이름",
+            "shared_folder_label" to "공유 폴더",
+            "inherits_shared_sub" to "공유 상속 (채널 s)",
+            "synced_shared_sub" to "공유 채널에 동기화됨 (s)",
+            "private_personal_sub" to "비공개 • 개인 채널 (p)",
+            "create_btn" to "만들기"
         ),
         "zh" to mapOf(
             "search_drive" to "在 Drive 中搜索",
@@ -3645,7 +3717,13 @@ object AppI18n {
             "adjust_cover" to "调整封面",
             "folder_cover_updated" to "文件夹封面已更新",
             "saving" to "保存中...",
-            "zoom_pinch_drag" to "缩放 %s • 双指捏合或拖动"
+            "zoom_pinch_drag" to "缩放 %s • 双指捏合或拖动",
+            "folder_name_label" to "文件夹名称",
+            "shared_folder_label" to "共享文件夹",
+            "inherits_shared_sub" to "继承共享 (频道 s)",
+            "synced_shared_sub" to "已同步到共享频道 (s)",
+            "private_personal_sub" to "私密 • 个人频道 (p)",
+            "create_btn" to "创建"
         ),
         "tr" to mapOf(
             "search_drive" to "Drive'da ara",
@@ -3920,7 +3998,13 @@ object AppI18n {
             "adjust_cover" to "Kapağı Ayarla",
             "folder_cover_updated" to "Klasör kapağı güncellendi",
             "saving" to "Kaydediliyor...",
-            "zoom_pinch_drag" to "Yakınlaştırma %s • Sıkıştır veya sürükle"
+            "zoom_pinch_drag" to "Yakınlaştırma %s • Sıkıştır veya sürükle",
+            "folder_name_label" to "Klasör adı",
+            "shared_folder_label" to "Paylaşılan klasör",
+            "inherits_shared_sub" to "Paylaşılanı devralır (kanal s)",
+            "synced_shared_sub" to "Paylaşılan kanalla eşitlendi (s)",
+            "private_personal_sub" to "Özel • kişisel kanal (p)",
+            "create_btn" to "Oluştur"
         )
     )
 }
