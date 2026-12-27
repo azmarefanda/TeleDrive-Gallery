@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
@@ -860,7 +861,10 @@ fun DriveProfileTabContent(
     LaunchedEffect(currentUserId, sharedChatId) {
         isSyncing = true
         val remote = DriveProfileStorage.syncPull(context, telegramClient, sharedChatId, currentUserId)
-        profile = remote.copy(username = currentUsername ?: remote.username)
+        val tgUsername = currentUsername?.trim()?.removePrefix("@")?.takeIf { it.isNotBlank() }
+            ?: runCatching { telegramClient?.getCurrentUser()?.username?.trim()?.removePrefix("@")?.takeIf { it.isNotBlank() } }.getOrNull()
+            ?: remote.username?.trim()?.removePrefix("@")?.takeIf { it.isNotBlank() }
+        profile = remote.copy(username = tgUsername)
         onProfileUpdated(profile)
         isSyncing = false
     }
@@ -949,11 +953,15 @@ fun DriveProfileTabContent(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (!profile.username.isNullOrBlank()) {
+            val cardUsername = (profile.username ?: currentUsername)?.trim()?.removePrefix("@")
+            if (!cardUsername.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "@${profile.username}",
+                    text = "@$cardUsername",
                     color = ProfileTextMuted,
-                    fontSize = 13.sp
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Spacer(Modifier.height(10.dp))
@@ -1080,11 +1088,76 @@ fun DriveProfileTabContent(
             shape = RoundedCornerShape(22.dp),
             title = { Text("Edit Profile", color = ProfileTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // Shortcut to change profile photo directly inside Edit Profile
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp)
+                            .clickable {
+                                DriveHaptics.tap(view)
+                                runCatching {
+                                    avatarPicker.launch(
+                                        Intent(context, GalleryActivity::class.java)
+                                            .setAction(Intent.ACTION_PICK)
+                                            .setType("image/*")
+                                    )
+                                }
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.BottomEnd) {
+                            ProfileAvatarView(
+                                userId = currentUserId,
+                                name = displayName,
+                                photoPath = profile.avatarPath,
+                                customColorHex = profile.avatarColorHex,
+                                size = 72.dp,
+                                borderWidth = 2.dp,
+                                borderColor = Color(0xFF3E3E4A)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(ProfileAccentWhite)
+                                    .border(1.5.dp, ProfileCard, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.PhotoCamera,
+                                    contentDescription = "Change Photo",
+                                    tint = ProfileBg,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Change Photo",
+                            color = ProfileAccentWhite,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                     OutlinedTextField(
                         value = nick,
                         onValueChange = { if (it.length <= DriveUserProfile.MAX_NICKNAME_LENGTH) nick = it },
                         label = { Text("Nickname (${nick.length}/${DriveUserProfile.MAX_NICKNAME_LENGTH})", color = ProfileTextMuted, fontSize = 12.sp) },
+                        singleLine = true,
+                        colors = profileDarkTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    val tgUser = (profile.username ?: currentUsername)?.trim()?.removePrefix("@").orEmpty()
+                    OutlinedTextField(
+                        value = if (tgUser.isNotBlank()) "@$tgUser" else "No Telegram username",
+                        onValueChange = {},
+                        readOnly = true,
+                        enabled = false,
+                        label = { Text("Username (Telegram)", color = ProfileTextMuted, fontSize = 12.sp) },
                         singleLine = true,
                         colors = profileDarkTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
