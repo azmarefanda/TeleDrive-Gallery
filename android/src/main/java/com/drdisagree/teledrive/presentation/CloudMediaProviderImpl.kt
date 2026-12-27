@@ -33,10 +33,10 @@ import org.koin.core.context.GlobalContext
  */
 @RequiresApi(33)
 class CloudMediaProviderImpl : CloudMediaProvider() {
-    private val files: FileRepository? get() = runCatching { GlobalContext.get().get() }.getOrNull()
-    private val sources: MediaSourceFactory? get() = runCatching { GlobalContext.get().get() }.getOrNull()
-    private val server: LocalStreamServer? get() = runCatching { GlobalContext.get().get() }.getOrNull()
-    private val telegram: TelegramClient? get() = runCatching { GlobalContext.get().get() }.getOrNull()
+    private val files: FileRepository? get() = runCatching { GlobalContext.getOrNull()?.get<FileRepository>() }.getOrNull()
+    private val sources: MediaSourceFactory? get() = runCatching { GlobalContext.getOrNull()?.get<MediaSourceFactory>() }.getOrNull()
+    private val server: LocalStreamServer? get() = runCatching { GlobalContext.getOrNull()?.get<LocalStreamServer>() }.getOrNull()
+    private val telegram: TelegramClient? get() = runCatching { GlobalContext.getOrNull()?.get<TelegramClient>() }.getOrNull()
 
     override fun onCreate() = true
 
