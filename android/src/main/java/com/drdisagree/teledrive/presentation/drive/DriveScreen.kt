@@ -563,7 +563,14 @@ fun DriveScreen(
                 } ?: continue
                 val isForumChat = runCatching { telegramClient.isForumSupergroup(chatId) }.getOrDefault(false)
                 if (!isForumChat) continue
-                store.setSharedChannelId(chatId)
+                // Only store as this user's own shared channel if they are the creator/owner
+                val isCreatorOfChat = if (currentUserId != 0L) {
+                    runCatching { telegramClient.getChannelMembers(chatId) }.getOrDefault(emptyList())
+                        .any { it.userId == currentUserId && it.isCreator }
+                } else false
+                if (isCreatorOfChat) {
+                    store.setSharedChannelId(chatId)
+                }
                 store.setManifestMessageId(chatId, manifestDoc.messageId)
                 var downloadedPath: String? = null
                 var downloadError: String? = null
@@ -739,17 +746,35 @@ fun DriveScreen(
 
     val sharedCreateLock = remember { kotlinx.coroutines.sync.Mutex() }
 
+    suspend fun isOwnedSharedSupergroup(chatId: Long): Boolean {
+        if (telegramClient == null || chatId == 0L || currentUserId == 0L) return false
+        val stillForum = runCatching { telegramClient.isForumSupergroup(chatId) }.getOrDefault(false)
+        if (!stillForum) return false
+        val members = runCatching { telegramClient.getChannelMembers(chatId) }.getOrDefault(emptyList())
+        return members.any { it.userId == currentUserId && it.isCreator }
+    }
+
     /**
-     * Creates (or reuses) the single shared forum supergroup.
+     * Creates (or reuses) a shared forum supergroup OWNED by the current user.
+     * Never reuses another user's TeleDrive Shared supergroup where this user was only added as a member.
      * Caller MUST hold sharedCreateLock; returns null on failure.
      */
     suspend fun ensureSharedLocked(): Long? {
         if (telegramClient == null) return null
         val currentSaved = store.sharedChannelId()
-        if (currentSaved != 0L) {
-            val stillForum = runCatching { telegramClient.isForumSupergroup(currentSaved) }.getOrDefault(false)
-            if (stillForum) return currentSaved
+        if (currentSaved != 0L && isOwnedSharedSupergroup(currentSaved)) {
+            return currentSaved
         }
+        // Check if this user already owns another TeleDrive Shared forum supergroup in Telegram
+        val joined = runCatching {
+            telegramClient.listJoinedSharedChannels(if (currentSaved != 0L) listOf(currentSaved) else emptyList())
+        }.getOrDefault(emptyList())
+        val existingOwned = joined.firstOrNull { ch -> isOwnedSharedSupergroup(ch.chatId) }?.chatId
+        if (existingOwned != null && existingOwned != 0L) {
+            store.setSharedChannelId(existingOwned)
+            return existingOwned
+        }
+        // Otherwise create a brand new TeleDrive Shared supergroup owned by this user
         store.setSharedChannelId(0L)
         return runCatching {
             telegramClient.createSharedForumSupergroup("Shared").chatId
@@ -2461,24 +2486,15 @@ fun DriveScreen(
                             if (finalShared && inheritedChatId == null && telegramClient != null) {
                                 scope.launch {
                                     val chatId = sharedCreateLock.withLock {
-                                        val savedId = store.sharedChannelId()
-                                        val savedIsForum = if (savedId != 0L) {
-                                            runCatching { telegramClient.isForumSupergroup(savedId) }.getOrDefault(false)
-                                        } else false
-                                        if (savedId != 0L && savedIsForum) {
-                                            savedId
-                                        } else {
-                                            val createdResult = runCatching { telegramClient.createSharedForumSupergroup("Shared") }
-                                            val created = createdResult.getOrNull()
-                                            if (created != null) {
-                                                store.setSharedChannelId(created.chatId)
-                                                Toast.makeText(context, "Supergroup 'TeleDrive Shared' created", Toast.LENGTH_SHORT).show()
-                                                created.chatId
-                                            } else {
-                                                val msg = createdResult.exceptionOrNull()?.message ?: "Unknown error"
-                                                Toast.makeText(context, "Could not create TeleDrive Shared: $msg", Toast.LENGTH_LONG).show()
-                                                0L
+                                        val prevId = store.sharedChannelId()
+                                        val ownedId = ensureSharedLocked()
+                                        if (ownedId != null && ownedId != 0L) {
+                                            if (ownedId != prevId) {
+                                                Toast.makeText(context, "Supergroup 'TeleDrive Shared' ready in your Telegram", Toast.LENGTH_SHORT).show()
                                             }
+                                            ownedId
+                                        } else {
+                                            0L
                                         }
                                     }
                                     if (chatId != 0L) {
