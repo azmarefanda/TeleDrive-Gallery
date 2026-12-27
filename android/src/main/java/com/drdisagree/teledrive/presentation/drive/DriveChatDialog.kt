@@ -368,8 +368,8 @@ object DriveChatStorage {
         return if (keepLocal.isEmpty()) pulled else (pulled + keepLocal).sortedBy { it.timestamp }
     }
 
-    private const val OLDER_PAGE_TIMEOUT_MS = 5_000L
-    private const val OLDER_PAGE_MAX_ATTEMPTS = 3
+    private const val OLDER_PAGE_TIMEOUT_MS = 12_000L
+    private const val OLDER_PAGE_MAX_ATTEMPTS = 8
 
     data class CloudPageResult(
         val messages: List<DriveChatMessage>,
@@ -1527,7 +1527,7 @@ fun DriveChatDialog(
             chatId = sharedChatId,
             target = target,
             fromMessageId = 0L,
-            batchSize = 50
+            batchSize = 100
         )
         if (firstLoadedPage.messages.isNotEmpty() || messages.isEmpty()) {
             messages = DriveChatStorage.mergeWithPending(firstLoadedPage.messages, messages)
@@ -1560,33 +1560,41 @@ fun DriveChatDialog(
         DriveChatStorage.markRead(context, roomKey)
     }
 
-    // Infinite scroll: load older batch (50 messages) when scrolling near the top
+    // Infinite scroll: load older batch (100 messages) when scrolling near the top (Discord/WhatsApp style)
     LaunchedEffect(listState.firstVisibleItemIndex, hasMoreMessages, isLoadingMore, oldestMessageId) {
-        if (hasMoreMessages && !isLoadingMore && oldestMessageId > 0L && listState.firstVisibleItemIndex <= 3 && messages.isNotEmpty()) {
+        if (hasMoreMessages && !isLoadingMore && oldestMessageId > 0L && listState.firstVisibleItemIndex <= 5 && messages.isNotEmpty()) {
             isLoadingMore = true
             val prevSize = messages.size
+            val prevIndex = listState.firstVisibleItemIndex
+            val prevOffset = listState.firstVisibleItemScrollOffset
             try {
                 val olderPage = DriveChatStorage.syncPullPage(
                     telegramClient = telegramClient,
                     chatId = sharedChatId,
                     target = target,
                     fromMessageId = oldestMessageId,
-                    batchSize = 50,
+                    batchSize = 100,
                     existing = messages
                 )
                 if (olderPage.messages.isNotEmpty()) {
-                    messages = olderPage.messages
+                    messages = DriveChatStorage.mergeWithPending(olderPage.messages, messages)
                 }
-                oldestMessageId = olderPage.oldestMessageId
-                hasMoreMessages = olderPage.hasMore
+                val cursorAdvanced = olderPage.oldestMessageId > 0L && olderPage.oldestMessageId < oldestMessageId
+                if (olderPage.oldestMessageId > 0L) {
+                    oldestMessageId = olderPage.oldestMessageId
+                }
                 val added = (messages.size - prevSize).coerceAtLeast(0)
-                if (added == 0) {
-                    // Nothing new came back (timeout or end of history): stop the endless spinner
+                if (added > 0) {
+                    DriveChatStorage.saveLocal(context, roomKey, messages)
+                    runCatching { listState.scrollToItem(prevIndex + added, prevOffset) }
+                    hasMoreMessages = olderPage.hasMore
+                    if (!olderPage.hasMore) endOfHistoryReached = true
+                } else if (olderPage.hasMore && cursorAdvanced) {
+                    // This batch had only other folders' messages; keep cursor moving older
+                    hasMoreMessages = true
+                } else {
                     hasMoreMessages = false
                     endOfHistoryReached = true
-                } else {
-                    DriveChatStorage.saveLocal(context, roomKey, messages)
-                    runCatching { listState.scrollToItem(added) }
                 }
             } finally {
                 isLoadingMore = false
