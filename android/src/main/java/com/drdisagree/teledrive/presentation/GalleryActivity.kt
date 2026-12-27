@@ -79,6 +79,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.drdisagree.teledrive.core.telegram.TelegramAuthState
 import com.drdisagree.teledrive.core.telegram.TelegramClient
+import com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent
 import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
@@ -144,6 +145,7 @@ internal enum class GalleryDeleteScope {
 }
 
 private const val SHARED_TEMP_DIR_NAME = "shared_temp"
+private const val PICKER_QUEUE_FALLBACK_TIMEOUT_MS = 45_000L
 private const val SHARED_TEMP_MAX_AGE_MS = 24L * 60L * 60L * 1000L
 private const val PREF_SKIP_BACKUP_KEYS = "skip_backup_local_keys"
 
@@ -615,7 +617,13 @@ class GalleryActivity : ComponentActivity() {
             finishDeliver(chosen)
             return
         }
+        // Warn early if the Telegram session is not ready: cloud files cannot be fetched
+        if (runCatching { telegram.getCurrentUser() }.getOrNull() == null) {
+            Toast.makeText(this, "Telegram is not connected yet. Open TeleDrive Gallery, wait for sync, then try again.", Toast.LENGTH_LONG).show()
+        }
         var cancelled = false
+        var activeJob: kotlinx.coroutines.Job? = null
+        var currentRemoteId: String? = null
         val rootLayout = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             val pad = (22 * resources.displayMetrics.density).toInt()
@@ -665,36 +673,77 @@ class GalleryActivity : ComponentActivity() {
                 .setNegativeButton("Continue", null)
                 .setPositiveButton("Yes, cancel") { _, _ ->
                     cancelled = true
+                    // Cancel the active download job and the underlying TDLib download
+                    runCatching { activeJob?.cancel() }
+                    currentRemoteId?.let { rid ->
+                        runCatching {
+                            telegram.resolveFile(rid).let { info ->
+                                lifecycleScope.launch(Dispatchers.IO) { runCatching { telegram.cancelFileDownload(info.id) } }
+                            }
+                        }
+                    }
                     runCatching { dlg.dismiss() }
                 }
                 .show()
         }
         dlg.show()
 
-        lifecycleScope.launch {
+        activeJob = lifecycleScope.launch {
             var done = 0
-            // Enqueue all missing cloud files at once so they download in parallel
-            chosen.forEach { p ->
-                val f = p.cloud
-                if (f != null && f.localPath?.let { File(it).isFile } != true) {
-                    runCatching { transfers.enqueueDownload(f.id) }
-                }
-            }
             for (p in chosen) {
                 if (cancelled) return@launch
                 val f = p.cloud
                 if (f != null && f.localPath?.let { File(it).isFile } != true) {
-                    runCatching {
-                        withTimeoutOrNull(10_000) {
+                    val remoteId = f.remoteFileId
+                    currentRemoteId = remoteId
+                    if (remoteId.isNullOrEmpty()) {
+                        // No remote id known: fall back to the transfer queue and wait briefly
+                        runCatching { transfers.enqueueDownload(f.id) }
+                        withTimeoutOrNull(PICKER_QUEUE_FALLBACK_TIMEOUT_MS) {
                             files.observeFile(f.id)
                                 .mapNotNull { df -> df?.localPath?.takeIf { File(it).isFile } }
                                 .first()
                         }
+                    } else {
+                        // Download straight through TDLib instead of waiting on WorkManager,
+                        // showing real byte progress for this file.
+                        val fallbackPath = f.localPath
+                        runCatching {
+                            telegram.downloadDocument(remoteId).collect { ev ->
+                                when (ev) {
+                                    is TelegramDownloadEvent.Progress -> {
+                                        val pct = if (ev.totalBytes > 0) {
+                                            (ev.transferredBytes * 100 / ev.totalBytes).toInt().coerceIn(0, 100)
+                                        } else 0
+                                        progressBar.max = chosen.size * 100
+                                        progressBar.progress = (done * 100) + pct
+                                        subView.text = "$done / ${chosen.size}  ·  ${p.cloud?.name ?: ""}  $pct%"
+                                    }
+                                    is TelegramDownloadEvent.Completed -> {
+                                        progressBar.max = chosen.size.coerceAtLeast(1)
+                                        progressBar.progress = done + 1
+                                    }
+                                }
+                            }
+                        }
+                        val ready = fallbackPath?.let { File(it).isFile } == true ||
+                            files.getFiles(listOf(f.id)).firstOrNull()?.localPath?.let { File(it).isFile } == true
+                        if (!ready) {
+                            // Direct download did not complete (offline/timeout): use the queue as fallback
+                            runCatching { transfers.enqueueDownload(f.id) }
+                            withTimeoutOrNull(PICKER_QUEUE_FALLBACK_TIMEOUT_MS) {
+                                files.observeFile(f.id)
+                                    .mapNotNull { df -> df?.localPath?.takeIf { File(it).isFile } }
+                                    .first()
+                            }
+                        }
                     }
                 }
                 done++
+                progressBar.max = chosen.size.coerceAtLeast(1)
                 progressBar.progress = done
                 subView.text = "$done / ${chosen.size}"
+                currentRemoteId = null
             }
             if (!cancelled) {
                 runCatching { dlg.dismiss() }
@@ -711,11 +760,19 @@ class GalleryActivity : ComponentActivity() {
                 val cloud = pick.cloud?.let { c ->
                     runCatching { files.getFiles(listOf(c.id)).firstOrNull() }.getOrNull() ?: c
                 }
-                val localPath = cloud?.localPath?.takeIf { File(it).isFile }
+                // A direct TDLib download may have finished after the DB row was last read:
+                // resolve the remote file again so the ready local path is used.
+                val cloudWithDownload = cloud?.let { c ->
+                    if (c.localPath?.let { File(it).isFile } == true) c
+                    else c.remoteFileId?.let { rid ->
+                        runCatching { telegram.resolveFile(rid).localPath?.takeIf { File(it).isFile }?.let { c.copy(localPath = it) } }.getOrNull()
+                    } ?: c
+                }
+                val localPath = cloudWithDownload?.localPath?.takeIf { File(it).isFile }
                 if (cloud != null && localPath != null) {
                     val src = File(localPath)
-                    val safeName = cloud.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "media_${cloud.id}" }
-                    val dst = File(tempDir, "${cloud.id}_$safeName")
+                    val safeName = cloudWithDownload.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "media_${cloudWithDownload.id}" }
+                    val dst = File(tempDir, "${cloudWithDownload.id}_$safeName")
                     runCatching {
                         if (!dst.exists() || dst.length() != src.length()) {
                             src.copyTo(dst, overwrite = true)
@@ -723,7 +780,7 @@ class GalleryActivity : ComponentActivity() {
                         dst.setLastModified(System.currentTimeMillis())
                         FileProvider.getUriForFile(this@GalleryActivity, "$packageName.fileprovider", dst)
                     }.getOrElse {
-                        DocumentsContract.buildDocumentUri("$packageName.cloudocs", "f:${cloud.id}")
+                        DocumentsContract.buildDocumentUri("$packageName.cloudocs", "f:${cloudWithDownload.id}")
                     }
                 } else if (cloud != null) {
                     DocumentsContract.buildDocumentUri("$packageName.cloudocs", "f:${cloud.id}")

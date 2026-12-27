@@ -11,6 +11,7 @@ import android.widget.Toast
 import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.drdisagree.teledrive.presentation.GalleryActivity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -817,7 +818,12 @@ fun DriveProfileTabContent(
     var captionTarget by remember { mutableStateOf<DriveProfileMediaItem?>(null) }
     var deleteMediaConfirmTarget by remember { mutableStateOf<DriveProfileMediaItem?>(null) }
 
-    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    // Explicitly open TeleDrive's own GalleryActivity picker instead of GetContent(),
+    // which on Android 13/14+ routes to the local Android Photo Picker.
+    val avatarPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = result.data?.data?.takeIf { result.resultCode == android.app.Activity.RESULT_OK }
         if (uri != null) cropSourceUri = uri
     }
 
@@ -925,7 +931,13 @@ fun DriveProfileTabContent(
                 borderColor = Color(0xFF3E3E4A),
                 modifier = Modifier.clickable {
                     DriveHaptics.tap(view)
-                    runCatching { avatarPicker.launch("image/*") }
+                    runCatching {
+                        avatarPicker.launch(
+                            Intent(context, GalleryActivity::class.java)
+                                .setAction(Intent.ACTION_PICK)
+                                .setType("image/*")
+                        )
+                    }
                 }
             )
             Spacer(Modifier.height(10.dp))

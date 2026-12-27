@@ -154,6 +154,7 @@ import com.drdisagree.teledrive.core.telegram.SharedMemberInfo
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramUploadEvent
 import com.drdisagree.teledrive.domain.repository.TransferRepository
+import com.drdisagree.teledrive.presentation.GalleryActivity
 import com.drdisagree.teledrive.presentation.ViewerActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.emptyFlow
@@ -295,9 +296,12 @@ fun DriveScreen(
     var chatTarget by remember { mutableStateOf<DriveEntry?>(null) }
     var folderSettingsTarget by remember { mutableStateOf<DriveEntry?>(null) }
     var coverCropTarget by remember { mutableStateOf<Pair<DriveEntry, Uri>?>(null) }
+    // Explicitly open TeleDrive's own GalleryActivity picker instead of GetContent(),
+    // which on Android 13/14+ routes to the local Android Photo Picker.
     val coverPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri ->
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = result.data?.data?.takeIf { result.resultCode == android.app.Activity.RESULT_OK }
         val targetFolder = folderSettingsTarget
         if (uri != null && targetFolder != null) {
             coverCropTarget = targetFolder to uri
@@ -3512,11 +3516,16 @@ fun DriveScreen(
             title = { Text("Folder Settings • ${latest.name}", color = DarkTextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Cover is always tappable (no need to remove the old cover first)
                     Button(
                         enabled = canEditCover,
                         onClick = {
                             DriveHaptics.tap(view)
-                            coverPickerLauncher.launch("image/*")
+                            coverPickerLauncher.launch(
+                                Intent(context, GalleryActivity::class.java)
+                                    .setAction(Intent.ACTION_PICK)
+                                    .setType("image/*")
+                            )
                         },
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black),

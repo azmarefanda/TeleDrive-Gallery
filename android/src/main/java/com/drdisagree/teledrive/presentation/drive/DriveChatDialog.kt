@@ -122,6 +122,8 @@ import com.drdisagree.teledrive.core.telegram.SharedMemberInfo
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent
 import com.drdisagree.teledrive.core.telegram.TelegramUploadEvent
+import com.drdisagree.teledrive.core.telegram.RemoteDocumentPage
+import com.drdisagree.teledrive.core.telegram.TelegramTextMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -362,6 +364,9 @@ object DriveChatStorage {
         }
         return if (keepLocal.isEmpty()) pulled else (pulled + keepLocal).sortedBy { it.timestamp }
     }
+
+    private const val OLDER_PAGE_TIMEOUT_MS = 9_000L
+    private const val OLDER_PAGE_MAX_ATTEMPTS = 5
 
     data class CloudPageResult(
         val messages: List<DriveChatMessage>,
@@ -618,14 +623,40 @@ object DriveChatStorage {
         }
         return withContext(Dispatchers.IO) {
             runCatching {
-                val rawBatch = telegramClient.fetchTextMessages(chatId, fromMessageId, batchSize)
-                val docPage = runCatching {
-                    telegramClient.fetchDocuments(chatId, fromMessageId, batchSize)
-                }.getOrNull()
-                val textOldest = rawBatch.minOfOrNull { it.messageId } ?: 0L
-                val docOldest = docPage?.documents?.minOfOrNull { it.messageId } ?: 0L
-                val oldestId = listOf(textOldest, docOldest).filter { it > 0L }.minOrNull() ?: 0L
-                val hasMore = oldestId > 0L && (rawBatch.isNotEmpty() || docPage?.documents?.isNotEmpty() == true) && oldestId != fromMessageId
+                val deadline = System.currentTimeMillis() + OLDER_PAGE_TIMEOUT_MS
+                // Fetch up to OLDER_PAGE_MAX_ATTEMPTS consecutive Telegram pages until at least
+                // one new chat message for this folder is found (or history is exhausted).
+                var rawBatch: List<TelegramTextMessage> = emptyList()
+                var docPage: RemoteDocumentPage? = null
+                var oldestId = 0L
+                var hasMore = false
+                var foundNew = false
+                var cursor = fromMessageId
+                var scanned = 0
+                val folderTag = roomTag(target)
+                repeat(OLDER_PAGE_MAX_ATTEMPTS) { attempt ->
+                    if (foundNew || cursor < 0L) return@repeat
+                    if (attempt > 0 && System.currentTimeMillis() > deadline) return@repeat
+                    val batch = telegramClient.fetchTextMessages(chatId, cursor, batchSize)
+                    val docs = runCatching {
+                        telegramClient.fetchDocuments(chatId, cursor, batchSize)
+                    }.getOrNull()
+                    val textOldest = batch.minOfOrNull { it.messageId } ?: 0L
+                    val docOldest = docs?.documents?.minOfOrNull { it.messageId } ?: 0L
+                    val pageOldest = listOf(textOldest, docOldest).filter { it > 0L }.minOrNull() ?: 0L
+                    val pageEmpty = batch.isEmpty() && docs?.documents.isNullOrEmpty()
+                    rawBatch = rawBatch + batch
+                    docPage = docPage?.let { prev -> docs?.let { RemoteDocumentPage(prev.documents + it.documents, it.nextFromMessageId) } } ?: docs
+                    scanned += batch.size + (docs?.documents?.size ?: 0)
+                    if (pageOldest > 0L) oldestId = pageOldest
+                    // Stop as soon as this page contributes a text message tagged for this room
+                    foundNew = batch.any { it.text.contains(folderTag) }
+                    hasMore = pageOldest > 0L && !pageEmpty && pageOldest != cursor
+                    if (!foundNew) cursor = if (pageEmpty) -1L else (docs?.nextFromMessageId?.takeIf { it > 0L } ?: pageOldest)
+                }
+                if (scanned == 0) {
+                    return@withContext CloudPageResult(existing, fromMessageId, false)
+                }
 
                 val baseList = if (fromMessageId == 0L) emptyList() else existing
                 val room = roomKey(target)
@@ -967,6 +998,7 @@ fun DriveChatDialog(
     var oldestMessageId by remember(roomKey) { mutableStateOf(0L) }
     var hasMoreMessages by remember(roomKey) { mutableStateOf(false) }
     var isLoadingMore by remember(roomKey) { mutableStateOf(false) }
+    var endOfHistoryReached by remember(roomKey) { mutableStateOf(false) }
     var membersMap by remember(sharedChatId) { mutableStateOf<Map<Long, SharedMemberInfo>>(emptyMap()) }
     var profilesMap by remember(sharedChatId) { mutableStateOf<Map<Long, DriveUserProfile>>(emptyMap()) }
 
@@ -1453,6 +1485,11 @@ fun DriveChatDialog(
                 membersMap = list.associateBy { it.userId }
             }
         }
+        // Show previously loaded history instantly while the first page syncs
+        val cachedMessages = DriveChatStorage.loadLocal(context, roomKey)
+        if (cachedMessages.isNotEmpty() && messages.isEmpty()) {
+            messages = cachedMessages
+        }
         val firstLoadedPage = DriveChatStorage.syncPullPage(
             telegramClient = telegramClient,
             chatId = sharedChatId,
@@ -1461,6 +1498,9 @@ fun DriveChatDialog(
             batchSize = 50
         )
         messages = firstLoadedPage.messages
+        if (firstLoadedPage.messages.isNotEmpty()) {
+            DriveChatStorage.saveLocal(context, roomKey, firstLoadedPage.messages)
+        }
         oldestMessageId = firstLoadedPage.oldestMessageId
         hasMoreMessages = firstLoadedPage.hasMore
         val initialSenderIds = (messages.map { it.senderId } + currentUserId).filter { it != 0L }.distinct()
@@ -1503,7 +1543,12 @@ fun DriveChatDialog(
             oldestMessageId = olderPage.oldestMessageId
             hasMoreMessages = olderPage.hasMore
             val added = (messages.size - prevSize).coerceAtLeast(0)
-            if (added > 0) {
+            if (added == 0) {
+                // Nothing new came back (timeout or end of history): stop the endless spinner
+                hasMoreMessages = false
+                endOfHistoryReached = true
+            } else {
+                DriveChatStorage.saveLocal(context, roomKey, messages)
                 runCatching { listState.scrollToItem(added) }
             }
             isLoadingMore = false
@@ -1870,6 +1915,15 @@ fun DriveChatDialog(
                                         strokeWidth = 2.dp,
                                         modifier = Modifier.size(18.dp)
                                     )
+                                }
+                            }
+                        } else if (endOfHistoryReached && messages.isNotEmpty()) {
+                            item(key = "end_of_history_top") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Text("No older messages", color = ChatTextMuted, fontSize = 12.sp)
                                 }
                             }
                         }

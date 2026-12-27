@@ -1136,6 +1136,7 @@ class ViewerActivity : Activity() {
         var startMs = 0
         var endMs = 3000
         var totalDurMs = 3000
+        var rangeBarRef: RangeTrimBar? = null
 
         val previewTarget: View = if (isVideo) {
             VideoView(this).apply {
@@ -1143,6 +1144,7 @@ class ViewerActivity : Activity() {
                 setOnPreparedListener { mp ->
                     totalDurMs = mp.duration.coerceAtLeast(500)
                     endMs = minOf(totalDurMs, 3000)
+                    rangeBarRef?.setTotalDuration(totalDurMs)
                     mp.isLooping = true
                     mp.setVolume(0f, 0f)
                     val vw = mp.videoWidth.toFloat().coerceAtLeast(1f)
@@ -1162,22 +1164,47 @@ class ViewerActivity : Activity() {
         }
         previewBox.addView(previewTarget, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
 
-        // Drag to pan with magnetic center snap
+        // Pinch-to-zoom (1x..5x) + drag with clamp so the frame is never empty, and magnetic center snap
         var lastX = 0f
         var lastY = 0f
+        val maxPanPx = dp(160).toFloat()
+        fun applyTransform() {
+            val effective = if (isVideo) videoFillScale * cropScale else cropScale
+            previewTarget.scaleX = effective
+            previewTarget.scaleY = effective
+            previewTarget.translationX = cropTx
+            previewTarget.translationY = cropTy
+            zoomBar.progress = ((cropScale - 1f) * 100f).toInt().coerceIn(0, zoomBar.max)
+        }
+        val scaleDetector = android.view.ScaleGestureDetector(this,
+            object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+                    cropScale = (cropScale * d.scaleFactor).coerceIn(1f, 5f)
+                    applyTransform()
+                    return true
+                }
+            })
         previewBox.setOnTouchListener { _, ev ->
+            scaleDetector.onTouchEvent(ev)
             when (ev.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> { lastX = ev.rawX; lastY = ev.rawY; true }
+                android.view.MotionEvent.ACTION_POINTER_DOWN -> { lastX = ev.rawX; lastY = ev.rawY; true }
                 android.view.MotionEvent.ACTION_MOVE -> {
-                    val nx = (cropTx + (ev.rawX - lastX)).coerceIn(-dp(120).toFloat(), dp(120).toFloat())
-                    val ny = (cropTy + (ev.rawY - lastY)).coerceIn(-dp(120).toFloat(), dp(120).toFloat())
-                    lastX = ev.rawX; lastY = ev.rawY
-                    cropTx = if (kotlin.math.abs(nx) < 18f) 0f else nx
-                    cropTy = if (kotlin.math.abs(ny) < 18f) 0f else ny
-                    previewTarget.translationX = cropTx
-                    previewTarget.translationY = cropTy
+                    if (!scaleDetector.isInProgress) {
+                        val limit = maxPanPx * (cropScale - 1f).coerceAtLeast(0f)
+                        val nx = (cropTx + (ev.rawX - lastX)).coerceIn(-limit, limit)
+                        val ny = (cropTy + (ev.rawY - lastY)).coerceIn(-limit, limit)
+                        lastX = ev.rawX; lastY = ev.rawY
+                        cropTx = if (kotlin.math.abs(nx) < 18f) 0f else nx
+                        cropTy = if (kotlin.math.abs(ny) < 18f) 0f else ny
+                        previewTarget.translationX = cropTx
+                        previewTarget.translationY = cropTy
+                    } else {
+                        lastX = ev.rawX; lastY = ev.rawY
+                    }
                     true
                 }
+                android.view.MotionEvent.ACTION_UP -> { cropTx = cropTx.coerceIn(-maxPanPx * (cropScale - 1f), maxPanPx * (cropScale - 1f)); true }
                 else -> false
             }
         }
@@ -1190,7 +1217,7 @@ class ViewerActivity : Activity() {
             textSize = 12f
         }, LinearLayout.LayoutParams(-1, -2))
         val zoomBar = SeekBar(this).apply {
-            max = 200
+            max = 400
             progress = 0
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) {
@@ -1207,14 +1234,28 @@ class ViewerActivity : Activity() {
 
         // Trim duration slider (video only, max 3s; if video <= 3s, uses full duration)
         if (isVideo) {
+            fun fmt(ms: Int) = "%02d:%02d".format(ms / 60000, (ms % 60000) / 1000)
             val durLabel = TextView(this).apply {
-                text = "Start: 0.0s  ·  Max 3.0s loop"
+                text = "00:00 – 00:03 / 3.0s"
                 setTextColor(Color.parseColor("#9A9AA3"))
                 textSize = 12f
             }
             card.addView(durLabel, LinearLayout.LayoutParams(-1, -2))
+
+            // 3-second range scrubber: the highlighted window and both handles move together
+            val rangeBar = RangeTrimBar(this).apply {
+                rangeDurationMs = 3000
+                onRangeChanged = { sMs, eMs ->
+                    startMs = sMs
+                    endMs = eMs
+                    durLabel.text = "${fmt(startMs)} – ${fmt(endMs)} / 3.0s"
+                }
+            }
+            rangeBarRef = rangeBar
+            card.addView(rangeBar, LinearLayout.LayoutParams(-1, dp(34)).apply { bottomMargin = dp(4) })
+
             val startBar = SeekBar(this).apply {
-                max = 100
+                max = 1000
                 progress = 0
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) {
@@ -1222,19 +1263,34 @@ class ViewerActivity : Activity() {
                             startMs = 0
                             endMs = totalDurMs
                             durLabel.text = "Using full video (${"%.1f".format(totalDurMs / 1000f)}s)"
+                            rangeBar.setProgressFraction(0f, totalDurMs)
                             return
                         }
-                        val maxStart = (totalDurMs - 3000).coerceAtLeast(0)
-                        startMs = ((p / 100f) * maxStart).toInt()
-                        endMs = minOf(totalDurMs, startMs + 3000)
-                        durLabel.text = "Start: ${"%.1f".format(startMs / 1000f)}s  ·  Loop: 3.0s"
+                        val maxStart = totalDurMs - 3000
+                        startMs = ((p / 1000f) * maxStart).toInt()
+                        endMs = startMs + 3000
+                        durLabel.text = "${fmt(startMs)} – ${fmt(endMs)} / 3.0s"
+                        rangeBar.setTotalDuration(totalDurMs)
+                        rangeBar.setProgressFraction(startMs.toFloat() / totalDurMs, endMs.toFloat() / totalDurMs)
                         if (u && previewTarget is VideoView) previewTarget.seekTo(startMs)
                     }
                     override fun onStartTrackingTouch(s: SeekBar) {}
                     override fun onStopTrackingTouch(s: SeekBar) {}
                 })
             }
-            card.addView(startBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+            card.addView(startBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+            // Loop preview: restart from startMs whenever playback passes endMs
+            previewTarget.postDelayed(object : Runnable {
+                override fun run() {
+                    if (!dialog.isShowing) return
+                    if (previewTarget is VideoView && previewTarget.isPlaying) {
+                        val pos = previewTarget.currentPosition
+                        if (pos < startMs || pos >= endMs) previewTarget.seekTo(startMs)
+                    }
+                    previewTarget.postDelayed(this, 120L)
+                }
+            }, 120L)
         }
 
         // Action row: Cancel (discard confirmation) & Done (save confirmation)
@@ -2197,5 +2253,93 @@ class ViewerActivity : Activity() {
             }
             toast(if (done) "Copied to $album" else "Couldn't copy")
         }
+    }
+}
+
+
+/** Horizontal 3-second range scrubber: highlighted window plus start/end handles that move together. */
+private class RangeTrimBar(context: android.content.Context) : android.view.View(context) {
+
+    var rangeDurationMs: Int = 3000
+    var onRangeChanged: ((Int, Int) -> Unit)? = null
+
+    private var totalMs: Int = 3000
+    private var startFrac: Float = 0f
+    private var endFrac: Float = 1f
+
+    private val trackPaint = android.graphics.Paint().apply { color = android.graphics.Color.parseColor("#2C2C34") }
+    private val windowPaint = android.graphics.Paint().apply { color = android.graphics.Color.WHITE }
+    private val handlePaint = android.graphics.Paint().apply { color = android.graphics.Color.WHITE }
+    private val handleBarPaint = android.graphics.Paint().apply {
+        color = android.graphics.Color.parseColor("#09090B")
+        strokeWidth = 2f
+    }
+
+    private val density = resources.displayMetrics.density
+    private val handleW = 14f * density
+    private val trackH = 4f * density
+
+    fun setTotalDuration(ms: Int) {
+        totalMs = ms.coerceAtLeast(1)
+        clampToRange()
+        invalidate()
+    }
+
+    fun setProgressFraction(start: Float, end: Float) {
+        startFrac = start.coerceIn(0f, 1f)
+        endFrac = end.coerceIn(0f, 1f)
+        invalidate()
+    }
+
+    private fun clampToRange() {
+        if (totalMs <= rangeDurationMs) {
+            startFrac = 0f
+            endFrac = 1f
+            return
+        }
+        val rangeFrac = rangeDurationMs.toFloat() / totalMs
+        startFrac = startFrac.coerceIn(0f, 1f - rangeFrac)
+        endFrac = startFrac + rangeFrac
+    }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val cy = h * 0.5f
+        val left = handleW / 2f
+        val right = w - handleW / 2f
+        val trackW = right - left
+        val sx = left + startFrac * trackW
+        val ex = left + endFrac * trackW
+        canvas.drawRoundRect(left, cy - trackH / 2f, right, cy + trackH / 2f, trackH / 2f, trackH / 2f, trackPaint)
+        canvas.drawRoundRect(sx, cy - trackH, ex, cy + trackH, trackH, trackH, windowPaint)
+        // Start handle
+        canvas.drawRoundRect(sx - handleW / 2f, cy - 13f * density, sx + handleW / 2f, cy + 13f * density, 4f * density, 4f * density, handlePaint)
+        canvas.drawLine(sx, cy - 7f * density, sx, cy + 7f * density, handleBarPaint)
+        // End handle
+        canvas.drawRoundRect(ex - handleW / 2f, cy - 13f * density, ex + handleW / 2f, cy + 13f * density, 4f * density, 4f * density, handlePaint)
+        canvas.drawLine(ex, cy - 7f * density, ex, cy + 7f * density, handleBarPaint)
+    }
+
+    override fun onTouchEvent(ev: android.view.MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE -> {
+                parent.requestDisallowInterceptTouchEvent(true)
+                val w = width.toFloat()
+                val left = handleW / 2f
+                val trackW = (w - handleW).coerceAtLeast(1f)
+                val rawFrac = ((ev.x - left) / trackW).coerceIn(0f, 1f)
+                if (totalMs > rangeDurationMs) {
+                    startFrac = rawFrac.coerceIn(0f, 1f - rangeDurationMs.toFloat() / totalMs)
+                    endFrac = startFrac + rangeDurationMs.toFloat() / totalMs
+                    onRangeChanged?.invoke((startFrac * totalMs).toInt(), (endFrac * totalMs).toInt().coerceAtMost(totalMs))
+                }
+                invalidate()
+                return true
+            }
+            android.view.MotionEvent.ACTION_UP -> { parent.requestDisallowInterceptTouchEvent(false); return true }
+        }
+        return super.onTouchEvent(ev)
     }
 }

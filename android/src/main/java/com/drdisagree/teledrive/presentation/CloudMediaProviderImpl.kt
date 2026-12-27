@@ -24,6 +24,7 @@ import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.core.context.GlobalContext
 
 /**
@@ -32,20 +33,26 @@ import org.koin.core.context.GlobalContext
  */
 @RequiresApi(33)
 class CloudMediaProviderImpl : CloudMediaProvider() {
-    private val files: FileRepository get() = GlobalContext.get().get()
-    private val sources: MediaSourceFactory get() = GlobalContext.get().get()
-    private val server: LocalStreamServer get() = GlobalContext.get().get()
-    private val telegram: TelegramClient get() = GlobalContext.get().get()
+    private val files: FileRepository? get() = runCatching { GlobalContext.get().get() }.getOrNull()
+    private val sources: MediaSourceFactory? get() = runCatching { GlobalContext.get().get() }.getOrNull()
+    private val server: LocalStreamServer? get() = runCatching { GlobalContext.get().get() }.getOrNull()
+    private val telegram: TelegramClient? get() = runCatching { GlobalContext.get().get() }.getOrNull()
 
     override fun onCreate() = true
+
+    private companion object {
+        const val QUERY_TIMEOUT_MS = 8_000L
+        const val PREVIEW_TIMEOUT_MS = 8_000L
+    }
 
     private fun isReady(): Boolean = GlobalContext.getOrNull() != null
 
     private fun cloud(): List<DriveFile> {
         if (!isReady()) return emptyList()
+        val repo = files ?: return emptyList()
         return runCatching {
             runBlocking {
-                files.observeFiles(
+                repo.observeFiles(
                     FileQuerySpec(categories = listOf(FileCategory.IMAGE, FileCategory.VIDEO))
                 ).first()
             }.filter { it.messageId != null && !it.isHidden && it.trashedAt == null }
@@ -124,8 +131,11 @@ class CloudMediaProviderImpl : CloudMediaProvider() {
         arrayOf("id", "display_name", "date_taken_millis", "media_count", "media_cover_id")
     )
 
-    private fun find(id: String): DriveFile =
-        runBlocking { files.getFiles(listOf(id)).firstOrNull() } ?: throw FileNotFoundException(id)
+    private fun find(id: String): DriveFile {
+        val repo = files ?: throw FileNotFoundException("TeleDrive is not signed in")
+        return runCatching { runBlocking { withTimeoutOrNull(QUERY_TIMEOUT_MS) { repo.getFiles(listOf(id)).firstOrNull() } } }
+            .getOrNull() ?: throw FileNotFoundException(id)
+    }
 
     override fun onOpenMedia(
         mediaId: String, extras: Bundle?, signal: CancellationSignal?
@@ -135,10 +145,12 @@ class CloudMediaProviderImpl : CloudMediaProvider() {
         val target = File(folder, file.name.replace('/', '_'))
         if (target.length() != file.sizeBytes) runBlocking(Dispatchers.IO) {
             val partial = File(folder, target.name + ".part")
+            val sourceFactory = sources ?: throw FileNotFoundException("TeleDrive is not signed in")
+            val streamServer = server ?: throw FileNotFoundException("TeleDrive is not signed in")
             try {
-                val source = sources.sourceFor(file) ?: throw FileNotFoundException("not synced yet")
+                val source = sourceFactory.sourceFor(file) ?: throw FileNotFoundException("not synced yet")
                 folder.mkdirs()
-                URL(server.serve(file.name, file.mimeType, source)).openStream().use { input ->
+                URL(streamServer.serve(file.name, file.mimeType, source)).openStream().use { input ->
                     partial.outputStream().use { output ->
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
@@ -165,8 +177,9 @@ class CloudMediaProviderImpl : CloudMediaProvider() {
         val file = find(mediaId)
         val chat = file.chatId ?: throw FileNotFoundException("no preview")
         val message = file.messageId ?: throw FileNotFoundException("no preview")
-        val bytes = runBlocking(Dispatchers.IO) { telegram.fetchThumbnail(chat, message) }
-            ?: throw FileNotFoundException("no preview")
+        val client = telegram ?: throw FileNotFoundException("TeleDrive is not signed in")
+        val bytes = runCatching { runBlocking(Dispatchers.IO) { withTimeoutOrNull(PREVIEW_TIMEOUT_MS) { client.fetchThumbnail(chat, message) } } }
+            .getOrNull() ?: throw FileNotFoundException("no preview")
         val target = File(context!!.cacheDir, "share/t_${file.id.replace('/', '_')}.jpg")
         target.parentFile?.mkdirs()
         target.writeBytes(bytes)
