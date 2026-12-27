@@ -370,6 +370,44 @@ object DriveChatStorage {
         return if (keepLocal.isEmpty()) pulled else (pulled + keepLocal).sortedBy { it.timestamp }
     }
 
+    /**
+     * Merges a freshly pulled NEWEST page into what is already on screen. The pulled window replaces
+     * the same window of [current] (so edits/deletions inside it show up), while everything older than
+     * that window that was loaded earlier (older pages, local cache) is kept instead of being wiped.
+     */
+    fun mergeFirstPage(
+        pulled: List<DriveChatMessage>,
+        current: List<DriveChatMessage>
+    ): List<DriveChatMessage> {
+        if (pulled.isEmpty()) return current
+        val windowStart = pulled.minOf { it.timestamp }
+        val pulledIds = pulled.map { it.id }.toSet()
+        val olderKept = current.filter { m ->
+            m.id.startsWith("tg_") &&
+                !m.isPending &&
+                m.sendError == null &&
+                m.id !in pulledIds &&
+                m.timestamp < windowStart
+        }
+        val base = mergeWithPending(pulled, current)
+        if (olderKept.isEmpty()) return base
+        return (olderKept + base).distinctBy { it.id }.sortedBy { it.timestamp }
+    }
+
+    /**
+     * Adds the messages an older-page request found to the list as it is NOW. [olderResult] was built
+     * from a snapshot taken before the request started, so it must never replace [current].
+     */
+    fun mergeOlder(
+        olderResult: List<DriveChatMessage>,
+        current: List<DriveChatMessage>
+    ): List<DriveChatMessage> {
+        val currentIds = current.map { it.id }.toSet()
+        val additions = olderResult.filter { it.id !in currentIds }
+        if (additions.isEmpty()) return current
+        return (current + additions).sortedBy { it.timestamp }
+    }
+
     private const val OLDER_PAGE_TIMEOUT_MS = 12_000L
     private const val OLDER_PAGE_MAX_ATTEMPTS = 8
 
@@ -629,63 +667,56 @@ object DriveChatStorage {
         return withContext(Dispatchers.IO) {
             runCatching {
                 val deadline = System.currentTimeMillis() + OLDER_PAGE_TIMEOUT_MS
-                // Fetch up to OLDER_PAGE_MAX_ATTEMPTS consecutive Telegram pages until at least
-                // one new chat message for this folder is found (or history is exhausted).
-                var rawBatch: List<TelegramTextMessage> = emptyList()
-                var docPage: RemoteDocumentPage? = null
+                // Walk Telegram history with ONE cursor (oldest RAW message scanned), independent of
+                // how many messages belong to this folder, until this folder yields something new or
+                // Telegram reports nothing older.
+                val rawBatch = ArrayList<TelegramTextMessage>()
+                val docList = ArrayList<com.drdisagree.teledrive.core.telegram.RemoteDocument>()
                 var oldestId = 0L
-                var hasMore = false
+                var exhausted = false
+                var failed = false
                 var foundNew = false
                 var cursor = fromMessageId
                 var scanned = 0
                 val folderTag = roomTag(target)
                 repeat(OLDER_PAGE_MAX_ATTEMPTS) { attempt ->
-                    if (foundNew || cursor < 0L) return@repeat
+                    if (foundNew || exhausted || failed) return@repeat
                     val remaining = deadline - System.currentTimeMillis()
                     if (attempt > 0 && remaining <= 0L) return@repeat
                     val callTimeout = remaining.coerceIn(1_500L, OLDER_PAGE_TIMEOUT_MS)
-                    val (batch, docs) = coroutineScope {
-                        val textJob = async {
-                            withTimeoutOrNull(callTimeout) {
-                                runCatching { telegramClient.fetchTextMessages(chatId, cursor, batchSize) }.getOrDefault(emptyList())
-                            } ?: emptyList()
-                        }
-                        val docJob = async {
-                            withTimeoutOrNull(callTimeout) {
-                                runCatching { telegramClient.fetchDocuments(chatId, cursor, batchSize) }.getOrNull()
-                            }
-                        }
-                        textJob.await() to docJob.await()
+                    val page = withTimeoutOrNull(callTimeout) {
+                        runCatching { telegramClient.fetchChatHistoryPage(chatId, cursor, batchSize) }.getOrNull()
                     }
-                    val freshBatch = if (cursor > 0L) batch.filter { it.messageId < cursor } else batch
-                    val freshDocs = docs?.let { dp ->
-                        if (cursor > 0L) dp.copy(documents = dp.documents.filter { it.messageId < cursor }) else dp
+                    if (page == null) {
+                        // Timeout / transient error: NOT the end of history.
+                        failed = true
+                        return@repeat
                     }
-                    val textOldest = freshBatch.minOfOrNull { it.messageId } ?: 0L
-                    val docOldest = freshDocs?.documents?.minOfOrNull { it.messageId } ?: 0L
-                    val pageOldest = listOf(textOldest, docOldest).filter { it > 0L }.minOrNull() ?: 0L
-                    val pageEmpty = freshBatch.isEmpty() && freshDocs?.documents.isNullOrEmpty()
-                    rawBatch = rawBatch + freshBatch
-                    docPage = docPage?.let { prev -> freshDocs?.let { RemoteDocumentPage(prev.documents + it.documents, it.nextFromMessageId) } } ?: freshDocs
-                    scanned += freshBatch.size + (freshDocs?.documents?.size ?: 0)
-                    if (pageOldest > 0L) oldestId = pageOldest
-                    // Stop as soon as this page contributes a text message OR a VN tagged for this room
-                    foundNew = freshBatch.any { it.text.contains(folderTag) } ||
-                        (freshDocs?.documents?.any { d ->
+                    val freshTexts = if (cursor > 0L) page.texts.filter { it.messageId < cursor } else page.texts
+                    val freshDocs = if (cursor > 0L) page.documents.filter { it.messageId < cursor } else page.documents
+                    rawBatch.addAll(freshTexts)
+                    docList.addAll(freshDocs)
+                    scanned += freshTexts.size + freshDocs.size
+                    val next = page.nextFromMessageId
+                    if (next <= 0L || (cursor > 0L && next >= cursor)) {
+                        exhausted = true
+                    } else {
+                        oldestId = next
+                        cursor = next
+                    }
+                    foundNew = freshTexts.any { it.text.contains(folderTag) } ||
+                        freshDocs.any { d ->
                             val fields = parseV2Fields(target, d.caption)
                             fields != null && fields["Type"]?.uppercase() == "VN"
-                        } == true)
-                    hasMore = pageOldest > 0L && !pageEmpty && (cursor == 0L || pageOldest < cursor)
-                    if (!foundNew) {
-                        val nextCandidate = listOf(
-                            freshDocs?.nextFromMessageId?.takeIf { it > 0L && (cursor == 0L || it < cursor) } ?: 0L,
-                            pageOldest
-                        ).filter { it > 0L }.minOrNull() ?: 0L
-                        cursor = if (pageEmpty || nextCandidate == 0L) -1L else nextCandidate
-                    }
+                        }
                 }
+                val hasMore = !exhausted
                 if (scanned == 0) {
-                    return@withContext CloudPageResult(existing, fromMessageId, false)
+                    return@withContext CloudPageResult(
+                        existing,
+                        if (oldestId > 0L) oldestId else fromMessageId,
+                        hasMore = if (failed) fromMessageId > 0L else false
+                    )
                 }
 
                 val baseList = existing
@@ -695,7 +726,7 @@ object DriveChatStorage {
                 val seenVnClientIds = mutableSetOf<String>()
 
                 // Include VN messages BEFORE applyCloudBatch so REACT/PIN/HIDE events apply to VN too
-                docPage?.documents?.forEach { doc ->
+                docList.forEach { doc ->
                     val fields = parseV2Fields(target, doc.caption) ?: return@forEach
                     if (fields["Type"]?.uppercase() != "VN") return@forEach
                     val cId = fields["MsgID"].orEmpty()
@@ -744,11 +775,15 @@ object DriveChatStorage {
         context: Context,
         telegramClient: TelegramClient?,
         chatId: Long?,
-        target: DriveEntry
+        target: DriveEntry,
+        persist: Boolean = true
     ): List<DriveChatMessage> {
         val result = syncPullPage(telegramClient, chatId, target, fromMessageId = 0L, batchSize = 50).messages
-        if (result.isNotEmpty()) {
-            saveLocal(context, roomKey(target), result)
+        if (persist && result.isNotEmpty()) {
+            // Never overwrite the cache with only the newest page: that would wipe older history
+            // that was loaded by scrolling up.
+            val key = roomKey(target)
+            saveLocal(context, key, mergeFirstPage(result, loadLocal(context, key)))
         }
         return result
     }
@@ -1031,7 +1066,12 @@ fun DriveChatDialog(
     var endOfHistoryReached by remember(roomKey) { mutableStateOf(false) }
     var lastAttemptedCursor by remember(roomKey) { mutableStateOf(-1L) }
     var membersMap by remember(sharedChatId) { mutableStateOf<Map<Long, SharedMemberInfo>>(emptyMap()) }
-    var profilesMap by remember(sharedChatId) { mutableStateOf<Map<Long, DriveUserProfile>>(emptyMap()) }
+    var profilesMap by remember(sharedChatId) {
+        mutableStateOf<Map<Long, DriveUserProfile>>(
+            (messages.map { it.senderId } + currentUserId).filter { it != 0L }.distinct()
+                .associateWith { DriveProfileStorage.loadLocal(context, it) }
+        )
+    }
 
     fun resolveSenderName(senderId: Long, storedName: String): String {
         val profNick = profilesMap[senderId]?.nickname?.trim().orEmpty()
@@ -1373,7 +1413,7 @@ fun DriveChatDialog(
         }
     }
     var profileCardTarget by remember { mutableStateOf<Triple<Long, String, Pair<String?, String?>>?>(null) }
-    var isSyncing by remember { mutableStateOf(false) }
+    var isSyncing by remember(roomKey) { mutableStateOf(true) }
     var typingUsers by remember(roomKey) { mutableStateOf<List<String>>(emptyList()) }
     var lastTypingPing by remember(roomKey) { mutableStateOf(0L) }
     val pinnedMessages = remember(messages) { messages.filter { it.pinned } }
@@ -1385,11 +1425,19 @@ fun DriveChatDialog(
             runCatching { telegramClient.openChat(sharedChatId) }
             telegramClient.messageChanges(sharedChatId).collect {
                 val firstPage = DriveChatStorage.syncPullPage(telegramClient, sharedChatId, target, fromMessageId = 0L, batchSize = 50)
-                if (firstPage.messages.isNotEmpty() || messages.isEmpty()) {
-                    messages = DriveChatStorage.mergeWithPending(firstPage.messages, messages)
+                if (firstPage.messages.isNotEmpty()) {
+                    val merged = DriveChatStorage.mergeFirstPage(firstPage.messages, messages)
+                    if (merged != messages) {
+                        messages = merged
+                        DriveChatStorage.saveLocal(context, roomKey, merged)
+                    }
                 }
-                oldestMessageId = firstPage.oldestMessageId
-                hasMoreMessages = firstPage.hasMore
+                // Only seed the pagination cursor when nothing was loaded yet; never rewind it while
+                // older pages are already on screen.
+                if (oldestMessageId <= 0L && firstPage.oldestMessageId > 0L) {
+                    oldestMessageId = firstPage.oldestMessageId
+                    hasMoreMessages = firstPage.hasMore
+                }
                 DriveChatStorage.markRead(context, roomKey)
             }
         }
@@ -1431,7 +1479,8 @@ fun DriveChatDialog(
     LaunchedEffect(roomKey, sharedChatId) {
         while (true) {
             delay(3200L)
-            val pulled = DriveChatStorage.syncPull(context, telegramClient, sharedChatId, target)
+            if (isLoadingMore || isSyncing) continue
+            val pulled = DriveChatStorage.syncPull(context, telegramClient, sharedChatId, target, persist = false)
             val missingProfileIds = pulled.map { it.senderId }.filter { it != 0L && !profilesMap.containsKey(it) }.distinct()
             if (missingProfileIds.isNotEmpty()) {
                 missingProfileIds.forEach { uid ->
@@ -1442,11 +1491,12 @@ fun DriveChatDialog(
                 }
             }
             val prevIds = messages.map { it.id }.toSet()
-            val merged = DriveChatStorage.mergeWithPending(pulled, messages)
+            val merged = DriveChatStorage.mergeFirstPage(pulled, messages)
             if (merged != messages) {
                 val newlyArrived = merged.filter { it.id !in prevIds }
                 if (merged.isNotEmpty() || messages.isEmpty()) {
                     messages = merged
+                    DriveChatStorage.saveLocal(context, roomKey, merged)
                 }
                 val incomingFromOthers = newlyArrived.filter { it.senderId != currentUserId }
                 if (incomingFromOthers.isNotEmpty()) {
@@ -1532,14 +1582,23 @@ fun DriveChatDialog(
             fromMessageId = 0L,
             batchSize = 100
         )
-        if (firstLoadedPage.messages.isNotEmpty() || messages.isEmpty()) {
-            messages = DriveChatStorage.mergeWithPending(firstLoadedPage.messages, messages)
-        }
         if (firstLoadedPage.messages.isNotEmpty()) {
-            DriveChatStorage.saveLocal(context, roomKey, firstLoadedPage.messages)
+            val merged = DriveChatStorage.mergeFirstPage(firstLoadedPage.messages, messages)
+            messages = merged
+            DriveChatStorage.saveLocal(context, roomKey, merged)
         }
-        oldestMessageId = firstLoadedPage.oldestMessageId
-        hasMoreMessages = firstLoadedPage.hasMore
+        if (firstLoadedPage.oldestMessageId > 0L) {
+            oldestMessageId = firstLoadedPage.oldestMessageId
+            hasMoreMessages = firstLoadedPage.hasMore
+        } else {
+            // First page could not be fetched (offline / timeout): continue paging from the oldest
+            // cached Telegram message so scrolling up still works once the connection is back.
+            val cachedOldest = messages.mapNotNull { it.id.removePrefix("tg_").toLongOrNull() }.minOrNull()
+            if (cachedOldest != null && cachedOldest > 0L) {
+                oldestMessageId = cachedOldest
+                hasMoreMessages = true
+            }
+        }
         val initialSenderIds = (messages.map { it.senderId } + currentUserId).filter { it != 0L }.distinct()
         if (initialSenderIds.isNotEmpty()) {
             val localLoaded = initialSenderIds.associateWith { DriveProfileStorage.loadLocal(context, it) }
@@ -1563,27 +1622,36 @@ fun DriveChatDialog(
         DriveChatStorage.markRead(context, roomKey)
     }
 
-    // Infinite scroll: load older batch (100 messages) smoothly via snapshotFlow (Discord/WhatsApp style)
+    // Infinite scroll: load older history when the user is near the top.
+    // The effect watches (nearTop, canLoad, cursor) so it re-fires by itself when a batch only
+    // contained other folders' messages (cursor advanced, nothing visible added) and keeps scanning
+    // until something shows up or Telegram has nothing older. The list keeps its position because
+    // items are keyed by message id and the spinner is an overlay instead of a list item.
+    var loadRetryTick by remember(roomKey) { mutableStateOf(0) }
     LaunchedEffect(roomKey, sharedChatId) {
-        snapshotFlow { listState.firstVisibleItemIndex }
+        var failures = 0
+        snapshotFlow {
+            listOf(
+                listState.firstVisibleItemIndex <= 6,
+                hasMoreMessages && !isLoadingMore && !isSyncing,
+                oldestMessageId,
+                loadRetryTick
+            )
+        }
             .distinctUntilChanged()
-            .collect { firstIdx ->
-                if (!hasMoreMessages || isLoadingMore || oldestMessageId <= 0L || firstIdx > 5 || messages.isEmpty()) {
+            .collect { state ->
+                val nearTop = state[0] as Boolean
+                val canLoad = state[1] as Boolean
+                val cursorToLoad = state[2] as Long
+                if (!nearTop) {
+                    // Scrolling away re-arms a cursor whose last attempt failed.
+                    lastAttemptedCursor = -1L
                     return@collect
                 }
-                val cursorToLoad = oldestMessageId
-                if (cursorToLoad == lastAttemptedCursor) {
-                    return@collect
-                }
-                delay(120L)
-                if (!hasMoreMessages || isLoadingMore || oldestMessageId != cursorToLoad || listState.firstVisibleItemIndex > 5) {
-                    return@collect
-                }
+                if (!canLoad || cursorToLoad <= 0L || messages.isEmpty()) return@collect
+                if (cursorToLoad == lastAttemptedCursor) return@collect
                 lastAttemptedCursor = cursorToLoad
                 isLoadingMore = true
-                val prevSize = messages.size
-                val prevIndex = listState.firstVisibleItemIndex
-                val prevOffset = listState.firstVisibleItemScrollOffset
                 try {
                     val olderPage = DriveChatStorage.syncPullPage(
                         telegramClient = telegramClient,
@@ -1593,28 +1661,31 @@ fun DriveChatDialog(
                         batchSize = 100,
                         existing = messages
                     )
-                    if (olderPage.messages.isNotEmpty()) {
-                        messages = DriveChatStorage.mergeWithPending(olderPage.messages, messages)
+                    val before = messages.size
+                    val merged = DriveChatStorage.mergeOlder(olderPage.messages, messages)
+                    if (merged.size != before) {
+                        messages = merged
+                        DriveChatStorage.saveLocal(context, roomKey, merged)
                     }
-                    val cursorAdvanced = olderPage.oldestMessageId > 0L && olderPage.oldestMessageId < cursorToLoad
-                    if (olderPage.oldestMessageId > 0L) {
+                    val advanced = olderPage.oldestMessageId in 1 until cursorToLoad
+                    if (advanced) {
                         oldestMessageId = olderPage.oldestMessageId
+                        failures = 0
                     }
-                    val added = (messages.size - prevSize).coerceAtLeast(0)
-                    if (added > 0) {
-                        DriveChatStorage.saveLocal(context, roomKey, messages)
-                        runCatching { listState.scrollToItem(prevIndex + added, prevOffset) }
-                        hasMoreMessages = olderPage.hasMore
-                        if (!olderPage.hasMore) endOfHistoryReached = true
-                    } else if (olderPage.hasMore && cursorAdvanced) {
-                        // This batch had only other folders' messages; allow next older cursor
-                        hasMoreMessages = true
-                    } else {
-                        hasMoreMessages = false
+                    hasMoreMessages = olderPage.hasMore
+                    if (!olderPage.hasMore) {
                         endOfHistoryReached = true
+                    } else if (!advanced) {
+                        failures++
                     }
                 } finally {
                     isLoadingMore = false
+                }
+                if (hasMoreMessages && failures in 1..3) {
+                    // Transient failure (timeout / no network): try again shortly.
+                    delay(2_000L)
+                    lastAttemptedCursor = -1L
+                    loadRetryTick++
                 }
             }
     }
@@ -1831,9 +1902,11 @@ fun DriveChatDialog(
                         DriveHaptics.tap(view)
                         scope.launch {
                             isSyncing = true
-                            val pulledMessages = DriveChatStorage.syncPull(context, telegramClient, sharedChatId, target)
+                            val pulledMessages = DriveChatStorage.syncPull(context, telegramClient, sharedChatId, target, persist = false)
                             if (pulledMessages.isNotEmpty()) {
-                                messages = DriveChatStorage.mergeWithPending(pulledMessages, messages)
+                                val merged = DriveChatStorage.mergeFirstPage(pulledMessages, messages)
+                                messages = merged
+                                DriveChatStorage.saveLocal(context, roomKey, merged)
                             }
                             val senderIds = (pulledMessages.map { it.senderId } + currentUserId).filter { it != 0L }.distinct()
                             senderIds.forEach { uid ->
@@ -1936,7 +2009,13 @@ fun DriveChatDialog(
 
             // Message List
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (messages.isEmpty()) {
+                if (messages.isEmpty() && isSyncing) {
+                    CircularProgressIndicator(
+                        color = ChatAccentWhite,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.align(Alignment.Center).size(24.dp)
+                    )
+                } else if (messages.isEmpty()) {
                     Column(
                         modifier = Modifier.align(Alignment.Center).padding(32.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
@@ -1970,20 +2049,7 @@ fun DriveChatDialog(
                         modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        if (isLoadingMore) {
-                            item(key = "loading_more_top") {
-                                Box(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CircularProgressIndicator(
-                                        color = ChatAccentWhite,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        } else if (endOfHistoryReached && messages.isNotEmpty()) {
+                        if (endOfHistoryReached && messages.isNotEmpty() && !isLoadingMore) {
                             item(key = "end_of_history_top") {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -2354,6 +2420,21 @@ fun DriveChatDialog(
                                     }
                                 }
                             }
+                            }
+                        }
+                    }
+                    if (isLoadingMore && messages.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+                            shape = CircleShape,
+                            color = ChatSurface.copy(alpha = 0.92f)
+                        ) {
+                            Box(modifier = Modifier.padding(8.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(
+                                    color = ChatAccentWhite,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }

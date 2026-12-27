@@ -1565,6 +1565,91 @@ class TdLibTelegramClient(
         Unit
     }
 
+    /**
+     * Sequential history traversal through [TdApi.GetChatHistory] (offset 0, so the cursor message
+     * itself is returned and filtered out). TDLib may answer with fewer messages than asked, so this
+     * keeps walking older until [limit] raw messages are collected or Telegram returns nothing older.
+     * Falls back to search once if history comes back completely empty.
+     */
+    override suspend fun fetchChatHistoryPage(
+        chatId: Long,
+        fromMessageId: Long,
+        limit: Int
+    ): ChatHistoryPage {
+        if (fromMessageId == 0L) {
+            runCatching { send<TdApi.Ok>(TdApi.OpenChat(chatId)) }
+        }
+        val wanted = limit.coerceIn(1, HISTORY_PAGE_MAX)
+        val collected = ArrayList<TdApi.Message>()
+        var cursor = fromMessageId
+        var calls = 0
+        var emptyRetries = 0
+        var failed = false
+        while (collected.size < wanted && calls++ < HISTORY_MAX_CALLS) {
+            val ask = (wanted - collected.size + if (cursor != 0L) 1 else 0).coerceIn(1, HISTORY_PAGE_MAX)
+            val raw = runCatching {
+                send<TdApi.Messages>(TdApi.GetChatHistory(chatId, cursor, 0, ask, false))
+            }.onFailure {
+                SafeLog.d(TAG, "GetChatHistory failed: ${it.message}")
+            }.getOrNull()
+            if (raw == null) {
+                failed = true
+                break
+            }
+            val older = raw.messages.orEmpty().filterNotNull().filter { cursor == 0L || it.id < cursor }
+            if (older.isEmpty()) {
+                val maxRetries = if (cursor == 0L) HISTORY_RETRIES else HISTORY_END_RETRIES
+                if (emptyRetries++ < maxRetries) {
+                    delay(HISTORY_RETRY_MS.milliseconds)
+                    continue
+                }
+                break
+            }
+            emptyRetries = 0
+            collected.addAll(older)
+            cursor = older.minOf { it.id }
+        }
+
+        if (collected.isEmpty() && !failed) {
+            // History can be empty on a fresh session; search answers from the server.
+            runCatching { searchMessages(chatId, fromMessageId, wanted) }.getOrNull()?.let { found ->
+                collected.addAll(
+                    found.messages.orEmpty().filterNotNull()
+                        .filter { fromMessageId == 0L || it.id < fromMessageId }
+                )
+            }
+        }
+        if (collected.isEmpty() && failed) {
+            throw TelegramException(500, "History request failed")
+        }
+
+        val distinct = collected.distinctBy { it.id }.sortedByDescending { it.id }
+        val oldest = distinct.lastOrNull()?.id ?: 0L
+        SafeLog.d(
+            TAG,
+            "History from=$fromMessageId raw=${distinct.size} calls=$calls next=$oldest"
+        )
+        return ChatHistoryPage(
+            texts = distinct.mapNotNull { it.toTextMessage() },
+            documents = distinct.mapNotNull { it.toRemoteDocument() },
+            nextFromMessageId = oldest,
+            rawCount = distinct.size
+        )
+    }
+
+    private fun TdApi.Message.toTextMessage(): TelegramTextMessage? {
+        val textContent = content as? TdApi.MessageText ?: return null
+        val rawText = textContent.text?.text ?: return null
+        val fromUserId = (senderId as? TdApi.MessageSenderUser)?.userId ?: 0L
+        return TelegramTextMessage(
+            messageId = id,
+            senderId = fromUserId,
+            text = rawText,
+            timestampMs = date.toLong() * 1000L,
+            isEdited = editDate > 0
+        )
+    }
+
     override suspend fun fetchTextMessages(
         chatId: Long,
         fromMessageId: Long,
@@ -1771,6 +1856,9 @@ class TdLibTelegramClient(
             "teledrive.keybackup"
         )
         private const val HISTORY_RETRIES = 3
+        private const val HISTORY_END_RETRIES = 1
+        private const val HISTORY_MAX_CALLS = 6
+        private const val HISTORY_PAGE_MAX = 100
         private const val HISTORY_RETRY_MS = 400L
         private const val PHOTO_PRIORITY = 16
         private const val PHOTO_UPDATE_WAIT_MS = 15_000L

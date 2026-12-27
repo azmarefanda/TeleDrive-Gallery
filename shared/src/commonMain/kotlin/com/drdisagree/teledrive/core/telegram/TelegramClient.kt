@@ -2,6 +2,8 @@ package com.drdisagree.teledrive.core.telegram
 
 import com.drdisagree.teledrive.domain.model.Country
 import com.drdisagree.teledrive.domain.model.LinkMetadata
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -202,6 +204,33 @@ interface TelegramClient {
     suspend fun fetchTextMessages(chatId: Long, fromMessageId: Long = 0L, limit: Int = 80): List<TelegramTextMessage> =
         emptyList()
 
+    /**
+     * One sequential history page (newest -> oldest) holding BOTH plain text messages and
+     * documents/voice notes, so chat pagination needs a single round-trip and a single cursor.
+     *
+     * [ChatHistoryPage.nextFromMessageId] is the id of the oldest RAW message scanned (even when it
+     * mapped to neither text nor document) and is 0 only when Telegram has no older messages.
+     * The default implementation falls back to the two legacy calls.
+     */
+    suspend fun fetchChatHistoryPage(chatId: Long, fromMessageId: Long, limit: Int): ChatHistoryPage =
+        coroutineScope {
+            val textJob = async { runCatching { fetchTextMessages(chatId, fromMessageId, limit) }.getOrNull() }
+            val docJob = async { runCatching { fetchDocuments(chatId, fromMessageId, limit) }.getOrNull() }
+            val texts = textJob.await().orEmpty()
+            val docPage = docJob.await()
+            val docs = docPage?.documents.orEmpty()
+            val oldest = (texts.map { it.messageId } + docs.map { it.messageId })
+                .filter { it > 0L }
+                .minOrNull() ?: 0L
+            val next = docPage?.nextFromMessageId?.takeIf { it > 0L } ?: oldest
+            ChatHistoryPage(
+                texts = texts,
+                documents = docs,
+                nextFromMessageId = next,
+                rawCount = texts.size + docs.size
+            )
+        }
+
     /** Emits a Telegram typing indicator in the chat (best-effort). */
     suspend fun sendTypingAction(chatId: Long) = Unit
 
@@ -233,6 +262,15 @@ interface TelegramClient {
     /** Stops a typing action inside a Forum Topic (or General when topicId == 0L). */
     suspend fun sendStopTypingActionInTopic(chatId: Long, topicId: Long) = sendStopTypingAction(chatId)
 }
+
+data class ChatHistoryPage(
+    val texts: List<TelegramTextMessage>,
+    val documents: List<RemoteDocument>,
+    /** Cursor for the next (older) page; 0 when Telegram has nothing older. */
+    val nextFromMessageId: Long,
+    /** Raw messages scanned for this page, including ones that mapped to nothing. */
+    val rawCount: Int = 0
+)
 
 data class TelegramTextMessage(
     val messageId: Long,
