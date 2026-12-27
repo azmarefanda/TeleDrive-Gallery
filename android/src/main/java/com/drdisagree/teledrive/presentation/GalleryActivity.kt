@@ -361,10 +361,22 @@ class GalleryActivity : ComponentActivity() {
     private val sync: SyncRepository by inject()
 
     private var refresh by mutableIntStateOf(0)
+    private var isPickerActivity by mutableStateOf(false)
 
     override fun onResume() {
         super.onResume()
+        pickerMode = isPickerActivity
+        pickerMimeFilter = if (isPickerActivity) intent.type else null
         refresh++
+    }
+
+    override fun onDestroy() {
+        if (isPickerActivity) {
+            pickerMode = false
+            pickerMimeFilter = null
+            picks.clear()
+        }
+        super.onDestroy()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -448,18 +460,15 @@ class GalleryActivity : ComponentActivity() {
         enableEdgeToEdge()
         val firstOpen = savedInstanceState == null
         lifecycleScope.launch(Dispatchers.IO) { runCatching { cleanShared(this@GalleryActivity) } }
-        pickerMode = intent.action == Intent.ACTION_GET_CONTENT ||
+        isPickerActivity = intent.action == Intent.ACTION_GET_CONTENT ||
             intent.action == Intent.ACTION_PICK ||
             intent.action == "android.provider.action.PICK_IMAGES"
-        pickerMultiple = pickerMode && (
+        pickerMode = isPickerActivity
+        pickerMultiple = isPickerActivity && (
             intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false) ||
                 intent.getIntExtra("android.provider.extra.PICK_IMAGES_MAX", 1) > 1
             )
-        if (pickerMode) {
-            pickerMimeFilter = intent.type
-        } else {
-            pickerMimeFilter = null
-        }
+        pickerMimeFilter = if (isPickerActivity) intent.type else null
         picks.clear()
         onPick = { chosen -> deliver(chosen) }
 
@@ -512,7 +521,7 @@ class GalleryActivity : ComponentActivity() {
                     Gallery(refresh, cloud) { refresh++ }
 
                     AnimatedVisibility(
-                        visible = !pickerMode && showSettingsScreen,
+                        visible = !isPickerActivity && showSettingsScreen,
                         enter = slideInHorizontally(tween(380, easing = FastOutSlowInEasing)) { it } +
                             fadeIn(tween(320, easing = FastOutSlowInEasing)),
                         exit = slideOutHorizontally(tween(350, easing = FastOutSlowInEasing)) { it } +
@@ -526,7 +535,7 @@ class GalleryActivity : ComponentActivity() {
                     }
 
                     AnimatedVisibility(
-                        visible = !pickerMode && showRecentlyDeleted,
+                        visible = !isPickerActivity && showRecentlyDeleted,
                         enter = slideInHorizontally(tween(380, easing = FastOutSlowInEasing)) { it } +
                             fadeIn(tween(320, easing = FastOutSlowInEasing)),
                         exit = slideOutHorizontally(tween(350, easing = FastOutSlowInEasing)) { it } +
@@ -539,7 +548,7 @@ class GalleryActivity : ComponentActivity() {
                     }
 
                     AnimatedVisibility(
-                        visible = !pickerMode && showDriveMode,
+                        visible = !isPickerActivity && showDriveMode,
                         enter = slideInHorizontally(tween(380, easing = FastOutSlowInEasing)) { it } +
                             fadeIn(tween(320, easing = FastOutSlowInEasing)),
                         exit = slideOutHorizontally(tween(350, easing = FastOutSlowInEasing)) { it } +
@@ -552,7 +561,7 @@ class GalleryActivity : ComponentActivity() {
                     }
 
                     AnimatedVisibility(
-                        visible = !pickerMode && activeCreativity != null,
+                        visible = !isPickerActivity && activeCreativity != null,
                         enter = slideInHorizontally(tween(380, easing = FastOutSlowInEasing)) { it } +
                             fadeIn(tween(320, easing = FastOutSlowInEasing)),
                         exit = slideOutHorizontally(tween(350, easing = FastOutSlowInEasing)) { it } +
@@ -567,7 +576,7 @@ class GalleryActivity : ComponentActivity() {
                         )
                     }
                 }
-                if (firstOpen && !pickerMode) Welcome()
+                if (firstOpen && !isPickerActivity) Welcome()
             }
             LaunchedEffect(columns) {
                 prefs.edit().putInt("columns", columns).apply()
@@ -786,6 +795,7 @@ class GalleryActivity : ComponentActivity() {
                     uris.drop(1).forEach { addItem(ClipData.Item(it)) }
                 }
                 setResult(RESULT_OK, result)
+                pickerMode = false
                 pickerMimeFilter = null
                 picks.clear()
                 finish()
