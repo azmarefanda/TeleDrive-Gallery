@@ -499,7 +499,13 @@ class GalleryActivity : ComponentActivity() {
                 WindowCompat.getInsetsController(window, window.decorView)
                     .isAppearanceLightStatusBars = appTheme == "Light"
             }
+            val appLayoutDir = if (AppI18n.langCode == "ar") {
+                androidx.compose.ui.unit.LayoutDirection.Rtl
+            } else {
+                androidx.compose.ui.unit.LayoutDirection.Ltr
+            }
             CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalLayoutDirection provides appLayoutDir,
                 LocalCloudThumb provides { f ->
                     val chat = f.chatId; val message = f.messageId
                     if (chat == null || message == null) null else telegram.fetchThumbnail(chat, message)

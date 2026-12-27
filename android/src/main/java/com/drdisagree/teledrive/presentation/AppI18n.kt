@@ -58,8 +58,14 @@ object AppI18n {
             Locale.setDefault(locale)
             val config = Configuration(context.resources.configuration)
             config.setLocale(locale)
+            config.setLayoutDirection(locale)
             @Suppress("DEPRECATION")
             context.resources.updateConfiguration(config, context.resources.displayMetrics)
+            if (context is android.app.Activity) {
+                context.window.decorView.layoutDirection =
+                    if (code == "ar") android.view.View.LAYOUT_DIRECTION_RTL
+                    else android.view.View.LAYOUT_DIRECTION_LTR
+            }
         }
     }
 
