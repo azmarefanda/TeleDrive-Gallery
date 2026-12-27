@@ -1291,7 +1291,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                listOf("Photos" to 0, "Albums" to 1).forEach { (name, page) ->
+                listOf(AppI18n.tr("photos") to 0, AppI18n.tr("albums") to 1).forEach { (name, page) ->
                     val selected = pagerState.currentPage == page
                     Row(
                         Modifier.clip(RoundedCornerShape(28.dp))
@@ -1842,7 +1842,8 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
     SideEffect { viewerQueue = sortedMedia.map { Pick(it.uri, it.video, it.cloud, it.backedUp) } }
 
     val datesHidden = title != null && title in hideDatesInAlbums
-    val days by produceState(emptyMap<String, List<Media>>(), sortedMedia, datesHidden, albumInnerSortMode, albumInnerSortAsc) {
+    val currentLangKey = AppI18n.langCode
+    val days by produceState(emptyMap<String, List<Media>>(), sortedMedia, datesHidden, albumInnerSortMode, albumInnerSortAsc, currentLangKey) {
         value = withContext(Dispatchers.Default) {
             if (datesHidden || (title != null && (albumInnerSortMode == "Filename" || albumInnerSortMode == "File size"))) {
                 mapOf("" to sortedMedia)
@@ -2164,15 +2165,15 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                     )
                     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         val videos = media.count { it.video }
-                        Text("${media.size - videos} photos and $videos videos", color = fg, fontSize = 14.sp)
+                        Text(String.format(java.util.Locale.getDefault(), AppI18n.tr("photos_and_videos"), media.size - videos, videos), color = fg, fontSize = 14.sp)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                if (signedIn) "TeleDrive Cloud: $cloudCount files" else "Keep your photos and videos safe ",
+                                if (signedIn) "TeleDrive Cloud: $cloudCount ${AppI18n.tr("files_word")}" else AppI18n.tr("keep_safe"),
                                 color = fg.copy(alpha = 0.6f),
                                 fontSize = 13.sp
                             )
                             Text(
-                                if (signedIn) (if (cloudStatus.isNotEmpty()) " · $cloudStatus" else " · Sync ›") else "Turn on ›",
+                                if (signedIn) (if (cloudStatus.isNotEmpty()) " · $cloudStatus" else " · ${AppI18n.tr("sync_now")} ›") else "${AppI18n.tr("turn_on")} ›",
                                 color = MiuiBlue,
                                 fontSize = 13.sp,
                                 modifier = Modifier.clickable {
@@ -2981,7 +2982,7 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
             }
         }
         Text(
-            "Recently deleted",
+            AppI18n.tr("recently_deleted"),
             color = Color.White,
             fontSize = 30.sp,
             fontWeight = FontWeight.Light,
@@ -3672,7 +3673,7 @@ private fun MiuiAllAlbumsScreen(
                     )
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("More albums", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(AppI18n.tr("more_albums"), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         Text(
                             if (moreAlbumsCount == 0) "No albums yet" else "$moreAlbumsCount album(s) hidden from All photos",
                             color = Color.Gray,
@@ -3790,7 +3791,7 @@ private fun MiuiAllAlbumsScreen(
                     ) {
                         Icon(Icons.Rounded.DeleteOutline, null, tint = MiuiBlue)
                         Spacer(Modifier.width(12.dp))
-                        Text("Move to More albums", color = MiuiBlue, fontSize = 14.sp)
+                        Text(AppI18n.tr("move_to_more_albums"), color = MiuiBlue, fontSize = 14.sp)
                     }
                 }
             },
@@ -3887,14 +3888,14 @@ private fun MiuiMoreAlbumsScreen(
             }
         }
         Text(
-            "More albums",
+            AppI18n.tr("more_albums"),
             color = Color.White,
             fontSize = 30.sp,
             fontWeight = FontWeight.Light,
             modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)
         )
         Text(
-            "Albums here are hidden from All photos. Long-press an album to remove it.",
+            AppI18n.tr("more_albums_sub"),
             color = Color.Gray,
             fontSize = 12.sp,
             lineHeight = 16.sp,
@@ -3902,7 +3903,7 @@ private fun MiuiMoreAlbumsScreen(
         )
         if (albums.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No albums in More albums", color = Color.Gray, fontSize = 14.sp)
+                Text(AppI18n.tr("no_more_albums"), color = Color.Gray, fontSize = 14.sp)
             }
         } else {
             LazyVerticalGrid(

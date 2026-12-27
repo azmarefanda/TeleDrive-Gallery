@@ -1249,7 +1249,7 @@ fun DriveScreen(
                                 if (searchQuery.isEmpty()) {
                                     Text(
                                         text = when {
-                                            selectedIds.isNotEmpty() -> "${selectedIds.size} selected"
+                                            selectedIds.isNotEmpty() -> "${selectedIds.size} ${AppI18n.tr("selected_suffix")}"
                                             breadcrumbs.isNotEmpty() -> "${AppI18n.tr("search_in")} ${breadcrumbs.last().name}"
                                             activeTab == DriveNavTab.RECENT -> AppI18n.tr("search_recent")
                                             activeTab == DriveNavTab.STARRED -> AppI18n.tr("search_starred")
@@ -2071,11 +2071,11 @@ fun DriveScreen(
                     Spacer(Modifier.height(16.dp))
                     Text(
                         text = when (activeTab) {
-                            DriveNavTab.TRASH -> "Trash is empty"
+                            DriveNavTab.TRASH -> AppI18n.tr("trash_empty")
                             DriveNavTab.PROFILE -> AppI18n.tr("profile")
                             DriveNavTab.STARRED -> AppI18n.tr("no_starred")
-                            DriveNavTab.RECENT -> "No recent files"
-                            DriveNavTab.HOME -> "No folders or files yet"
+                            DriveNavTab.RECENT -> AppI18n.tr("no_recent")
+                            DriveNavTab.HOME -> AppI18n.tr("no_home")
                         },
                         style = MaterialTheme.typography.titleMedium,
                         color = DarkTextPrimary,
@@ -2085,11 +2085,11 @@ fun DriveScreen(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = when (activeTab) {
-                            DriveNavTab.TRASH -> "Deleted items stay here for 30 days before permanent removal."
+                            DriveNavTab.TRASH -> AppI18n.tr("trash_empty_sub")
                             DriveNavTab.PROFILE -> ""
                             DriveNavTab.STARRED -> AppI18n.tr("no_starred_sub")
-                            DriveNavTab.RECENT -> "Files you upload or open will appear here."
-                            DriveNavTab.HOME -> "Tap the + button to create a folder or upload files."
+                            DriveNavTab.RECENT -> AppI18n.tr("no_recent_sub")
+                            DriveNavTab.HOME -> AppI18n.tr("no_home_sub")
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = DarkTextSecondary,
