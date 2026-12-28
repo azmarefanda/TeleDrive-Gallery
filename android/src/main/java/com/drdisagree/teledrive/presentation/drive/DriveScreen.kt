@@ -73,6 +73,8 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
@@ -3337,28 +3339,101 @@ fun DriveScreen(
             Column(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black)
+                    .background(DarkBg)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
                     .padding(top = 36.dp, bottom = 28.dp)
             ) {
                 IconButton(onClick = { showDriveSettingsDialog = false }) {
-                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = DarkTextPrimary)
                 }
                 Text(
                     "Drive",
-                    color = Color.White,
+                    color = DarkTextPrimary,
                     fontSize = 32.sp,
                     fontWeight = FontWeight.Light,
                     modifier = Modifier.padding(start = 8.dp, bottom = 20.dp)
                 )
 
-                Text(AppI18n.tr("display"), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+                // Appearance Theme Switcher (Dark / Light)
+                Text("Appearance", color = DarkTextSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(DarkCard)
+                        .padding(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val isLightSelected = AppThemeState.isLight
+                    val isDarkSelected = !isLightSelected
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isDarkSelected) DarkAccent else Color.Transparent)
+                            .clickable {
+                                DriveHaptics.tap(view)
+                                AppThemeState.setTheme("Dark")
+                                context.getSharedPreferences("teledrive_gallery_prefs", Context.MODE_PRIVATE)
+                                    .edit().putString("appTheme", "Dark").apply()
+                            }
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DarkMode,
+                            contentDescription = "Dark",
+                            tint = if (isDarkSelected) DarkOnAccent else DarkTextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Dark",
+                            color = if (isDarkSelected) DarkOnAccent else DarkTextSecondary,
+                            fontSize = 14.sp,
+                            fontWeight = if (isDarkSelected) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                    }
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isLightSelected) DarkAccent else Color.Transparent)
+                            .clickable {
+                                DriveHaptics.tap(view)
+                                AppThemeState.setTheme("Light")
+                                context.getSharedPreferences("teledrive_gallery_prefs", Context.MODE_PRIVATE)
+                                    .edit().putString("appTheme", "Light").apply()
+                            }
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LightMode,
+                            contentDescription = "Light",
+                            tint = if (isLightSelected) DarkOnAccent else DarkTextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Light",
+                            color = if (isLightSelected) DarkOnAccent else DarkTextSecondary,
+                            fontSize = 14.sp,
+                            fontWeight = if (isLightSelected) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+                Text(AppI18n.tr("display"), color = DarkTextSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF1A1A1A))
+                        .background(DarkCard)
                         .clickable {
                             viewMode = if (viewMode == DriveViewMode.GRID) DriveViewMode.LIST else DriveViewMode.GRID
                         }
@@ -3368,48 +3443,48 @@ fun DriveScreen(
                     Icon(
                         imageVector = if (viewMode == DriveViewMode.GRID) Icons.Rounded.GridView else Icons.Rounded.ViewList,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = DarkTextPrimary,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(AppI18n.tr("default_layout"), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(AppI18n.tr("default_layout"), color = DarkTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         Text(
                             if (viewMode == DriveViewMode.GRID) AppI18n.tr("grid_view") else AppI18n.tr("list_view"),
-                            color = Color.Gray,
+                            color = DarkTextSecondary,
                             fontSize = 12.sp
                         )
                     }
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.Gray)
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = DarkTextSecondary)
                 }
 
                 Spacer(Modifier.height(16.dp))
-                Text(AppI18n.tr("general"), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+                Text(AppI18n.tr("general"), color = DarkTextSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF1A1A1A))
+                        .background(DarkCard)
                         .clickable { showLanguageDialog = true }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Language, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Rounded.Language, contentDescription = null, tint = DarkTextPrimary, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(AppI18n.tr("language"), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text(currentLangLabel, color = Color.Gray, fontSize = 12.sp)
+                        Text(AppI18n.tr("language"), color = DarkTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(currentLangLabel, color = DarkTextSecondary, fontSize = 12.sp)
                     }
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.Gray)
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = DarkTextSecondary)
                 }
 
                 Spacer(Modifier.height(16.dp))
-                Text(AppI18n.tr("storage"), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+                Text(AppI18n.tr("storage"), color = DarkTextSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF1A1A1A))
+                        .background(DarkCard)
                         .clickable {
                             val cacheDir = java.io.File(context.cacheDir, "drive_uploads")
                             if (cacheDir.exists()) cacheDir.deleteRecursively()
@@ -3421,10 +3496,10 @@ fun DriveScreen(
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = DarkDanger, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(AppI18n.tr("clear_cache"), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text(AppI18n.tr("clear_cache_sub"), color = Color.Gray, fontSize = 12.sp)
+                        Text(AppI18n.tr("clear_cache"), color = DarkTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(AppI18n.tr("clear_cache_sub"), color = DarkTextSecondary, fontSize = 12.sp)
                     }
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.Gray)
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = DarkTextSecondary)
                 }
             }
         }
