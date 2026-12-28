@@ -1447,7 +1447,7 @@ class EditActivity : Activity() {
             }
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val nextScale = (state.userScale * detector.scaleFactor).coerceIn(1f, 5f)
-                state = state.copy(userScale = nextScale)
+                state = clampPan(state.copy(userScale = nextScale))
                 invalidate()
                 return true
             }
@@ -1495,6 +1495,27 @@ class EditActivity : Activity() {
             )
         }
 
+        private fun clampPan(s: EditState): EditState {
+            if (baseRect.isEmpty || cropRect.isEmpty) return s
+            val autoFill = if (abs(s.straightenDeg) > 0.05f) {
+                autoFillScaleForRotation(baseRect.width(), baseRect.height(), cropRect.width(), cropRect.height(), s.straightenDeg)
+            } else 1f
+            val effW = baseRect.width() * autoFill * s.userScale
+            val effH = baseRect.height() * autoFill * s.userScale
+            val cx = baseRect.centerX()
+            val cy = baseRect.centerY()
+
+            val minPanX = (cropRect.right - cx) - effW / 2f
+            val maxPanX = (cropRect.left - cx) + effW / 2f
+            val clampedX = if (minPanX > maxPanX) (minPanX + maxPanX) / 2f else s.panX.coerceIn(minPanX, maxPanX)
+
+            val minPanY = (cropRect.bottom - cy) - effH / 2f
+            val maxPanY = (cropRect.top - cy) + effH / 2f
+            val clampedY = if (minPanY > maxPanY) (minPanY + maxPanY) / 2f else s.panY.coerceIn(minPanY, maxPanY)
+
+            return if (clampedX == s.panX && clampedY == s.panY) s else s.copy(panX = clampedX, panY = clampedY)
+        }
+
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             val src = if (comparingOriginal) proxyBitmap else (pixelFxBitmap ?: proxyBitmap)
@@ -1513,6 +1534,7 @@ class EditActivity : Activity() {
                 autoFillScaleForRotation(baseRect.width(), baseRect.height(), cropRect.width(), cropRect.height(), state.straightenDeg)
             } else 1f
             val totalScale = fitScale * autoFill * state.userScale
+            state = clampPan(state)
 
             tmpMatrix.reset()
             tmpMatrix.postTranslate(-src.width / 2f, -src.height / 2f)
@@ -1822,14 +1844,9 @@ class EditActivity : Activity() {
                         state = state.copy(cropLeft = l, cropTop = t, cropRight = r, cropBottom = b, cropRatioName = "Custom", cropRatio = -1f)
                         invalidate(); return true
                     }
-                    // Smooth pan (works when zoomed in or inside Crop)
+                    // Smooth pan strictly clamped to photo bounds (never drags past edges like MIUI)
                     if (state.userScale > 1.01f || activeTool == "Crop") {
-                        val maxPanX = baseRect.width() * (state.userScale - 1f) * 0.6f + dpf(80f)
-                        val maxPanY = baseRect.height() * (state.userScale - 1f) * 0.6f + dpf(80f)
-                        state = state.copy(
-                            panX = (state.panX + dx).coerceIn(-maxPanX, maxPanX),
-                            panY = (state.panY + dy).coerceIn(-maxPanY, maxPanY)
-                        )
+                        state = clampPan(state.copy(panX = state.panX + dx, panY = state.panY + dy))
                         invalidate()
                     }
                     return true
@@ -1878,10 +1895,20 @@ class EditActivity : Activity() {
                     canvas.drawLine(cx + r * 0.6f, cy - r * 0.3f, cx + r * 0.2f, cy - r * 0.7f, p)
                     canvas.drawLine(cx + r * 0.6f, cy - r * 0.3f, cx + r * 0.2f, cy + r * 0.1f, p)
                 }
-                "rotate", "reset_circle" -> {
-                    canvas.drawArc(RectF(cx - r, cy - r, cx + r, cy + r), -40f, 290f, false, p)
-                    canvas.drawLine(cx + r * 0.75f, cy - r * 0.65f, cx + r * 0.75f, cy - r * 0.15f, p)
-                    canvas.drawLine(cx + r * 0.75f, cy - r * 0.15f, cx + r * 0.25f, cy - r * 0.15f, p)
+                "rotate" -> {
+                    // Distinct Xiaomi-style Rotate 90° icon: rounded square + curved clockwise arrow
+                    canvas.drawRoundRect(RectF(cx - r * 0.78f, cy - r * 0.35f, cx + r * 0.45f, cy + r * 0.85f), dpf(2f), dpf(2f), p)
+                    val arcRect = RectF(cx - r * 0.15f, cy - r * 0.92f, cx + r * 0.88f, cy + r * 0.12f)
+                    canvas.drawArc(arcRect, -95f, 105f, false, p)
+                    // Arrow head pointing down on right side
+                    canvas.drawLine(cx + r * 0.86f, cy - r * 0.38f, cx + r * 0.62f, cy - r * 0.56f, p)
+                    canvas.drawLine(cx + r * 0.86f, cy - r * 0.38f, cx + r * 1.02f, cy - r * 0.60f, p)
+                }
+                "reset_circle" -> {
+                    // Distinct Reset icon: counter-clockwise circular arrow
+                    canvas.drawArc(RectF(cx - r * 0.82f, cy - r * 0.82f, cx + r * 0.82f, cy + r * 0.82f), -135f, 285f, false, p)
+                    canvas.drawLine(cx - r * 0.58f, cy - r * 0.58f, cx - r * 0.92f, cy - r * 0.52f, p)
+                    canvas.drawLine(cx - r * 0.58f, cy - r * 0.58f, cx - r * 0.52f, cy - r * 0.92f, p)
                 }
                 "compare" -> {
                     canvas.drawRect(cx - r, cy - r * 0.75f, cx + r, cy + r * 0.75f, p)
