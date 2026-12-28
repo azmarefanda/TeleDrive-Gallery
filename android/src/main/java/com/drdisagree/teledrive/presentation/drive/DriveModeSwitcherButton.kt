@@ -32,10 +32,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.drdisagree.teledrive.presentation.AppI18n
+import com.drdisagree.teledrive.presentation.AppThemeState
 
-private val DrivePopupBg = Color(0xFF1C1C1E)
+private val DrivePopupBg get() = if (AppThemeState.isLight) Color.White else Color(0xFF1C1C1E)
+private val DrivePopupTitle get() = if (AppThemeState.isLight) Color(0xFF111114) else Color.White
 private val DriveAccent = Color(0xFF0D84FF)
-private val DriveTextSecondary = Color(0xFFA0A0A8)
+private val DriveTextSecondary get() = if (AppThemeState.isLight) Color(0xFF6E6E73) else Color(0xFFA0A0A8)
 
 /**
  * Letakkan composable ini di kiri atas header GalleryActivity.
@@ -89,13 +91,13 @@ fun DriveModeSwitcherButton(
         AlertDialog(
             onDismissRequest = { showConfirm = false },
             containerColor = DrivePopupBg,
-            titleContentColor = Color.White,
+            titleContentColor = DrivePopupTitle,
             textContentColor = DriveTextSecondary,
             shape = RoundedCornerShape(28.dp),
             title = {
                 Text(
                     text = AppI18n.tr("switch_drive_title"),
-                    color = Color.White,
+                    color = DrivePopupTitle,
                     fontWeight = FontWeight.SemiBold
                 )
             },

@@ -161,6 +161,7 @@ import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.GalleryActivity
 import com.drdisagree.teledrive.presentation.ViewerActivity
 import com.drdisagree.teledrive.presentation.AppI18n
+import com.drdisagree.teledrive.presentation.AppThemeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
@@ -190,20 +191,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-// Refined modern dark palette
-private val DarkBg = Color(0xFF000000)
-private val DarkTopBar = Color(0xFF0D0D0F)
-private val DarkCard = Color(0xFF1C1C1E)
-private val DarkCardSelected = Color(0xFF2C2C2E)
-private val DarkDialog = Color(0xFF1C1C1E)
-private val DarkBottomBar = Color(0xFF0A0A0C)
-private val DarkSurfaceElevated = Color(0xFF2C2C2E)
-private val DarkBorder = Color(0xFF2C2C2E)
-private val DarkTextPrimary = Color(0xFFFFFFFF)
-private val DarkTextSecondary = Color(0xFF9A9AA3)
-private val DarkAccent = Color(0xFFFFFFFF)
-private val DarkAccentSoft = Color(0xFF2C2C2E)
-private val DarkSharedTint = Color(0xFFB4B4BE)
+// Adaptive modern palette (switches cleanly between Dark and Light via AppThemeState)
+private val DarkBg get() = if (AppThemeState.isLight) Color(0xFFF5F5F7) else Color(0xFF000000)
+private val DarkTopBar get() = if (AppThemeState.isLight) Color(0xFFFFFFFF) else Color(0xFF0D0D0F)
+private val DarkCard get() = if (AppThemeState.isLight) Color(0xFFFFFFFF) else Color(0xFF1C1C1E)
+private val DarkCardSelected get() = if (AppThemeState.isLight) Color(0xFFE8E8ED) else Color(0xFF2C2C2E)
+private val DarkDialog get() = if (AppThemeState.isLight) Color(0xFFFFFFFF) else Color(0xFF1C1C1E)
+private val DarkBottomBar get() = if (AppThemeState.isLight) Color(0xFFFFFFFF) else Color(0xFF0A0A0C)
+private val DarkSurfaceElevated get() = if (AppThemeState.isLight) Color(0xFFEBEBF0) else Color(0xFF2C2C2E)
+private val DarkBorder get() = if (AppThemeState.isLight) Color(0xFFE2E2E8) else Color(0xFF2C2C2E)
+private val DarkTextPrimary get() = if (AppThemeState.isLight) Color(0xFF111114) else Color(0xFFFFFFFF)
+private val DarkTextSecondary get() = if (AppThemeState.isLight) Color(0xFF6E6E73) else Color(0xFF9A9AA3)
+private val DarkAccent get() = if (AppThemeState.isLight) Color(0xFF111114) else Color(0xFFFFFFFF)
+private val DarkOnAccent get() = if (AppThemeState.isLight) Color(0xFFFFFFFF) else Color(0xFF000000)
+private val DarkAccentSoft get() = if (AppThemeState.isLight) Color(0xFFEAEAEF) else Color(0xFF2C2C2E)
+private val DarkSharedTint get() = if (AppThemeState.isLight) Color(0xFF5E5E66) else Color(0xFFB4B4BE)
 private val DarkStarGold = Color(0xFFFFC107)
 private val DarkSuccess = Color(0xFF34C759)
 private val DarkDanger = Color(0xFFFF453A)
@@ -1437,7 +1439,7 @@ fun DriveScreen(
                             ) {
                                 Text(
                                     text = (if (activeTransferCount > 0) activeTransferCount else failedTransfers.size).coerceAtMost(9).toString(),
-                                    color = if (failedTransfers.isNotEmpty() && activeTransferCount == 0) Color.White else Color.Black,
+                                    color = if (failedTransfers.isNotEmpty() && activeTransferCount == 0) Color.White else DarkOnAccent,
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -1789,7 +1791,7 @@ fun DriveScreen(
                                     DriveTypeFilter.AUDIO -> AppI18n.tr("filter_audio")
                                     DriveTypeFilter.DOCS -> AppI18n.tr("filter_docs")
                                 },
-                                color = if (selected) Color.Black else DarkTextSecondary,
+                                color = if (selected) DarkOnAccent else DarkTextSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                             )
@@ -1808,7 +1810,7 @@ fun DriveScreen(
                         },
                         shape = RoundedCornerShape(18.dp),
                         containerColor = DarkAccent,
-                        contentColor = Color.Black,
+                        contentColor = DarkOnAccent,
                         modifier = Modifier.size(56.dp)
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = "Add", modifier = Modifier.size(26.dp))
@@ -2375,7 +2377,7 @@ fun DriveScreen(
                 Button(
                     onClick = { showTransfersDialog = false },
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = DarkOnAccent)
                 ) { Text(AppI18n.tr("close")) }
             },
             dismissButton = if (completedTransfers.isNotEmpty()) {
@@ -2550,7 +2552,7 @@ fun DriveScreen(
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = DarkOnAccent)
                 ) {
                     Text(AppI18n.tr("create_btn"))
                 }
@@ -2634,7 +2636,7 @@ fun DriveScreen(
                         }
                     },
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = DarkOnAccent)
                 ) { Text(AppI18n.tr("save")) }
             },
             dismissButton = {
@@ -3299,7 +3301,7 @@ fun DriveScreen(
                 Button(
                     onClick = { showStorageInfoDialog = false },
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = DarkOnAccent)
                 ) { Text(AppI18n.tr("ok")) }
             }
         )
@@ -3586,7 +3588,7 @@ fun DriveScreen(
                             }
                         },
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black),
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = DarkOnAccent),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (isWorking) {
@@ -3603,7 +3605,7 @@ fun DriveScreen(
                 Button(
                     onClick = { shareTarget = null },
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black)
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = DarkOnAccent)
                 ) { Text(AppI18n.tr("done")) }
             }
         )
@@ -3673,7 +3675,7 @@ fun DriveScreen(
                             )
                         },
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = Color.Black),
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkAccent, contentColor = DarkOnAccent),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))

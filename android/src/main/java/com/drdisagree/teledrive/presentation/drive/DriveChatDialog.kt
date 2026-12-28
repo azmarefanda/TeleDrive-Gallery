@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import android.widget.Toast
 import com.drdisagree.teledrive.presentation.AppI18n
+import com.drdisagree.teledrive.presentation.AppThemeState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -144,13 +145,13 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 
-private val ChatBg = Color(0xFF0B0B0E)
-private val ChatHeader = Color(0xFF121216)
-private val ChatSurface = Color(0xFF18181E)
-private val ChatBorder = Color(0xFF272730)
-private val ChatTextPrimary = Color(0xFFF5F5F7)
-private val ChatTextMuted = Color(0xFF8E8E98)
-private val ChatAccentWhite = Color(0xFFFFFFFF)
+private val ChatBg get() = if (AppThemeState.isLight) Color(0xFFF5F5F7) else Color(0xFF0B0B0E)
+private val ChatHeader get() = if (AppThemeState.isLight) Color(0xFFFFFFFF) else Color(0xFF121216)
+private val ChatSurface get() = if (AppThemeState.isLight) Color(0xFFFFFFFF) else Color(0xFF18181E)
+private val ChatBorder get() = if (AppThemeState.isLight) Color(0xFFE2E2E8) else Color(0xFF272730)
+private val ChatTextPrimary get() = if (AppThemeState.isLight) Color(0xFF111114) else Color(0xFFF5F5F7)
+private val ChatTextMuted get() = if (AppThemeState.isLight) Color(0xFF6E6E73) else Color(0xFF8E8E98)
+private val ChatAccentWhite get() = if (AppThemeState.isLight) Color(0xFF111114) else Color(0xFFFFFFFF)
 private val ChatDanger = Color(0xFFFF453A)
 
 @Composable

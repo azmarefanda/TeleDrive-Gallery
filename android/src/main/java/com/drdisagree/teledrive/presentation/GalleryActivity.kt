@@ -297,16 +297,24 @@ internal fun addToRecentlyDeleted(
 }
 
 private val MiuiBlue = Color(0xFF0D84FF)
-private var appTheme by mutableStateOf("Dark")
-private val fg get() = if (appTheme == "Light") Color(0xFF111111) else Color.White
+private var appTheme: String
+    get() = AppThemeState.mode
+    set(value) { AppThemeState.setTheme(value) }
+private val isLightTheme get() = AppThemeState.isLight
+private val fg get() = if (isLightTheme) Color(0xFF111114) else Color.White
+private val subFg get() = if (isLightTheme) Color(0xFF6E6E73) else Color(0xFF9A9AA3)
+private val ScreenBg get() = if (isLightTheme) Color(0xFFF5F5F7) else Color.Black
+private val SurfaceCard get() = if (isLightTheme) Color.White else SurfaceCard
+private val DialogBg get() = if (isLightTheme) Color.White else DialogBg
+private val SubtleBorder get() = if (isLightTheme) Color(0xFFE2E2E8) else Color.White.copy(alpha = 0.08f)
 private val Card get() = when (appTheme) {
-    "Light" -> Color(0xFFEDEDED)
+    "Light" -> Color(0xFFFFFFFF)
     "Glass" -> Color.White.copy(alpha = .16f)
     else -> Color(0xFF1F1F1F)
 }
 private val Background get() = Brush.verticalGradient(
     when (appTheme) {
-        "Light" -> listOf(Color.White, Color.White)
+        "Light" -> listOf(Color(0xFFF5F5F7), Color(0xFFF5F5F7))
         "Glass" -> listOf(Color(0xFF0E1630), Color(0xFF231236), Color(0xFF062624))
         else -> listOf(Color.Black, Color.Black)
     }
@@ -499,8 +507,9 @@ class GalleryActivity : ComponentActivity() {
             }
             LaunchedEffect(appTheme) {
                 prefs.edit().putString("appTheme", appTheme).apply()
-                WindowCompat.getInsetsController(window, window.decorView)
-                    .isAppearanceLightStatusBars = appTheme == "Light"
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = appTheme == "Light"
+                controller.isAppearanceLightNavigationBars = appTheme == "Light"
             }
             val appLayoutDir = if (AppI18n.langCode == "ar") {
                 androidx.compose.ui.unit.LayoutDirection.Rtl
@@ -956,7 +965,31 @@ private fun MiuiRoundedMenu(
     onDismissRequest: () -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val colorScheme = if (isLightTheme) {
+        lightColorScheme(
+            primary = MiuiBlue,
+            background = Color(0xFFF5F5F7),
+            surface = Color.White,
+            surfaceVariant = Color(0xFFECECF0),
+            onPrimary = Color.White,
+            onBackground = Color(0xFF111114),
+            onSurface = Color(0xFF111114),
+            onSurfaceVariant = Color(0xFF6E6E73)
+        )
+    } else {
+        darkColorScheme(
+            primary = MiuiBlue,
+            background = Color.Black,
+            surface = Color(0xFF1C1C1E),
+            surfaceVariant = Color(0xFF2C2C2E),
+            onPrimary = Color.White,
+            onBackground = Color.White,
+            onSurface = Color.White,
+            onSurfaceVariant = Color(0xFF9A9AA3)
+        )
+    }
     MaterialTheme(
+        colorScheme = colorScheme,
         shapes = MaterialTheme.shapes.copy(extraSmall = RoundedCornerShape(22.dp))
     ) {
         DropdownMenu(
@@ -1297,7 +1330,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
             Row(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
                     .clip(RoundedCornerShape(32.dp))
-                    .background(Card.compositeOver(if (appTheme == "Light") Color.White else Color(0xFF1A1A1A)))
+                    .background(Card.compositeOver(if (appTheme == "Light") Color.White else SurfaceCard))
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -2602,7 +2635,7 @@ private fun MiuiCustomAlbumsSheet(onDismiss: () -> Unit) {
     val prefs = remember { (context as ComponentActivity).getPreferences(Context.MODE_PRIVATE) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF1A1A1A),
+        containerColor = SurfaceCard,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2672,30 +2705,99 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
     Column(
         Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(ScreenBg)
             .systemBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .padding(bottom = 28.dp)
     ) {
         IconButton(onClick = onBack, modifier = Modifier.padding(top = 8.dp)) {
-            Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+            Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = fg)
         }
-        Text(AppI18n.tr("gallery"), color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Light, modifier = Modifier.padding(start = 8.dp, bottom = 20.dp))
+        Text(AppI18n.tr("gallery"), color = fg, fontSize = 32.sp, fontWeight = FontWeight.Light, modifier = Modifier.padding(start = 8.dp, bottom = 20.dp))
 
         // Header Backup TeleDrive (pengganti Google Photos)
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF1A1A1A))
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(SurfaceCard)
                 .clickable(onClick = onOpenTeleDrive).padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(Icons.Rounded.Cloud, contentDescription = null, tint = MiuiBlue, modifier = Modifier.size(32.dp))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(if (signedIn) AppI18n.tr("backup_on") else AppI18n.tr("backup_off"), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text(AppI18n.tr("backup_sub"), color = Color.Gray, fontSize = 13.sp)
+                Text(if (signedIn) AppI18n.tr("backup_on") else AppI18n.tr("backup_off"), color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text(AppI18n.tr("backup_sub"), color = subFg, fontSize = 13.sp)
             }
-            Icon(Icons.Rounded.ChevronRight, null, tint = Color.Gray)
+            Icon(Icons.Rounded.ChevronRight, null, tint = subFg)
+        }
+
+        // Modern Theme Switcher Card (Dark / Light)
+        Spacer(Modifier.height(20.dp))
+        Text("Appearance", color = subFg, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(SurfaceCard)
+                .padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val isDarkSelected = !isLightTheme
+            val isLightSelected = isLightTheme
+            val activePillBg = if (isLightTheme) Color(0xFF111114) else Color.White
+            val activePillFg = if (isLightTheme) Color.White else Color(0xFF111114)
+            Row(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (isDarkSelected) activePillBg else Color.Transparent)
+                    .clickable {
+                        appTheme = "Dark"
+                    }
+                    .padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DarkMode,
+                    contentDescription = "Dark",
+                    tint = if (isDarkSelected) activePillFg else subFg,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Dark",
+                    color = if (isDarkSelected) activePillFg else subFg,
+                    fontSize = 14.sp,
+                    fontWeight = if (isDarkSelected) FontWeight.SemiBold else FontWeight.Medium
+                )
+            }
+            Row(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (isLightSelected) activePillBg else Color.Transparent)
+                    .clickable {
+                        appTheme = "Light"
+                    }
+                    .padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.LightMode,
+                    contentDescription = "Light",
+                    tint = if (isLightSelected) activePillFg else subFg,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Light",
+                    color = if (isLightSelected) activePillFg else subFg,
+                    fontSize = 14.sp,
+                    fontWeight = if (isLightSelected) FontWeight.SemiBold else FontWeight.Medium
+                )
+            }
         }
 
         Spacer(Modifier.height(20.dp))
@@ -2712,13 +2814,13 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
         Row(
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF1A1A1A))
+                .background(SurfaceCard)
                 .clickable { showAlbumsCountDialog = true }
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text(AppI18n.tr("albums_main_tab"), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(AppI18n.tr("albums_main_tab"), color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Text(
                     if (albumsPreviewCount <= 0) AppI18n.tr("show_all_albums") else String.format(java.util.Locale.getDefault(), AppI18n.tr("show_n_albums"), albumsPreviewCount),
                     color = Color.Gray,
@@ -2764,15 +2866,15 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
         Row(
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF1A1A1A))
+                .background(SurfaceCard)
                 .clickable { showLanguageDialog = true }
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.Language, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+            Icon(Icons.Rounded.Language, contentDescription = null, tint = fg, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(AppI18n.tr("language"), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(AppI18n.tr("language"), color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Text(currentLangLabel, color = Color.Gray, fontSize = 12.sp)
             }
             Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.Gray)
@@ -2781,8 +2883,8 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
             AlertDialog(
                 onDismissRequest = { showLanguageDialog = false },
                 shape = RoundedCornerShape(28.dp),
-                containerColor = Color(0xFF1C1C1C),
-                title = { Text(AppI18n.tr("language"), color = Color.White, fontWeight = FontWeight.Medium) },
+                containerColor = DialogBg,
+                title = { Text(AppI18n.tr("language"), color = fg, fontWeight = FontWeight.Medium) },
                 text = {
                     Column(
                         Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
@@ -2793,7 +2895,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
                             Row(
                                 Modifier.fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(if (isSelected) Color(0xFF2B2B34) else Color.Transparent)
+                                    .background(if (isSelected) (if (isLightTheme) Color(0xFFEAF3FF) else Color(0xFF2B2B34)) else Color.Transparent)
                                     .clickable {
                                         selectedLangCode = code
                                         AppI18n.setLanguage(settingsContext, code)
@@ -2804,7 +2906,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(label, color = if (isSelected) MiuiBlue else Color.White, fontSize = 15.sp, fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal)
+                                Text(label, color = if (isSelected) MiuiBlue else fg, fontSize = 15.sp, fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal)
                                 if (isSelected) {
                                     Icon(Icons.Rounded.Check, contentDescription = null, tint = MiuiBlue, modifier = Modifier.size(18.dp))
                                 }
@@ -2814,7 +2916,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
                 },
                 confirmButton = {
                     TextButton(onClick = { showLanguageDialog = false }) {
-                        Text(AppI18n.tr("close"), color = Color.White)
+                        Text(AppI18n.tr("close"), color = fg)
                     }
                 }
             )
@@ -2823,7 +2925,7 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
         Spacer(Modifier.height(20.dp))
         Text(AppI18n.tr("about"), color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF1A1A1A))
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(SurfaceCard)
                 .clickable {
                     runCatching {
                         settingsContext.startActivity(
@@ -2834,17 +2936,17 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.Code, contentDescription = "GitHub", tint = Color.White, modifier = Modifier.size(22.dp))
+            Icon(Icons.Rounded.Code, contentDescription = "GitHub", tint = fg, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text("GitHub", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("GitHub", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Text("azmarefanda/TeleDrive-Gallery", color = Color.Gray, fontSize = 12.sp)
             }
             Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.Gray)
         }
         Spacer(Modifier.height(8.dp))
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF1A1A1A))
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(SurfaceCard)
                 .clickable {
                     runCatching {
                         settingsContext.startActivity(
@@ -2855,10 +2957,10 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.OpenInNew, contentDescription = "Instagram", tint = Color.White, modifier = Modifier.size(22.dp))
+            Icon(Icons.Rounded.OpenInNew, contentDescription = "Instagram", tint = fg, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text("Instagram", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("Instagram", color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Text("@azdeebo", color = Color.Gray, fontSize = 12.sp)
             }
             Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.Gray)
@@ -2870,8 +2972,8 @@ private fun MiuiSettingsScreen(onBack: () -> Unit, onOpenTeleDrive: () -> Unit) 
         AlertDialog(
             onDismissRequest = { showAlbumsCountDialog = false },
             shape = RoundedCornerShape(28.dp),
-            containerColor = Color(0xFF1C1C1C),
-            title = { Text(AppI18n.tr("albums_on_main_tab"), color = Color.White, fontWeight = FontWeight.Medium) },
+            containerColor = DialogBg,
+            title = { Text(AppI18n.tr("albums_on_main_tab"), color = fg, fontWeight = FontWeight.Medium) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text(
@@ -2956,7 +3058,7 @@ private fun MiuiSwitchRow(title: String, subtitle: String, checked: Boolean, onC
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(title, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             Text(subtitle, color = Color.Gray, fontSize = 12.sp)
         }
         Switch(
@@ -3050,7 +3152,7 @@ private fun MiuiRecentlyDeletedScreen(onBack: () -> Unit) {
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF1A1A1A))
+                            .background(SurfaceCard)
                             .clickable {
                                 val type = if (item.isVideo) "video/*" else "image/*"
                                 val intent = Intent(context, ViewerActivity::class.java).apply {
@@ -3628,7 +3730,7 @@ private fun MiuiAllAlbumsScreen(
                             .fillMaxWidth()
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF1C1C1C))
+                            .background(DialogBg)
                             .then(
                                 if (isSelected) Modifier.border(2.dp, MiuiBlue, RoundedCornerShape(14.dp))
                                 else Modifier
@@ -3697,7 +3799,7 @@ private fun MiuiAllAlbumsScreen(
                         .fillMaxWidth()
                         .padding(top = 8.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0xFF1A1A1A))
+                        .background(SurfaceCard)
                         .clickable { onOpenMoreAlbums() }
                         .padding(horizontal = 16.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -3728,7 +3830,7 @@ private fun MiuiAllAlbumsScreen(
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
             shape = RoundedCornerShape(28.dp),
-            containerColor = Color(0xFF1C1C1C),
+            containerColor = DialogBg,
             title = { Text(AppI18n.tr("create_album"), color = Color.White, fontWeight = FontWeight.Medium) },
             text = {
                 OutlinedTextField(
@@ -3781,7 +3883,7 @@ private fun MiuiAllAlbumsScreen(
         AlertDialog(
             onDismissRequest = { reorderTarget = null },
             shape = RoundedCornerShape(28.dp),
-            containerColor = Color(0xFF1C1C1C),
+            containerColor = DialogBg,
             title = { Text("Manage \"${albumDisplayTitle(target)}\"", color = Color.White, fontWeight = FontWeight.Medium) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3976,7 +4078,7 @@ private fun MiuiMoreAlbumsScreen(
                                 .fillMaxWidth()
                                 .aspectRatio(1f)
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF1C1C1C))
+                                .background(DialogBg)
                                 .then(
                                     if (isSelected) Modifier.border(2.dp, MiuiBlue, RoundedCornerShape(14.dp))
                                     else Modifier
@@ -4062,13 +4164,15 @@ private fun ModernWelcomeDialog() {
                 .clip(RoundedCornerShape(30.dp))
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color(0xFF1C1C20), Color(0xFF111114))
+                        colors = if (isLightTheme) listOf(Color(0xFFFFFFFF), Color(0xFFF3F3F7))
+                        else listOf(Color(0xFF1C1C20), Color(0xFF111114))
                     )
                 )
                 .border(
                     width = 1.dp,
                     brush = Brush.verticalGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.04f))
+                        colors = if (isLightTheme) listOf(Color(0xFFE4E4EA), Color(0xFFDADAE2))
+                        else listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.04f))
                     ),
                     shape = RoundedCornerShape(30.dp)
                 )
@@ -4102,7 +4206,7 @@ private fun ModernWelcomeDialog() {
 
                 Text(
                     text = "TeleDrive Gallery",
-                    color = Color.White,
+                    color = fg,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
@@ -4187,8 +4291,8 @@ private fun ModernWelcomeDialog() {
                     onClick = { visible = false },
                     shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = Color(0xFF0E0E10)
+                        containerColor = if (isLightTheme) Color(0xFF111114) else Color.White,
+                        contentColor = if (isLightTheme) Color.White else Color(0xFF0E0E10)
                     ),
                     modifier = Modifier
                         .fillMaxWidth()

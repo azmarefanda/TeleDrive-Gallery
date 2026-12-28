@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.drdisagree.teledrive.presentation.GalleryActivity
 import com.drdisagree.teledrive.presentation.AppI18n
+import com.drdisagree.teledrive.presentation.AppThemeState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -107,13 +108,13 @@ import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.min
 
-private val ProfileBg = Color(0xFF09090B)
-private val ProfileCard = Color(0xFF141418)
-private val ProfileSurface = Color(0xFF1C1C22)
-private val ProfileBorder = Color(0xFF282830)
-private val ProfileTextPrimary = Color(0xFFF5F5F7)
-private val ProfileTextMuted = Color(0xFF8E8E98)
-private val ProfileAccentWhite = Color(0xFFFFFFFF)
+private val ProfileBg get() = if (AppThemeState.isLight) Color(0xFFF5F5F7) else Color(0xFF09090B)
+private val ProfileCard get() = if (AppThemeState.isLight) Color(0xFFFFFFFF) else Color(0xFF141418)
+private val ProfileSurface get() = if (AppThemeState.isLight) Color(0xFFECECF0) else Color(0xFF1C1C22)
+private val ProfileBorder get() = if (AppThemeState.isLight) Color(0xFFE2E2E8) else Color(0xFF282830)
+private val ProfileTextPrimary get() = if (AppThemeState.isLight) Color(0xFF111114) else Color(0xFFF5F5F7)
+private val ProfileTextMuted get() = if (AppThemeState.isLight) Color(0xFF6E6E73) else Color(0xFF8E8E98)
+private val ProfileAccentWhite get() = if (AppThemeState.isLight) Color(0xFF111114) else Color(0xFFFFFFFF)
 private val ProfileDanger = Color(0xFFFF453A)
 
 @Composable
