@@ -304,8 +304,8 @@ private val isLightTheme get() = AppThemeState.isLight
 private val fg get() = if (isLightTheme) Color(0xFF111114) else Color.White
 private val subFg get() = if (isLightTheme) Color(0xFF6E6E73) else Color(0xFF9A9AA3)
 private val ScreenBg get() = if (isLightTheme) Color(0xFFF5F5F7) else Color.Black
-private val SurfaceCard get() = if (isLightTheme) Color.White else SurfaceCard
-private val DialogBg get() = if (isLightTheme) Color.White else DialogBg
+private val SurfaceCard: Color get() = if (isLightTheme) Color.White else Color(0xFF1A1A1A)
+private val DialogBg: Color get() = if (isLightTheme) Color.White else Color(0xFF1C1C1C)
 private val SubtleBorder get() = if (isLightTheme) Color(0xFFE2E2E8) else Color.White.copy(alpha = 0.08f)
 private val Card get() = when (appTheme) {
     "Light" -> Color(0xFFFFFFFF)
@@ -1330,7 +1330,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
             Row(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
                     .clip(RoundedCornerShape(32.dp))
-                    .background(Card.compositeOver(if (appTheme == "Light") Color.White else SurfaceCard))
+                    .background(Card.compositeOver(if (appTheme == "Light") Color.White else Color(0xFF1A1A1A)))
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
