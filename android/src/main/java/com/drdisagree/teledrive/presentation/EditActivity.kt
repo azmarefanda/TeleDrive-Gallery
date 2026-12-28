@@ -732,6 +732,7 @@ class EditActivity : Activity() {
                 Triple("Filter", "filter") { enterTool("Filter") },
                 Triple("Adjust", "adjust") { enterTool("Adjust") },
                 Triple("Doodle", "doodle") { enterTool("Doodle") },
+                Triple("Text", "text") { activeTextTab = 1; enterTool("Text") },
                 Triple("Mosaic", "mosaic") { enterTool("Mosaic") }
             )
         } else {
@@ -743,27 +744,38 @@ class EditActivity : Activity() {
                 Triple("Mosaic", "mosaic") { enterTool("Mosaic") }
             )
         }
+        val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val row = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setPadding(dp(12), dp(10), dp(12), dp(8))
         }
         items.forEach { (label, iconKey, action) ->
             val col = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(8), dp(6), dp(8), dp(6))
+                setPadding(dp(4), dp(2), dp(4), dp(2))
                 setOnClickListener { action() }
-                addView(VectorIconView(context, iconKey) { action() }, LinearLayout.LayoutParams(dp(28), dp(28)))
+                val circle = FrameLayout(context).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(0xFF1F1F1F.toInt())
+                    }
+                    setOnClickListener { action() }
+                    addView(VectorIconView(context, iconKey, COL_TEXT) { action() }, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+                }
+                addView(circle, LinearLayout.LayoutParams(dp(50), dp(50)))
                 addView(TextView(context).apply {
                     text = label
                     textSize = 11f
-                    setTextColor(0xFFE5E5EA.toInt())
-                    setPadding(0, dp(5), 0, 0)
+                    maxLines = 1
+                    setTextColor(0xFFDCDCE0.toInt())
+                    setPadding(0, dp(6), 0, 0)
                 })
             }
-            row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(col, LinearLayout.LayoutParams(dp(68), -2).apply { rightMargin = dp(6) })
         }
-        panelHost.addView(row)
+        scroll.addView(row)
+        panelHost.addView(scroll)
     }
 
     private fun buildHomeCategoryBar() {
@@ -942,7 +954,7 @@ class EditActivity : Activity() {
                 val sel = state.cropRatioName == name
                 strip.addView(ratioCard(name, iconRatio, sel) {
                     applyCropRatio(name, r)
-                }, LinearLayout.LayoutParams(dp(64), dp(66)).apply { rightMargin = dp(8) })
+                }, LinearLayout.LayoutParams(dp(70), dp(72)).apply { rightMargin = dp(8) })
             }
             hScroll.addView(strip)
             panelHost.addView(hScroll)
@@ -1017,20 +1029,28 @@ class EditActivity : Activity() {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
         background = roundRect(if (selected) COL_YELLOW else COL_CARD, 12)
-        setPadding(dp(4), dp(8), dp(4), dp(6))
+        setPadding(dp(4), dp(9), dp(4), dp(7))
         setOnClickListener { onClick() }
-        val rIcon = View(context).apply {
-            val w = if (iconRatio >= 1f) dp(22) else (dp(22) * iconRatio).toInt().coerceAtLeast(dp(11))
-            val h = if (iconRatio <= 1f) dp(22) else (dp(22) / iconRatio).toInt().coerceAtLeast(dp(11))
-            background = roundRect(Color.TRANSPARENT, 3, if (selected) COL_BG else COL_TEXT, 1.8f)
-            layoutParams = LinearLayout.LayoutParams(w, h)
+        val fg = if (selected) COL_BG else COL_TEXT
+        val iconView: View = when (label) {
+            "Custom" -> VectorIconView(context, "free_edit", fg, onClick)
+            "Original" -> VectorIconView(context, "photo_orig", fg, onClick)
+            "Full" -> VectorIconView(context, "phone_frame", fg, onClick)
+            else -> FrameLayout(context).apply {
+                val w = if (iconRatio >= 1f) dp(22) else (dp(22) * iconRatio).toInt().coerceAtLeast(dp(12))
+                val h = if (iconRatio <= 1f) dp(22) else (dp(22) / iconRatio).toInt().coerceAtLeast(dp(12))
+                addView(View(context).apply {
+                    background = roundRect(Color.TRANSPARENT, 3, fg, 1.9f)
+                }, FrameLayout.LayoutParams(w, h, Gravity.CENTER))
+            }
         }
-        val box = FrameLayout(context).apply { addView(rIcon, FrameLayout.LayoutParams(rIcon.layoutParams.width, rIcon.layoutParams.height, Gravity.CENTER)) }
-        addView(box, LinearLayout.LayoutParams(dp(26), dp(26)))
+        addView(iconView, LinearLayout.LayoutParams(dp(26), dp(26)))
         addView(TextView(context).apply {
-            text = label; textSize = 10f; maxLines = 1; gravity = Gravity.CENTER
-            setTextColor(if (selected) COL_BG else 0xFFD1D1D6.toInt())
-            setPadding(0, dp(4), 0, 0)
+            text = if (label == "Full") "Full screen" else label
+            textSize = 10f; maxLines = 1; gravity = Gravity.CENTER
+            typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            setTextColor(if (selected) COL_BG else 0xFFD5D5DA.toInt())
+            setPadding(0, dp(5), 0, 0)
         })
     }
 
@@ -1123,7 +1143,7 @@ class EditActivity : Activity() {
             row.addView(iconCard(name, key, sel) {
                 activeAdjustParam = name
                 rebuildPanels(animate = false)
-            }, LinearLayout.LayoutParams(dp(68), dp(62)).apply { rightMargin = dp(8) })
+            }, LinearLayout.LayoutParams(dp(70), dp(68)).apply { rightMargin = dp(8) })
         }
         hScroll.addView(row); panelHost.addView(hScroll)
     }
@@ -1596,9 +1616,16 @@ class EditActivity : Activity() {
                 canvas.drawRect(cropRect, gridPaint)
                 val quadPath = Path().apply { moveTo(p0.x, p0.y); lineTo(p1.x, p1.y); lineTo(p2.x, p2.y); lineTo(p3.x, p3.y); close() }
                 canvas.drawPath(quadPath, borderPaint)
+                val m01 = PointF((p0.x + p1.x) / 2f, (p0.y + p1.y) / 2f)
+                val m12 = PointF((p1.x + p2.x) / 2f, (p1.y + p2.y) / 2f)
+                val m23 = PointF((p2.x + p3.x) / 2f, (p2.y + p3.y) / 2f)
+                val m30 = PointF((p3.x + p0.x) / 2f, (p3.y + p0.y) / 2f)
+                listOf(m01, m12, m23, m30).forEach { p ->
+                    canvas.drawCircle(p.x, p.y, dpf(4.5f), dotFillPaint)
+                }
                 listOf(p0, p1, p2, p3).forEach { p ->
-                    canvas.drawCircle(p.x, p.y, dpf(8f), dotFillPaint)
-                    canvas.drawCircle(p.x, p.y, dpf(8f), dotStrokePaint)
+                    canvas.drawCircle(p.x, p.y, dpf(7.5f), dotFillPaint)
+                    canvas.drawCircle(p.x, p.y, dpf(7.5f), dotStrokePaint)
                 }
             }
         }
@@ -1827,7 +1854,7 @@ class EditActivity : Activity() {
         onClick: () -> Unit
     ) : View(ctx) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint; strokeWidth = dpf(1.8f); style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+            color = tint; strokeWidth = dpf(1.9f); style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
         private val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tint; style = Paint.Style.FILL }
 
@@ -1943,8 +1970,74 @@ class EditActivity : Activity() {
                     canvas.drawRect(cx - r * 0.75f, cy - r * 0.75f, cx + r * 0.75f, cy + r * 0.75f, p)
                     listOf(-1f to -1f, 1f to -1f, 1f to 1f, -1f to 1f).forEach { (dx, dy) -> canvas.drawCircle(cx + dx * r * 0.75f, cy + dy * r * 0.75f, dpf(2.3f), fillP) }
                 }
-                else -> {
+                "photo_orig" -> {
+                    canvas.drawRoundRect(RectF(cx - r * 0.85f, cy - r * 0.72f, cx + r * 0.85f, cy + r * 0.72f), dpf(2.5f), dpf(2.5f), p)
+                    canvas.drawCircle(cx - r * 0.35f, cy - r * 0.25f, dpf(1.7f), fillP)
+                    val mt = Path().apply { moveTo(cx - r * 0.65f, cy + r * 0.45f); lineTo(cx - r * 0.1f, cy - r * 0.05f); lineTo(cx + r * 0.25f, cy + r * 0.25f); lineTo(cx + r * 0.5f, cy - r * 0.08f); lineTo(cx + r * 0.7f, cy + r * 0.45f) }
+                    canvas.drawPath(mt, p)
+                }
+                "phone_frame" -> {
+                    canvas.drawRoundRect(RectF(cx - r * 0.52f, cy - r * 0.88f, cx + r * 0.52f, cy + r * 0.88f), dpf(2.5f), dpf(2.5f), p)
+                    canvas.drawLine(cx - r * 0.18f, cy + r * 0.62f, cx + r * 0.18f, cy + r * 0.62f, p)
+                }
+                "sat" -> {
+                    canvas.drawCircle(cx, cy, r * 0.82f, p)
+                    val half = RectF(cx - r * 0.82f, cy - r * 0.82f, cx + r * 0.82f, cy + r * 0.82f)
+                    canvas.drawArc(half, 90f, 180f, true, fillP)
+                }
+                "vib" -> {
+                    val tri = Path().apply { moveTo(cx, cy - r * 0.82f); lineTo(cx + r * 0.82f, cy + r * 0.72f); lineTo(cx - r * 0.82f, cy + r * 0.72f); close() }
+                    canvas.drawPath(tri, p)
+                    canvas.drawLine(cx, cy - r * 0.25f, cx, cy + r * 0.45f, p)
+                }
+                "warm" -> {
+                    canvas.drawCircle(cx, cy + r * 0.42f, r * 0.36f, fillP)
+                    canvas.drawLine(cx, cy + r * 0.1f, cx, cy - r * 0.82f, p)
+                    canvas.drawLine(cx - r * 0.3f, cy - r * 0.42f, cx + r * 0.3f, cy - r * 0.42f, p)
+                }
+                "tint" -> {
+                    val drop = Path().apply { moveTo(cx, cy - r * 0.85f); cubicTo(cx + r * 0.78f, cy - r * 0.05f, cx + r * 0.75f, cy + r * 0.85f, cx, cy + r * 0.85f); cubicTo(cx - r * 0.75f, cy + r * 0.85f, cx - r * 0.78f, cy - r * 0.05f, cx, cy - r * 0.85f) }
+                    canvas.drawPath(drop, p)
+                }
+                "hi", "bri" -> {
+                    canvas.drawCircle(cx, cy, r * 0.4f, p)
+                    for (a in 0 until 8) {
+                        val rad = a * Math.PI / 4.0
+                        canvas.drawLine((cx + cos(rad) * r * 0.6f).toFloat(), (cy + sin(rad) * r * 0.6f).toFloat(), (cx + cos(rad) * r * 0.9f).toFloat(), (cy + sin(rad) * r * 0.9f).toFloat(), p)
+                    }
+                }
+                "sh" -> {
+                    val moon = Path().apply { addCircle(cx, cy, r * 0.75f, Path.Direction.CW) }
+                    canvas.drawArc(RectF(cx - r * 0.75f, cy - r * 0.75f, cx + r * 0.75f, cy + r * 0.75f), 50f, 250f, false, p)
+                    canvas.drawArc(RectF(cx - r * 0.3f, cy - r * 0.68f, cx + r * 0.95f, cy + r * 0.68f), 110f, 140f, false, p)
+                }
+                "exp" -> {
+                    canvas.drawLine(cx - r * 0.6f, cy - r * 0.3f, cx + r * 0.6f, cy - r * 0.3f, p)
+                    canvas.drawLine(cx, cy - r * 0.78f, cx, cy + r * 0.18f, p)
+                    canvas.drawLine(cx - r * 0.6f, cy + r * 0.62f, cx + r * 0.6f, cy + r * 0.62f, p)
+                }
+                "con" -> {
+                    canvas.drawCircle(cx, cy, r * 0.8f, p)
+                    canvas.drawArc(RectF(cx - r * 0.8f, cy - r * 0.8f, cx + r * 0.8f, cy + r * 0.8f), -90f, 180f, true, fillP)
+                }
+                "cur" -> {
+                    val sCurve = Path().apply { moveTo(cx - r * 0.8f, cy + r * 0.7f); cubicTo(cx - r * 0.1f, cy + r * 0.7f, cx + r * 0.1f, cy - r * 0.7f, cx + r * 0.8f, cy - r * 0.7f) }
+                    canvas.drawPath(sCurve, p)
+                }
+                "hsl" -> {
                     canvas.drawCircle(cx, cy, r * 0.78f, p)
+                    canvas.drawCircle(cx, cy, r * 0.32f, fillP)
+                }
+                "sha" -> {
+                    val tri = Path().apply { moveTo(cx, cy - r * 0.8f); lineTo(cx + r * 0.75f, cy + r * 0.65f); lineTo(cx - r * 0.75f, cy + r * 0.65f); close() }
+                    canvas.drawPath(tri, p)
+                }
+                "vig" -> {
+                    canvas.drawRoundRect(RectF(cx - r * 0.85f, cy - r * 0.68f, cx + r * 0.85f, cy + r * 0.68f), dpf(3f), dpf(3f), p)
+                    canvas.drawOval(RectF(cx - r * 0.55f, cy - r * 0.42f, cx + r * 0.55f, cy + r * 0.42f), p)
+                }
+                else -> {
+                    canvas.drawCircle(cx, cy, r * 0.76f, p)
                 }
             }
         }
