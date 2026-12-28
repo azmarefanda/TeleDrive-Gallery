@@ -1494,7 +1494,7 @@ fun DriveScreen(
                                     }
                                 )
                             }
-                            if (visibleItems.isNotEmpty()) {
+                            if (activeTab == DriveNavTab.HOME && visibleItems.isNotEmpty()) {
                                 DropdownMenuItem(
                                     text = { Text(AppI18n.tr("select_all")) },
                                     leadingIcon = { Icon(Icons.Rounded.CheckCircle, contentDescription = null) },
@@ -1506,16 +1506,18 @@ fun DriveScreen(
                                     }
                                 )
                             }
-                            DropdownMenuItem(
-                                text = { Text(AppI18n.tr("storage_info")) },
-                                leadingIcon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
-                                colors = darkMenuItemColors(),
-                                onClick = {
-                                    DriveHaptics.tap(view)
-                                    showHeaderMenu = false
-                                    showStorageInfoDialog = true
-                                }
-                            )
+                            if (activeTab == DriveNavTab.HOME) {
+                                DropdownMenuItem(
+                                    text = { Text(AppI18n.tr("storage_info")) },
+                                    leadingIcon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
+                                    colors = darkMenuItemColors(),
+                                    onClick = {
+                                        DriveHaptics.tap(view)
+                                        showHeaderMenu = false
+                                        showStorageInfoDialog = true
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(AppI18n.tr("settings")) },
                                 leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
@@ -1797,7 +1799,7 @@ fun DriveScreen(
             }
         },
         floatingActionButton = {
-            if (!showingTrash && selectedIds.isEmpty()) {
+            if (activeTab == DriveNavTab.HOME && selectedIds.isEmpty()) {
                 Box {
                     FloatingActionButton(
                         onClick = {
