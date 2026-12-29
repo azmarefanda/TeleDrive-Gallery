@@ -392,6 +392,9 @@ class GalleryActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            showDriveMode = false
+        }
         AppI18n.init(this)
         val prefs = getPreferences(MODE_PRIVATE)
         appTheme = prefs.getString("appTheme", "Dark")!!.let { if (it == "Light") it else "Dark" }
