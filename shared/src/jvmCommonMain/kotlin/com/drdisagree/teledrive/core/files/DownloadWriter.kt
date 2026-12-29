@@ -11,6 +11,14 @@ interface DownloadWriter {
         body: (OutputStream) -> Unit
     ): String?
 
+    fun write(
+        fileName: String,
+        mimeType: String,
+        folderPath: String? = null,
+        modifiedAtMs: Long?,
+        body: (OutputStream) -> Unit
+    ): String? = write(fileName, mimeType, folderPath, body)
+
     fun openPartial(
         fileName: String,
         mimeType: String,

@@ -689,10 +689,13 @@ class TransferExecutor(
         var verificationFailed = false
 
         val folderPath = downloadFolderOf(entity)
+        val originalTimestampMs = entity.createdAt.takeIf { it > 0L }
+            ?: entity.modifiedAt.takeIf { it > 0L }
         val savedPath = downloadWriter.write(
             fileName = entity.name,
             mimeType = entity.mimeType,
-            folderPath = folderPath
+            folderPath = folderPath,
+            modifiedAtMs = originalTimestampMs
         ) { output ->
             val tracked = object : FilterOutputStream(output) {
                 override fun write(b: Int) {

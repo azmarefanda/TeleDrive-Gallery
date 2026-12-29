@@ -29,11 +29,19 @@ class MediaStoreDownloadWriter(
         mimeType: String,
         folderPath: String?,
         body: (OutputStream) -> Unit
+    ): String? = write(fileName, mimeType, folderPath, null, body)
+
+    override fun write(
+        fileName: String,
+        mimeType: String,
+        folderPath: String?,
+        modifiedAtMs: Long?,
+        body: (OutputStream) -> Unit
     ): String? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            writeThroughMediaStore(fileName, mimeType, folderPath, body)
+            writeThroughMediaStore(fileName, mimeType, folderPath, modifiedAtMs, body)
         } else {
-            writeDirectly(fileName, folderPath, body)
+            writeDirectly(fileName, folderPath, modifiedAtMs, body)
         }
 
     override fun openPartial(
@@ -116,6 +124,7 @@ class MediaStoreDownloadWriter(
         fileName: String,
         mimeType: String,
         folderPath: String?,
+        modifiedAtMs: Long?,
         body: (OutputStream) -> Unit
     ): String? {
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -139,15 +148,16 @@ class MediaStoreDownloadWriter(
         }
 
         runCatching {
-            resolver.update(
-                uri,
-                ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
-                null,
-                null
-            )
+            val doneValues = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+                if (modifiedAtMs != null && modifiedAtMs > 0L) {
+                    put(MediaStore.MediaColumns.DATE_MODIFIED, modifiedAtMs / 1000L)
+                }
+            }
+            resolver.update(uri, doneValues, null, null)
         }
 
-        return resolver.query(
+        val resolvedPath = resolver.query(
             uri,
             arrayOf(MediaStore.MediaColumns.DATA),
             null,
@@ -155,12 +165,19 @@ class MediaStoreDownloadWriter(
             null
         )?.use { cursor ->
             if (cursor.moveToFirst()) cursor.getString(0) else null
-        } ?: uri.toString()
+        }
+
+        if (modifiedAtMs != null && modifiedAtMs > 0L && !resolvedPath.isNullOrBlank()) {
+            runCatching { File(resolvedPath).setLastModified(modifiedAtMs) }
+        }
+
+        return resolvedPath ?: uri.toString()
     }
 
     private fun writeDirectly(
         fileName: String,
         folderPath: String?,
+        modifiedAtMs: Long?,
         body: (OutputStream) -> Unit
     ): String? {
         val directory = directoryFor(folderPath)
@@ -170,6 +187,9 @@ class MediaStoreDownloadWriter(
         val target = File(directory, FileNameUtils.uniqueName(fileName) { it in existingNames })
         return runCatching {
             target.outputStream().buffered().use(body)
+            if (modifiedAtMs != null && modifiedAtMs > 0L) {
+                runCatching { target.setLastModified(modifiedAtMs) }
+            }
             target.absolutePath
         }.getOrElse {
             SafeLog.w(TAG, "Download write failed", it)
