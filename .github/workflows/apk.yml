@@ -10,7 +10,15 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v5
+      - name: Siapkan keystore dari Secret
+        run: |
+          echo "${{ secrets.AZMA_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/azma-debug.keystore"
       - name: Build APK (coba ulang otomatis kalau gagal)
+        env:
+          AZMA_KEYSTORE_FILE: ${{ runner.temp }}/azma-debug.keystore
+          AZMA_KEYSTORE_PASSWORD: ${{ secrets.AZMA_KEYSTORE_PASSWORD }}
+          AZMA_KEY_ALIAS: ${{ secrets.AZMA_KEY_ALIAS }}
+          AZMA_KEY_PASSWORD: ${{ secrets.AZMA_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           for i in 1 2 3; do
