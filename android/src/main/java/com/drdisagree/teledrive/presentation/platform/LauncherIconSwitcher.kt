@@ -32,11 +32,13 @@ object LauncherIconSwitcher {
                 else -> state
             }
             if (current != desired) {
-                packageManager.setComponentEnabledSetting(
-                    component,
-                    desired,
-                    PackageManager.DONT_KILL_APP
-                )
+                runCatching {
+                    packageManager.setComponentEnabledSetting(
+                        component,
+                        desired,
+                        PackageManager.DONT_KILL_APP
+                    )
+                }
             }
         }
     }
@@ -46,6 +48,7 @@ object LauncherIconSwitcher {
 
     private fun aliasName(icon: LauncherIcon): String {
         val suffix = icon.name.lowercase().replaceFirstChar { it.uppercase() }
-        return "${MainActivity::class.java.`package`!!.name}.LauncherIcon$suffix"
+        val pkg = MainActivity::class.java.`package`?.name ?: "com.drdisagree.teledrive.presentation"
+        return "$pkg.LauncherIcon$suffix"
     }
 }

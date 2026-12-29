@@ -36,12 +36,18 @@ class StreamingService : Service() {
             return START_NOT_STICKY
         }
         appNotifications.createChannels()
-        ServiceCompat.startForeground(
-            this,
-            AppNotifications.NOTIFICATION_ID_STREAM,
-            notification(intent?.getStringExtra(EXTRA_NAME).orEmpty()),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        )
+        val started = runCatching {
+            ServiceCompat.startForeground(
+                this,
+                AppNotifications.NOTIFICATION_ID_STREAM,
+                notification(intent?.getStringExtra(EXTRA_NAME).orEmpty()),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        }.isSuccess
+        if (!started) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         watcher?.cancel()
         watcher = scope.launch {
             while (true) {
@@ -75,8 +81,10 @@ class StreamingService : Service() {
             .build()
 
     private fun stopStreaming() {
+        watcher?.cancel()
+        watcher = null
         server.stopAll()
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
 

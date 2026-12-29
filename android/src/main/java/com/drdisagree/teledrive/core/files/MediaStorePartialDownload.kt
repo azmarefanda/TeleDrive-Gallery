@@ -37,16 +37,19 @@ class MediaStorePartialDownload private constructor(
         resolver.openInputStream(uri) ?: error("No input stream")
 
     override fun finish(): String? {
-        val published = resolver.update(
-            uri,
-            ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
-            null,
-            null
-        ) > 0
+        val published = runCatching {
+            resolver.update(
+                uri,
+                ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                null,
+                null
+            ) > 0
+        }.getOrDefault(false)
         if (!published) return null
-        return resolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)
-            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-            ?: uri.toString()
+        return runCatching {
+            resolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull() ?: uri.toString()
     }
 
     private fun materialised(): MediaStorePartialDownload {
