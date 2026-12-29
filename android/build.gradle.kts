@@ -44,10 +44,18 @@ android {
     val ciKeystore = System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
     signingConfigs {
         create("azma") {
-            storeFile = file("azma-debug.keystore")
-            storePassword = "android"
-            keyAlias = "azma"
-            keyPassword = "android"
+            val azmaFile = System.getenv("AZMA_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+            if (azmaFile != null) {
+                storeFile = file(azmaFile)
+                storePassword = System.getenv("AZMA_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("AZMA_KEY_ALIAS")
+                keyPassword = System.getenv("AZMA_KEY_PASSWORD")
+            } else {
+                storeFile = file("azma-debug.keystore")
+                storePassword = providers.gradleProperty("azmaStorePassword").orNull ?: "android"
+                keyAlias = providers.gradleProperty("azmaKeyAlias").orNull ?: "azma"
+                keyPassword = providers.gradleProperty("azmaKeyPassword").orNull ?: "android"
+            }
         }
         create("release") {
             if (ciKeystore != null) {
