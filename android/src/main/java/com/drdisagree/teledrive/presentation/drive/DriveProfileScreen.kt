@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
+import androidx.core.content.FileProvider
 import android.provider.OpenableColumns
 import android.widget.Toast
 import android.widget.VideoView
@@ -302,10 +303,9 @@ object DriveProfileStorage {
                         telegramClient.downloadDocument(avatarDoc.remoteFileId).collect { ev ->
                             if (ev is TelegramDownloadEvent.Completed) downloadedAvatarPath = ev.localPath
                         }
-                        val safeAvatarPath = downloadedAvatarPath
-                        if (!safeAvatarPath.isNullOrBlank()) {
+                        if (downloadedAvatarPath != null) {
                             runCatching {
-                                File(safeAvatarPath).copyTo(localAvatarTarget, overwrite = true)
+                                File(downloadedAvatarPath!!).copyTo(localAvatarTarget, overwrite = true)
                                 avPrefs.edit().putString("av_fid_$userId", avatarDoc.remoteFileId).apply()
                             }
                         }
@@ -342,9 +342,8 @@ object DriveProfileStorage {
                                     if (ev is TelegramDownloadEvent.Completed) dlPath = ev.localPath
                                 }
                             }
-                            val safeDlPath = dlPath
-                            if (!safeDlPath.isNullOrBlank()) {
-                                runCatching { File(safeDlPath).copyTo(targetFile, overwrite = true) }
+                            if (!dlPath.isNullOrBlank()) {
+                                runCatching { File(dlPath!!).copyTo(targetFile, overwrite = true) }
                                 if (targetFile.isFile) {
                                     resolvedRemoteId = cid
                                     break
@@ -1675,8 +1674,7 @@ private fun ProfileMediaPreviewDialog(
     var downloadError by remember(item.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(item.id, telegramClient, sharedChatId, ownerUserId) {
-        val existingPath = resolvedPath
-        if (!existingPath.isNullOrBlank() && File(existingPath).isFile) return@LaunchedEffect
+        if (resolvedPath != null && File(resolvedPath!!).isFile) return@LaunchedEffect
         if (telegramClient == null) return@LaunchedEffect
         isDownloading = true
         downloadError = null
@@ -1703,9 +1701,9 @@ private fun ProfileMediaPreviewDialog(
                         it.caption.trim().startsWith(mediaTag) ||
                             it.fileName.startsWith("profile_media_${ownerUserId}_${item.id}")
                     }
-                    found?.remoteFileId?.takeIf { it.isNotBlank() }?.let { candidateIds.add(it) }
+                    if (!found?.remoteFileId.isNullOrBlank()) candidateIds.add(found!!.remoteFileId)
                 }
-                item.cloudFileId?.takeIf { it.isNotBlank() }?.let { candidateIds.add(it) }
+                if (!item.cloudFileId.isNullOrBlank()) candidateIds.add(item.cloudFileId!!)
                 for (cid in candidateIds.distinct()) {
                     var dlPath: String? = null
                     runCatching {
@@ -1713,9 +1711,8 @@ private fun ProfileMediaPreviewDialog(
                             if (ev is TelegramDownloadEvent.Completed) dlPath = ev.localPath
                         }
                     }
-                    val safeDlPath = dlPath
-                    if (!safeDlPath.isNullOrBlank()) {
-                        runCatching { File(safeDlPath).copyTo(targetFile, overwrite = true) }
+                    if (!dlPath.isNullOrBlank()) {
+                        runCatching { File(dlPath!!).copyTo(targetFile, overwrite = true) }
                         if (targetFile.isFile) {
                             resolvedPath = targetFile.absolutePath
                             break
@@ -1746,18 +1743,40 @@ private fun ProfileMediaPreviewDialog(
                     Text("Loading media...", color = Color.White, fontSize = 13.sp)
                 }
             } else if (item.isVideo && !activePath.isNullOrBlank() && File(activePath).isFile) {
-                AndroidView(
-                    factory = { ctx ->
-                        VideoView(ctx).apply {
-                            val mc = android.widget.MediaController(ctx)
-                            mc.setAnchorView(this)
-                            setMediaController(mc)
-                            setVideoURI(Uri.fromFile(File(activePath)))
-                            setOnPreparedListener { mp -> mp.isLooping = true; start() }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().align(Alignment.Center)
-                )
+                var videoError by remember(activePath) { mutableStateOf(false) }
+                if (videoError) {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            "Unable to play this video",
+                            color = Color.White,
+                            fontSize = 14.sp
+                        )
+                    }
+                } else {
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                val mc = android.widget.MediaController(ctx)
+                                mc.setAnchorView(this)
+                                setMediaController(mc)
+                                val videoFile = File(activePath)
+                                val videoUri = runCatching {
+                                    FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", videoFile)
+                                }.getOrElse { Uri.fromFile(videoFile) }
+                                setVideoURI(videoUri)
+                                setOnPreparedListener { mp -> mp.isLooping = true; start() }
+                                setOnErrorListener { _, _, _ ->
+                                    videoError = true
+                                    true
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().align(Alignment.Center)
+                    )
+                }
             } else if (!activePath.isNullOrBlank() && File(activePath).isFile) {
                 val bmp = remember(activePath) { runCatching { BitmapFactory.decodeFile(activePath) }.getOrNull() }
                 if (bmp != null) {

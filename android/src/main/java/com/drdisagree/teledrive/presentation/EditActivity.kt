@@ -2257,11 +2257,25 @@ class EditActivity : Activity() {
                         put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Gallery")
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) put(MediaStore.Images.Media.IS_PENDING, 1)
                     }
-                    val target = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return@runCatching false
-                    val compressed = contentResolver.openOutputStream(target)?.use { out.compress(fmt, if (cfg.format == "PNG") 100 else cfg.quality, it) } == true
-                    out.recycle()
-                    if (compressed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        contentResolver.update(target, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+                    val target = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: run {
+                        out.recycle()
+                        return@runCatching false
+                    }
+                    val compressed = try {
+                        contentResolver.openOutputStream(target)?.use {
+                            out.compress(fmt, if (cfg.format == "PNG") 100 else cfg.quality, it)
+                        } == true
+                    } catch (_: Exception) {
+                        false
+                    } finally {
+                        out.recycle()
+                    }
+                    if (compressed) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            contentResolver.update(target, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+                        }
+                    } else {
+                        runCatching { contentResolver.delete(target, null, null) }
                     }
                     compressed
                 }.getOrDefault(false)

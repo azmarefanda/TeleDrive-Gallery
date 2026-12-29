@@ -358,11 +358,9 @@ fun DriveScreen(
                     seededProf = seededProf.copy(nickname = tgFallbackNick)
                     shouldAutoPushProfile = true
                 }
-                val localAvatarPath = seededProf.avatarPath
-                val hasValidLocalAvatar = !localAvatarPath.isNullOrBlank() && java.io.File(localAvatarPath).isFile
-                val tgPhotoPath = realUser.photoPath
-                if (!hasValidLocalAvatar && !tgPhotoPath.isNullOrBlank()) {
-                    val tgPhotoFile = java.io.File(tgPhotoPath)
+                val hasValidLocalAvatar = !seededProf.avatarPath.isNullOrBlank() && java.io.File(seededProf.avatarPath!!).isFile
+                if (!hasValidLocalAvatar && !realUser.photoPath.isNullOrBlank()) {
+                    val tgPhotoFile = java.io.File(realUser.photoPath!!)
                     if (tgPhotoFile.isFile) {
                         val destAvatar = DriveProfileStorage.avatarFile(context, realId)
                         val copied = runCatching {
@@ -852,7 +850,7 @@ fun DriveScreen(
                         val folderName = latestForName.firstOrNull { it.id == item.parentId }?.name ?: "Shared"
                         var copyResult = runCatching {
                             telegramClient.copyDocument(
-                                chatId = targetChatId ?: return@launch,
+                                chatId = targetChatId!!,
                                 remoteFileId = remoteId,
                                 fileName = item.name,
                                 mimeType = item.mimeType,
@@ -2826,7 +2824,7 @@ fun DriveScreen(
                             }
                             fun roleOf(m: SharedMemberInfo): String = when {
                                 latestFolder.memberRoles[m.userId] == "OWNER" || m.userId == latestFolder.uploaderUserId -> "OWNER"
-                                latestFolder.memberRoles[m.userId] != null -> latestFolder.memberRoles[m.userId] ?: "EDITOR"
+                                latestFolder.memberRoles[m.userId] != null -> latestFolder.memberRoles[m.userId]!!
                                 else -> "EDITOR"
                             }
                             val owners = folderMembers.filter { roleOf(it) == "OWNER" }
@@ -4542,7 +4540,8 @@ private fun TransferProgressRow(
             isFailed -> task.errorMessage ?: "Upload failed"
             isDone -> String.format(java.util.Locale.getDefault(), AppI18n.tr("synced_to_cloud_size"), formatSize(task.sizeBytes))
             else -> {
-                val pct = (task.progress * 100).toInt()
+                val safeProgress = if (task.progress.isFinite()) task.progress.coerceIn(0f, 1f) else 0f
+                val pct = (safeProgress * 100).toInt()
                 val speed = if (task.speedBytesPerSecond > 0) " • ${formatSize(task.speedBytesPerSecond)}/s" else ""
                 "$pct% • ${formatSize(task.transferredBytes)} / ${formatSize(task.sizeBytes)}$speed"
             }
@@ -4676,10 +4675,9 @@ private fun DriveListRow(
                     .background(tint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
-                val safeListThumb = listThumb
-                if (!isSelected && safeListThumb != null && (item.kind == DriveItemKind.IMAGE || item.kind == DriveItemKind.VIDEO || item.kind == DriveItemKind.AUDIO)) {
+                if (!isSelected && listThumb != null && (item.kind == DriveItemKind.IMAGE || item.kind == DriveItemKind.VIDEO || item.kind == DriveItemKind.AUDIO)) {
                     Image(
-                        bitmap = safeListThumb.asImageBitmap(),
+                        bitmap = listThumb!!.asImageBitmap(),
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -4830,10 +4828,9 @@ private fun DriveGridCard(
                     .background(if (!isSelected && thumbBitmap != null) DarkSurfaceElevated else tint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
-                val safeThumbBitmap = thumbBitmap
-                if (!isSelected && safeThumbBitmap != null) {
+                if (!isSelected && thumbBitmap != null) {
                     Image(
-                        bitmap = safeThumbBitmap.asImageBitmap(),
+                        bitmap = thumbBitmap!!.asImageBitmap(),
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
