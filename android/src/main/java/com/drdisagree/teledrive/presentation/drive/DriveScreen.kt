@@ -161,6 +161,7 @@ import androidx.compose.ui.zIndex
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.domain.model.TransferSection
 import com.drdisagree.teledrive.domain.model.TransferTask
+import com.drdisagree.teledrive.core.media.ThumbnailStore
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.core.telegram.SharedMemberInfo
 import com.drdisagree.teledrive.core.telegram.TelegramClient
@@ -4662,7 +4663,7 @@ private fun DriveListRow(
         ) {
             val (icon, tint) = iconForEntry(item)
             val listCtx = LocalContext.current
-            val listThumb by produceState<Bitmap?>(initialValue = null, item.id, item.localUri, item.sharedChatId, item.telegramMessageId) {
+            val listThumb by produceState<Bitmap?>(initialValue = null, item.id, item.localUri, item.cloudFileId, item.sharedChatId, item.telegramMessageId) {
                 value = loadDriveThumbnail(listCtx, item)
             }
             Box(
@@ -4814,7 +4815,7 @@ private fun DriveGridCard(
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             val ctx = LocalContext.current
-            val thumbBitmap by produceState<Bitmap?>(initialValue = null, item.id, item.localUri, item.coverUri, item.coverChatId, item.coverMessageId, item.sharedChatId, item.telegramMessageId) {
+            val thumbBitmap by produceState<Bitmap?>(initialValue = null, item.id, item.localUri, item.cloudFileId, item.coverUri, item.coverChatId, item.coverMessageId, item.sharedChatId, item.telegramMessageId) {
                 value = loadDriveThumbnail(ctx, item)
             }
             Box(
@@ -5126,7 +5127,7 @@ private suspend fun loadDriveThumbnail(context: Context, item: DriveEntry): Bitm
             return@withContext coverBmp
         }
         if (item.kind != DriveItemKind.IMAGE && item.kind != DriveItemKind.VIDEO && item.kind != DriveItemKind.AUDIO) return@withContext null
-        val key = "${item.id}_${item.localUri.orEmpty()}_${item.sharedChatId ?: 0L}_${item.telegramMessageId ?: 0L}"
+        val key = "${item.id}_${item.localUri.orEmpty()}_${item.cloudFileId.orEmpty()}_${item.sharedChatId ?: 0L}_${item.telegramMessageId ?: 0L}"
         DriveThumbCache.get(key)?.let { return@withContext it }
         var bmp: Bitmap? = null
         val uriStr = item.localUri
@@ -5184,6 +5185,73 @@ private suspend fun loadDriveThumbnail(context: Context, item: DriveEntry): Bitm
                 }.getOrNull()
                 if (bytes != null && bytes.isNotEmpty()) {
                     bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+                }
+            }
+        }
+        // Fallback: fetch thumbnail for Private Drive files via ThumbnailStore / FileRepository
+        val cloudId = item.cloudFileId
+        if (bmp == null && !cloudId.isNullOrBlank()) {
+            val thumbStore = runCatching { GlobalContext.getOrNull()?.get<ThumbnailStore>() }.getOrNull()
+            if (thumbStore != null) {
+                val bytes = runCatching { thumbStore.thumbnailBytes(cloudId) }.getOrNull()
+                if (bytes != null && bytes.isNotEmpty()) {
+                    bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+                }
+            }
+            if (bmp == null) {
+                val fileRepo = runCatching { GlobalContext.getOrNull()?.get<FileRepository>() }.getOrNull()
+                val driveFile = runCatching { fileRepo?.getFile(cloudId) }.getOrNull()
+                if (driveFile != null) {
+                    val localPath = driveFile.localPath
+                    if (!localPath.isNullOrBlank() && java.io.File(localPath).isFile) {
+                        bmp = runCatching {
+                            when (item.kind) {
+                                DriveItemKind.IMAGE -> {
+                                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                    BitmapFactory.decodeFile(localPath, opts)
+                                    var sample = 1
+                                    while (opts.outWidth / sample > 480 || opts.outHeight / sample > 480) {
+                                        sample *= 2
+                                    }
+                                    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                                    BitmapFactory.decodeFile(localPath, decodeOpts)
+                                }
+                                DriveItemKind.VIDEO -> {
+                                    val retriever = MediaMetadataRetriever()
+                                    try {
+                                        retriever.setDataSource(localPath)
+                                        retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                    } finally {
+                                        runCatching { retriever.release() }
+                                    }
+                                }
+                                DriveItemKind.AUDIO -> {
+                                    val retriever = MediaMetadataRetriever()
+                                    try {
+                                        retriever.setDataSource(localPath)
+                                        val art = retriever.embeddedPicture
+                                        art?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                                    } finally {
+                                        runCatching { retriever.release() }
+                                    }
+                                }
+                                else -> null
+                            }
+                        }.getOrNull()
+                    }
+                    if (bmp == null && driveFile.chatId != null && driveFile.chatId != 0L &&
+                        driveFile.messageId != null && driveFile.messageId != 0L
+                    ) {
+                        val client = runCatching { GlobalContext.getOrNull()?.get<TelegramClient>() }.getOrNull()
+                        if (client != null) {
+                            val bytes = runCatching {
+                                client.fetchThumbnail(driveFile.chatId, driveFile.messageId)
+                            }.getOrNull()
+                            if (bytes != null && bytes.isNotEmpty()) {
+                                bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+                            }
+                        }
+                    }
                 }
             }
         }
