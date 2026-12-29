@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.produceState
 import android.net.Uri
+import androidx.core.content.FileProvider
 import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -5338,7 +5339,10 @@ private fun openEntry(context: Context, item: DriveEntry) {
                     Toast.makeText(context, "Could not download file from Shared channel", Toast.LENGTH_SHORT).show()
                     return@launch
                 }
-                val fileUri = Uri.fromFile(java.io.File(localPath))
+                val localFile = java.io.File(localPath)
+                val fileUri = runCatching {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", localFile)
+                }.getOrElse { Uri.fromFile(localFile) }
                 val isMedia = item.kind == DriveItemKind.IMAGE || item.kind == DriveItemKind.VIDEO || item.kind == DriveItemKind.AUDIO
                 val targetIntent = if (isMedia) {
                     Intent(context, ViewerActivity::class.java).apply {

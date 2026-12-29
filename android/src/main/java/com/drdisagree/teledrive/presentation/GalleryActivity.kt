@@ -394,10 +394,19 @@ class GalleryActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
             showDriveMode = false
+            showSettingsScreen = false
+            showRecentlyDeleted = false
+            showCustomSheet = false
+            showSearchDialog = false
+            showAddToAlbumDialog = false
+            showAllAlbumsScreen = false
+            showMoreAlbumsScreen = false
+            activeCreativity = null
+            smartSearchFilter = "All"
         }
         AppI18n.init(this)
         val prefs = getPreferences(MODE_PRIVATE)
-        appTheme = prefs.getString("appTheme", "Dark")!!.let { if (it == "Light") it else "Dark" }
+        appTheme = (prefs.getString("appTheme", "Dark") ?: "Dark").let { if (it == "Light") it else "Dark" }
         columns = prefs.getInt("columns", 4)
         showPinned = prefs.getBoolean("showPinned", true)
         showAlbumsSection = prefs.getBoolean("showAlbumsSection", true)
@@ -857,8 +866,9 @@ class GalleryActivity : ComponentActivity() {
                 return@launch
             }
             runCatching {
+                val safePath = path ?: return@runCatching
                 val uri = FileProvider.getUriForFile(
-                    this@GalleryActivity, "$packageName.fileprovider", File(path!!)
+                    this@GalleryActivity, "$packageName.fileprovider", File(safePath)
                 )
                 val video = file.category == FileCategory.VIDEO
                 if (send) share(this@GalleryActivity, uri, video) else startActivity(
@@ -1043,8 +1053,8 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
             val cloudSizes = stored.map { it.sizeBytes }.toHashSet()
             val cloudPaths = stored.mapNotNull { it.localPath }.toHashSet()
             val cloudNameSizes = stored.map { it.name.trim().lowercase() to it.sizeBytes }.toHashSet()
-            val cloudShapes = stored.filter { (it.width ?: 0) > 0 }
-                .groupBy({ it.width!! to it.height!! }, { it.modifiedAt })
+            val cloudShapes = stored.filter { (it.width ?: 0) > 0 && (it.height ?: 0) > 0 }
+                .groupBy({ (it.width ?: 0) to (it.height ?: 0) }, { it.modifiedAt })
             fun onPhone(c: DriveFile): Boolean {
                 val lowerName = c.name.trim().lowercase()
                 return c.sizeBytes in localSizes ||

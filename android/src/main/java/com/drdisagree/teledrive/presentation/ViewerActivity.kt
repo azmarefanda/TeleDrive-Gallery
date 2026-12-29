@@ -792,7 +792,12 @@ class ViewerActivity : Activity() {
             val path = playlistPaths[targetIdx]
             val name = playlistNames.getOrNull(targetIdx) ?: path.substringAfterLast('/')
             val nextIntent = Intent(this, ViewerActivity::class.java).apply {
-                setDataAndType(Uri.fromFile(java.io.File(path)), "audio/*")
+                val trackFile = java.io.File(path)
+                val trackUri = runCatching {
+                    FileProvider.getUriForFile(this@ViewerActivity, "$packageName.fileprovider", trackFile)
+                }.getOrElse { Uri.fromFile(trackFile) }
+                setDataAndType(trackUri, "audio/*")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 putExtra("fileName", name)
                 putStringArrayListExtra("audioPlaylistPaths", playlistPaths)
                 putStringArrayListExtra("audioPlaylistNames", playlistNames)
@@ -984,7 +989,10 @@ class ViewerActivity : Activity() {
         val image = ImageView(this)
         if (Build.VERSION.SDK_INT >= 28) {
             val drawable = withContext(Dispatchers.IO) {
-                val source = if (url == null) ImageDecoder.createSource(contentResolver, local!!)
+                val source = if (url == null) {
+                    val localUri = local ?: throw IOException("Image URI unavailable")
+                    ImageDecoder.createSource(contentResolver, localUri)
+                }
                 else ImageDecoder.createSource(ByteBuffer.wrap(URL(url).openStream().use { it.readBytes() }))
                 ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
                     val longest = maxOf(info.size.width, info.size.height)
