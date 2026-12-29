@@ -1141,7 +1141,7 @@ fun DriveScreen(
             if (!hasAccessToEntry(item, byId, currentUserId)) return@filter false
             when (activeTab) {
                 DriveNavTab.HOME -> {
-                    if (searchQuery.isBlank() && item.parentId != currentFolderId) return@filter false
+                    if (item.parentId != currentFolderId) return@filter false
                 }
                 DriveNavTab.RECENT -> {
                     if (item.isFolder && searchQuery.isBlank()) return@filter false
@@ -2478,6 +2478,16 @@ fun DriveScreen(
                     onClick = {
                         val trimmed = folderName.trim()
                         if (trimmed.isNotEmpty()) {
+                            val hasDuplicate = entries.any {
+                                it.isFolder &&
+                                    it.trashedAt == null &&
+                                    it.parentId == currentFolderId &&
+                                    it.name.equals(trimmed, ignoreCase = true)
+                            }
+                            if (hasDuplicate) {
+                                Toast.makeText(context, "Folder \"$trimmed\" already exists here", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
                             val finalShared = parentIsShared || isSharedFolder
                             val type = if (finalShared) DriveChannelType.SHARED else DriveChannelType.PRIVATE
                             val code = if (finalShared) DriveEntry.CODE_SHARED else DriveEntry.CODE_PRIVATE
@@ -4540,8 +4550,7 @@ private fun TransferProgressRow(
             isFailed -> task.errorMessage ?: "Upload failed"
             isDone -> String.format(java.util.Locale.getDefault(), AppI18n.tr("synced_to_cloud_size"), formatSize(task.sizeBytes))
             else -> {
-                val safeProgress = if (task.progress.isFinite()) task.progress.coerceIn(0f, 1f) else 0f
-                val pct = (safeProgress * 100).toInt()
+                val pct = (task.progress * 100).toInt()
                 val speed = if (task.speedBytesPerSecond > 0) " • ${formatSize(task.speedBytesPerSecond)}/s" else ""
                 "$pct% • ${formatSize(task.transferredBytes)} / ${formatSize(task.sizeBytes)}$speed"
             }

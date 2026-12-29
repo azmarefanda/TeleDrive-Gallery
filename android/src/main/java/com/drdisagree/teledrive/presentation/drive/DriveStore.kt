@@ -13,16 +13,21 @@ class DriveStore(context: Context) {
         val result = mutableListOf<DriveEntry>()
         val now = System.currentTimeMillis()
         val retentionMs = DriveEntry.TRASH_RETENTION_DAYS * 24L * 60L * 60L * 1000L
+        val maxSaneTrashAgeMs = retentionMs * 12L
         var purgedAny = false
+        var skippedCorrupt = false
 
-        runCatching {
-            val array = JSONArray(raw)
-            for (i in 0 until array.length()) {
+        val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        for (i in 0 until array.length()) {
+            val parsed = runCatching {
                 val obj = array.getJSONObject(i)
-                val trashedAt = if (obj.isNull("trashedAt")) null else obj.getLong("trashedAt")
-                if (trashedAt != null && now - trashedAt >= retentionMs) {
-                    purgedAny = true
-                    continue
+                val trashedAt = if (obj.isNull("trashedAt")) null else obj.optLong("trashedAt")
+                if (trashedAt != null && now > trashedAt) {
+                    val trashAge = now - trashedAt
+                    if (trashAge >= retentionMs && trashAge <= maxSaneTrashAgeMs) {
+                        purgedAny = true
+                        return@runCatching null
+                    }
                 }
                 val membersArr = obj.optJSONArray("sharedMemberIds") ?: JSONArray()
                 val members = buildSet {
@@ -31,14 +36,19 @@ class DriveStore(context: Context) {
                     }
                 }
                 val modifiedAt = obj.optLong("modifiedAt", now)
-                result.add(
-                    DriveEntry(
-                        id = obj.getString("id"),
-                        name = obj.getString("name"),
-                        parentId = if (obj.isNull("parentId")) null else obj.optString("parentId"),
-                        channelType = DriveChannelType.valueOf(obj.optString("channelType", DriveChannelType.PRIVATE.name)),
-                        channelCode = obj.optString("channelCode", DriveEntry.CODE_PRIVATE),
-                        kind = DriveItemKind.valueOf(obj.optString("kind", DriveItemKind.OTHER.name)),
+                val safeChannelType = runCatching {
+                    DriveChannelType.valueOf(obj.optString("channelType", DriveChannelType.PRIVATE.name))
+                }.getOrDefault(DriveChannelType.PRIVATE)
+                val safeKind = runCatching {
+                    DriveItemKind.valueOf(obj.optString("kind", DriveItemKind.OTHER.name))
+                }.getOrDefault(DriveItemKind.OTHER)
+                DriveEntry(
+                    id = obj.getString("id"),
+                    name = obj.getString("name"),
+                    parentId = if (obj.isNull("parentId")) null else obj.optString("parentId"),
+                    channelType = safeChannelType,
+                    channelCode = obj.optString("channelCode", DriveEntry.CODE_PRIVATE),
+                    kind = safeKind,
                         mimeType = obj.optString("mimeType", "application/octet-stream"),
                         sizeBytes = obj.optLong("sizeBytes", 0L),
                         localUri = if (obj.isNull("localUri")) null else obj.optString("localUri"),
@@ -87,11 +97,15 @@ class DriveStore(context: Context) {
                         inviteLink = if (obj.isNull("inviteLink")) null else obj.optString("inviteLink"),
                         trashedAt = trashedAt,
                         originalParentId = if (obj.isNull("originalParentId")) null else obj.optString("originalParentId")
-                    )
                 )
+            }.onFailure {
+                skippedCorrupt = true
+            }.getOrNull()
+            if (parsed != null) {
+                result.add(parsed)
             }
         }
-        if (purgedAny) {
+        if (purgedAny && !skippedCorrupt) {
             saveEntries(result)
         }
         return result
