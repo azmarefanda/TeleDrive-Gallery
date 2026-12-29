@@ -372,12 +372,10 @@ class OnboardingViewModel(
                 if (state.backupPictures) standardFolderPaths.pictures?.let(::add)
                 if (state.backupMovies) standardFolderPaths.movies?.let(::add)
             }
-            settingsRepository.update {
-                it.copy(
-                    onboardingComplete = true,
-                    autoBackupEnabled = state.autoBackupEnabled,
-                    backupWifiOnly = state.wifiOnly
-                )
+            val initialChatId = state.selectedChatId
+                ?: settingsRepository.preferences.first().storageChatId
+            if (initialChatId != null && folders.isNotEmpty()) {
+                channelRepository.setBackupFolders(initialChatId, folders)
             }
             maintenanceScheduler.scheduleAll(
                 backupEnabled = state.autoBackupEnabled,
@@ -388,8 +386,16 @@ class OnboardingViewModel(
             )
             syncRepository.fullResync()
             channelRepository.refresh()
-            settingsRepository.preferences.first().storageChatId?.let { chatId ->
-                channelRepository.setBackupFolders(chatId, folders)
+            val finalChatId = settingsRepository.preferences.first().storageChatId ?: initialChatId
+            if (finalChatId != null && folders.isNotEmpty()) {
+                channelRepository.setBackupFolders(finalChatId, folders)
+            }
+            settingsRepository.update {
+                it.copy(
+                    onboardingComplete = true,
+                    autoBackupEnabled = state.autoBackupEnabled,
+                    backupWifiOnly = state.wifiOnly
+                )
             }
             _uiState.update { it.copy(step = OnboardingStep.DONE, finishing = false) }
         }
