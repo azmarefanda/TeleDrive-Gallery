@@ -980,25 +980,46 @@ private object DriveChatNotifPrefs {
         sp.edit().putString("mode_$roomKey", mode).apply()
     }
 
+    fun hasEveryoneMention(messageText: String): Boolean {
+        val lower = messageText.lowercase()
+        return Regex("""(?:^|[^\w.])@(everyone|all)(?=$|[^\w.])""").containsMatchIn(lower)
+    }
+
+    fun hasPersonalMention(
+        messageText: String,
+        myUsername: String?,
+        myDisplayName: String,
+        extraAliases: Set<String> = emptySet()
+    ): Boolean {
+        val lower = messageText.lowercase()
+        val candidates = buildSet {
+            add(myUsername?.trim()?.removePrefix("@")?.lowercase().orEmpty())
+            add(myDisplayName.trim().removePrefix("@").replace(" ", "").lowercase())
+            extraAliases.forEach { raw ->
+                val cleaned = raw.trim().removePrefix("@").replace(" ", "").lowercase()
+                if (cleaned.isNotBlank()) add(cleaned)
+            }
+        }.filter { it.isNotBlank() && it != "me" && it != "member" }
+        return candidates.any { alias ->
+            Regex("""(?:^|[^\w.])@${Regex.escape(alias)}(?=$|[^\w.])""").containsMatchIn(lower)
+        }
+    }
+
     fun shouldNotify(
         mode: String,
         messageText: String,
         isReplyToMe: Boolean,
         myUsername: String?,
-        myDisplayName: String
+        myDisplayName: String,
+        extraAliases: Set<String> = emptySet()
     ): Boolean {
         if (mode == MODE_NONE) return false
         if (mode == MODE_ALL) return true
-        val lower = messageText.lowercase()
-        val hasEveryone = lower.contains("@everyone") || lower.contains("@all")
+        val hasEveryone = hasEveryoneMention(messageText)
         if (mode == MODE_EVERYONE) return hasEveryone
-        // MODE_MENTIONS (includes replies as mentions + @everyone + @username / @nickname)
+        // MODE_MENTIONS (includes replies as mentions + @everyone/@all + @username/@nickname)
         if (hasEveryone || isReplyToMe) return true
-        val cleanUser = myUsername?.trim()?.removePrefix("@")?.lowercase().orEmpty()
-        val cleanNick = myDisplayName.trim().replace(" ", "").lowercase()
-        val hitUser = cleanUser.isNotBlank() && lower.contains("@$cleanUser")
-        val hitNick = cleanNick.isNotBlank() && cleanNick != "me" && lower.contains("@$cleanNick")
-        return hitUser || hitNick
+        return hasPersonalMention(messageText, myUsername, myDisplayName, extraAliases)
     }
 
     fun postNotification(
@@ -1006,7 +1027,8 @@ private object DriveChatNotifPrefs {
         roomKey: String,
         roomName: String,
         senderName: String,
-        messageText: String
+        messageText: String,
+        isMention: Boolean = false
     ) {
         if (Build.VERSION.SDK_INT >= 33) {
             val granted = ContextCompat.checkSelfPermission(
@@ -1028,12 +1050,14 @@ private object DriveChatNotifPrefs {
                 nm.createNotificationChannel(ch)
             }
             val safeBody = messageText.ifBlank { "Sent a message" }.take(180)
+            val title = if (isMention) "Mention di #$roomName • $senderName" else "#$roomName • $senderName"
             val notif = NotificationCompat.Builder(context, DRIVE_CHAT_NOTIF_CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.stat_notify_chat)
-                .setContentTitle("#$roomName • $senderName")
+                .setContentTitle(title)
                 .setContentText(safeBody)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(safeBody))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
                 .setAutoCancel(true)
                 .build()
             nm.notify((roomKey + senderName + System.currentTimeMillis()).hashCode(), notif)
@@ -1522,13 +1546,31 @@ fun DriveChatDialog(
                     incomingFromOthers.forEach { inc ->
                         val repliedOrig = inc.replyToId?.let { rid -> merged.firstOrNull { it.id == rid } }
                         val isReplyToMe = repliedOrig != null && repliedOrig.senderId == currentUserId
-                        val myProf = profilesMap[currentUserId]
+                        val myProf = profilesMap[currentUserId] ?: DriveProfileStorage.loadLocal(context, currentUserId)
+                        val myMember = membersMap[currentUserId]
+                        val resolvedMyUsername = myProf.username?.takeIf { it.isNotBlank() } ?: myMember?.username
+                        val resolvedMyDisplay = myProf.effectiveDisplayName(currentUserName)
+                        val myAliases = setOfNotNull(
+                            myProf.username,
+                            myProf.nickname,
+                            myMember?.username,
+                            myMember?.displayName,
+                            currentUserName
+                        )
+                        val isMentionHit = DriveChatNotifPrefs.hasEveryoneMention(inc.text) ||
+                            DriveChatNotifPrefs.hasPersonalMention(
+                                messageText = inc.text,
+                                myUsername = resolvedMyUsername,
+                                myDisplayName = resolvedMyDisplay,
+                                extraAliases = myAliases
+                            )
                         if (DriveChatNotifPrefs.shouldNotify(
                                 mode = notifMode,
                                 messageText = inc.text,
                                 isReplyToMe = isReplyToMe,
-                                myUsername = myProf?.username,
-                                myDisplayName = myProf?.effectiveDisplayName(currentUserName) ?: currentUserName
+                                myUsername = resolvedMyUsername,
+                                myDisplayName = resolvedMyDisplay,
+                                extraAliases = myAliases
                             )
                         ) {
                             val senderDisplay = resolveSenderName(inc.senderId, inc.senderName)
@@ -1538,7 +1580,8 @@ fun DriveChatDialog(
                                 roomKey = roomKey,
                                 roomName = target.name,
                                 senderName = senderDisplay,
-                                messageText = body
+                                messageText = body,
+                                isMention = isMentionHit || isReplyToMe
                             )
                         }
                     }
