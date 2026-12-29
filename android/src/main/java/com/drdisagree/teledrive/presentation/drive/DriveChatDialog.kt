@@ -2566,11 +2566,23 @@ fun DriveChatDialog(
                 Regex("(?:^|\\s)@([\\w.]*)$").find(inputText)
             }
             val mentionQuery = activeMentionMatch?.groupValues?.getOrNull(1)
-            val mentionCandidates = remember(mentionQuery, membersMap, currentUserId, currentUserName) {
+            val folderMemberIds = remember(target.id, target.sharedMemberIds, target.memberRoles, target.uploaderUserId) {
+                buildSet {
+                    addAll(target.sharedMemberIds)
+                    addAll(target.memberRoles.keys)
+                    if (target.uploaderUserId != 0L) add(target.uploaderUserId)
+                }
+            }
+            val mentionCandidates = remember(mentionQuery, membersMap, folderMemberIds, currentUserId, currentUserName) {
                 if (mentionQuery == null || !canSend) emptyList()
                 else {
                     val q = mentionQuery.lowercase()
-                    val list = membersMap.values.filter { m ->
+                    val eligibleMembers = if (folderMemberIds.isNotEmpty()) {
+                        membersMap.values.filter { it.userId in folderMemberIds }
+                    } else {
+                        membersMap.values
+                    }
+                    val list = eligibleMembers.filter { m ->
                         val handle = m.username.orEmpty().lowercase()
                         val disp = m.displayName.lowercase()
                         q.isEmpty() || handle.contains(q) || disp.contains(q)
