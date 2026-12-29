@@ -156,10 +156,15 @@ class DriveStore(context: Context) {
     fun setManifestMessageId(chatId: Long, msgId: Long) =
         prefs.edit().putLong("${KEY_MANIFEST_MSG_PREFIX}$chatId", msgId).apply()
 
+    fun privateManifestMessageId(chatId: Long): Long = prefs.getLong("${KEY_PRIVATE_MANIFEST_MSG_PREFIX}$chatId", 0L)
+    fun setPrivateManifestMessageId(chatId: Long, msgId: Long) =
+        prefs.edit().putLong("${KEY_PRIVATE_MANIFEST_MSG_PREFIX}$chatId", msgId).apply()
+
     companion object {
         private const val KEY_ENTRIES = "drive_entries_json"
         private const val KEY_PRIVATE_CHAT_ID = "drive_private_chat_id"
         private const val KEY_SHARED_CHAT_ID = "drive_shared_chat_id"
         private const val KEY_MANIFEST_MSG_PREFIX = "drive_manifest_msg_"
+        private const val KEY_PRIVATE_MANIFEST_MSG_PREFIX = "drive_private_manifest_msg_"
     }
 }

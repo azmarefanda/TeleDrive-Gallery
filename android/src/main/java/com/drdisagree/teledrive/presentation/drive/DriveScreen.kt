@@ -262,6 +262,9 @@ fun DriveScreen(
     val telegramClient = remember {
         runCatching { GlobalContext.getOrNull()?.get<TelegramClient>() }.getOrNull()
     }
+    val activeChannel = remember {
+        runCatching { GlobalContext.getOrNull()?.get<com.drdisagree.teledrive.data.repository.ActiveChannel>() }.getOrNull()
+    }
 
     var entries by remember { mutableStateOf(store.loadEntries()) }
     val driveCloudFileIds = remember(entries) {
@@ -718,8 +721,191 @@ fun DriveScreen(
         return statusMsg
     }
 
+
+    fun encodePrivateManifestJson(allEntries: List<DriveEntry>): String {
+        val arr = JSONArray()
+        allEntries.filter { it.channelType == DriveChannelType.PRIVATE && !it.isTrashed }.forEach { e ->
+            val obj = JSONObject().apply {
+                put("id", e.id)
+                put("name", e.name)
+                put("parentId", e.parentId ?: JSONObject.NULL)
+                put("kind", e.kind.name)
+                put("mimeType", e.mimeType)
+                put("sizeBytes", e.sizeBytes)
+                put("cloudFileId", e.cloudFileId ?: JSONObject.NULL)
+                put("telegramMessageId", e.telegramMessageId ?: JSONObject.NULL)
+                put("uploaderUserId", e.uploaderUserId)
+                put("uploaderName", e.uploaderName)
+                put("createdAt", e.createdAt)
+                put("modifiedAt", e.modifiedAt)
+                put("lastOpenedAt", e.lastOpenedAt)
+                put("isStarred", e.isStarred)
+                put("isPinned", e.isPinned)
+                put("coverMessageId", e.coverMessageId ?: JSONObject.NULL)
+                put("coverChatId", e.coverChatId ?: JSONObject.NULL)
+            }
+            arr.put(obj)
+        }
+        val deletedArr = JSONArray().apply {
+            allEntries.filter { it.channelType == DriveChannelType.PRIVATE && it.isTrashed }.forEach { put(it.id) }
+        }
+        return JSONObject().apply {
+            put("v", 1)
+            put("updatedAt", System.currentTimeMillis())
+            put("entries", arr)
+            put("deletedIds", deletedArr)
+        }.toString()
+    }
+
+    suspend fun resolvePrivateChatId(): Long {
+        val fromActive = activeChannel?.id() ?: 0L
+        if (fromActive != 0L) {
+            store.setPrivateChannelId(fromActive)
+            return fromActive
+        }
+        return store.privateChannelId()
+    }
+
+    suspend fun publishPrivateManifest(allEntries: List<DriveEntry>) {
+        val client = telegramClient ?: return
+        val chatId = resolvePrivateChatId()
+        if (chatId == 0L) return
+
+        val json = encodePrivateManifestJson(allEntries)
+        val manifestFile = withContext(Dispatchers.IO) {
+            java.io.File(context.cacheDir, "td_private_drive_manifest.json").apply {
+                writeText(json)
+            }
+        }
+        val existingMsgId = store.privateManifestMessageId(chatId)
+        val updated = if (existingMsgId != 0L) {
+            runCatching {
+                client.editDocument(
+                    chatId = chatId,
+                    messageId = existingMsgId,
+                    localPath = manifestFile.absolutePath,
+                    caption = "#TD_PRIVATE_DRIVE_MANIFEST"
+                )
+            }.getOrNull()
+        } else null
+
+        if (updated != null) {
+            store.setPrivateManifestMessageId(chatId, updated.messageId)
+        } else {
+            runCatching {
+                client.uploadDocument(
+                    chatId = chatId,
+                    localPath = manifestFile.absolutePath,
+                    fileName = "td_private_drive_manifest.json",
+                    mimeType = "application/json",
+                    caption = "#TD_PRIVATE_DRIVE_MANIFEST"
+                ).collect { ev ->
+                    if (ev is TelegramUploadEvent.Completed) {
+                        store.setPrivateManifestMessageId(chatId, ev.document.messageId)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun pullPrivateManifest(): String {
+        val client = telegramClient ?: return "Telegram client not ready"
+        val chatId = resolvePrivateChatId()
+        if (chatId == 0L) return "Private storage channel not found"
+
+        var statusMsg = "No private manifest found yet"
+        runCatching {
+            val page = client.fetchDocuments(chatId, 0L, 100)
+            val manifestDoc = page.documents.firstOrNull {
+                it.caption.contains("#TD_PRIVATE_DRIVE_MANIFEST") ||
+                    it.fileName.contains("td_private_drive_manifest", ignoreCase = true)
+            }
+            if (manifestDoc == null) {
+                val localPrivate = store.loadEntries()
+                if (localPrivate.any { it.channelType == DriveChannelType.PRIVATE && !it.isTrashed }) {
+                    publishPrivateManifest(localPrivate)
+                    statusMsg = "Published local private folders"
+                }
+                return@runCatching
+            }
+
+            store.setPrivateManifestMessageId(chatId, manifestDoc.messageId)
+            var downloadedPath: String? = null
+            client.downloadDocument(manifestDoc.remoteFileId).collect { ev ->
+                if (ev is com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent.Completed) {
+                    downloadedPath = ev.localPath
+                }
+            }
+            val rawJson = downloadedPath?.let { path ->
+                withContext(Dispatchers.IO) { runCatching { java.io.File(path).readText() }.getOrNull() }
+            }
+            if (rawJson.isNullOrBlank()) {
+                statusMsg = "Private manifest download failed"
+                return@runCatching
+            }
+
+            val root = JSONObject(rawJson)
+            val arr = root.optJSONArray("entries") ?: return@runCatching
+            val currentLocal = store.loadEntries().associateBy { it.id }.toMutableMap()
+
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val id = obj.getString("id")
+                val existing = currentLocal[id]
+                val remoteEntry = DriveEntry(
+                    id = id,
+                    name = obj.getString("name"),
+                    parentId = if (obj.isNull("parentId")) null else obj.optString("parentId"),
+                    channelType = DriveChannelType.PRIVATE,
+                    channelCode = DriveEntry.CODE_PRIVATE,
+                    kind = runCatching { DriveItemKind.valueOf(obj.optString("kind", "OTHER")) }.getOrDefault(DriveItemKind.OTHER),
+                    mimeType = obj.optString("mimeType", "application/octet-stream"),
+                    sizeBytes = obj.optLong("sizeBytes", 0L),
+                    localUri = existing?.localUri,
+                    cloudFileId = if (obj.isNull("cloudFileId")) existing?.cloudFileId else obj.optString("cloudFileId"),
+                    telegramMessageId = if (obj.isNull("telegramMessageId")) existing?.telegramMessageId else obj.optLong("telegramMessageId"),
+                    isCloudSynced = true,
+                    isUploading = false,
+                    uploaderUserId = obj.optLong("uploaderUserId", currentUserId),
+                    uploaderName = obj.optString("uploaderName", "Me"),
+                    createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+                    modifiedAt = obj.optLong("modifiedAt", System.currentTimeMillis()),
+                    lastOpenedAt = obj.optLong("lastOpenedAt", obj.optLong("modifiedAt", System.currentTimeMillis())),
+                    isStarred = obj.optBoolean("isStarred", existing?.isStarred ?: false),
+                    isPinned = obj.optBoolean("isPinned", existing?.isPinned ?: false),
+                    coverUri = existing?.coverUri,
+                    coverMessageId = if (obj.isNull("coverMessageId")) existing?.coverMessageId else obj.optLong("coverMessageId"),
+                    coverChatId = if (obj.isNull("coverChatId")) existing?.coverChatId else obj.optLong("coverChatId"),
+                    isShared = false
+                )
+                val merged = if (existing != null && existing.modifiedAt > remoteEntry.modifiedAt) {
+                    existing
+                } else {
+                    remoteEntry
+                }
+                currentLocal[id] = merged
+            }
+
+            val remoteDeletedIds = buildSet {
+                val dArr = root.optJSONArray("deletedIds")
+                if (dArr != null) {
+                    for (di in 0 until dArr.length()) add(dArr.getString(di))
+                }
+            }
+            val mergedList = currentLocal.values.filterNot {
+                it.channelType == DriveChannelType.PRIVATE && !it.isTrashed && it.id in remoteDeletedIds
+            }
+            persist(mergedList)
+            statusMsg = "Synced ${arr.length()} private item(s)"
+        }.onFailure { err ->
+            statusMsg = "Private sync failed: ${err.message ?: err::class.simpleName}"
+        }
+        return statusMsg
+    }
+
     LaunchedEffect(telegramClient, currentUserId) {
         if (telegramClient != null) {
+            pullPrivateManifest()
             pullSharedManifest()
         }
     }
@@ -1077,18 +1263,18 @@ fun DriveScreen(
                             val enqueueResult = transferRepo.enqueueUpload(cloudFile.id)
                             val isQueued = enqueueResult is AppResult.Success
                             val alreadyBackedUp = cloudFile.hasRemoteCopy
-                            persist(
-                                store.loadEntries().map {
-                                    if (it.id == item.id) {
-                                        it.copy(
-                                            cloudFileId = cloudFile.id,
-                                            telegramMessageId = cloudFile.messageId,
-                                            isUploading = isQueued && !alreadyBackedUp,
-                                            isCloudSynced = alreadyBackedUp
-                                        )
-                                    } else it
-                                }
-                            )
+                            val updatedPrivateUpload = store.loadEntries().map {
+                                if (it.id == item.id) {
+                                    it.copy(
+                                        cloudFileId = cloudFile.id,
+                                        telegramMessageId = cloudFile.messageId,
+                                        isUploading = isQueued && !alreadyBackedUp,
+                                        isCloudSynced = alreadyBackedUp
+                                    )
+                                } else it
+                            }
+                            persist(updatedPrivateUpload)
+                            publishPrivateManifest(updatedPrivateUpload)
                             if (isQueued || alreadyBackedUp) queuedCount++ else failCount++
                         }
                         is AppResult.Failure -> {
@@ -1390,8 +1576,9 @@ fun DriveScreen(
                             .clickable(enabled = !isSyncingShared) {
                                 DriveHaptics.tap(view)
                                 scope.launch {
-                                    val msg = pullSharedManifest()
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    val privateMsg = pullPrivateManifest()
+                                    val sharedMsg = pullSharedManifest()
+                                    Toast.makeText(context, "$privateMsg • $sharedMsg", Toast.LENGTH_LONG).show()
                                 }
                             },
                         contentAlignment = Alignment.Center
@@ -2495,10 +2682,15 @@ fun DriveScreen(
                                 memberRoles = if (finalShared && currentUserId != 0L) mapOf(currentUserId to "OWNER") else emptyMap()
                             )
                             DriveHaptics.confirmAction(context)
-                            persist(listOf(newFolder) + entries)
+                            val updatedAfterFolderCreate = listOf(newFolder) + entries
+                            persist(updatedAfterFolderCreate)
                             showCreateFolderDialog = false
                             val info = if (finalShared) "Shared folder \"$trimmed\" created" else "Folder \"$trimmed\" created"
                             Toast.makeText(context, info, Toast.LENGTH_SHORT).show()
+
+                            if (!finalShared && telegramClient != null) {
+                                scope.launch { publishPrivateManifest(updatedAfterFolderCreate) }
+                            }
 
                             // Reuse ONE single Telegram Shared channel across all Shared folders
                             if (finalShared && inheritedChatId == null && telegramClient != null) {
@@ -2632,6 +2824,8 @@ fun DriveScreen(
                                     }
                                     publishSharedManifest(chId, updatedAfterRename)
                                 }
+                            } else if (target.channelType == DriveChannelType.PRIVATE && telegramClient != null) {
+                                scope.launch { publishPrivateManifest(updatedAfterRename) }
                             }
                             renameTarget = null
                             selectedIds = emptySet()
@@ -4076,8 +4270,10 @@ fun DriveScreen(
                             .filter { it.channelType == DriveChannelType.SHARED }
                             .mapNotNull { it.sharedChatId ?: store.sharedChannelId().takeIf { cid -> cid != 0L } }
                             .distinct()
-                        if (telegramClient != null && sharedIdsToSync.isNotEmpty()) {
+                        val hasPrivateToSync = deleteConfirmTargets.any { it.channelType == DriveChannelType.PRIVATE }
+                        if (telegramClient != null && (sharedIdsToSync.isNotEmpty() || hasPrivateToSync)) {
                             scope.launch {
+                                if (hasPrivateToSync) publishPrivateManifest(updatedAfterDelete)
                                 sharedIdsToSync.forEach { cid -> publishSharedManifest(cid, updatedAfterDelete) }
                             }
                         }
@@ -4124,8 +4320,10 @@ fun DriveScreen(
                             .distinct()
                         val updatedAfterPerm = entries.filterNot { it.id in ids }
                         persist(updatedAfterPerm)
-                        if (telegramClient != null && sharedIdsToSync.isNotEmpty()) {
+                        val hasPrivatePermToSync = permanentDeleteTargets.any { it.channelType == DriveChannelType.PRIVATE }
+                        if (telegramClient != null && (sharedIdsToSync.isNotEmpty() || hasPrivatePermToSync)) {
                             scope.launch {
+                                if (hasPrivatePermToSync) publishPrivateManifest(updatedAfterPerm)
                                 sharedIdsToSync.forEach { cid -> publishSharedManifest(cid, updatedAfterPerm) }
                             }
                         }
