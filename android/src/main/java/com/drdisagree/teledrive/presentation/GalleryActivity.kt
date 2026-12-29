@@ -1198,6 +1198,7 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
         }
     }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val photosGridState = rememberLazyGridState()
     LaunchedEffect(pagerState.currentPage) {
         if (showSearchDialog || searchQuery.isNotEmpty() || smartSearchFilter != "All") {
             showSearchDialog = false
@@ -1286,11 +1287,12 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
         ) else {
             HorizontalPager(
                 state = pagerState,
+                beyondViewportPageCount = 1,
                 userScrollEnabled = picks.isEmpty() && !pickerMode && !showAllAlbumsScreen && !showMoreAlbumsScreen,
                 verticalAlignment = Alignment.Top,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
-                if (page == 0) Photos(visibleMedia, null)
+                if (page == 0) Photos(visibleMedia, null, gridState = photosGridState)
                 else Albums(
                     media = visibleMedia,
                     albums = albums,
@@ -1900,7 +1902,7 @@ private fun MiuiBottomAction(icon: androidx.compose.ui.graphics.vector.ImageVect
 }
 
 @Composable
-private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = null) {
+private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = null, gridState: LazyGridState? = null) {
     val context = LocalContext.current
     var showSortMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -1937,8 +1939,10 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
             }
         }
     }
+    val effectiveGridState = gridState ?: rememberLazyGridState()
     LazyVerticalGrid(
         GridCells.Fixed(columns),
+        state = effectiveGridState,
         modifier = Modifier.fillMaxSize().pinchColumns(),
         contentPadding = PaddingValues(bottom = 96.dp),
         horizontalArrangement = Arrangement.spacedBy(1.5.dp),
