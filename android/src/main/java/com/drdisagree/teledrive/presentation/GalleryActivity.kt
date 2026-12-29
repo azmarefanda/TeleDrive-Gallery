@@ -1050,18 +1050,53 @@ private fun Gallery(refresh: Int, cloud: List<DriveFile>, reload: () -> Unit) {
                     (lowerName.isNotEmpty() && c.localPath?.contains("drive_uploads") == true && lowerName in localNames) ||
                     localShapes[(c.width ?: 0) to (c.height ?: 0)]?.any { kotlin.math.abs(it - c.modifiedAt) < 3000 } == true
             }
-            fun backedUp(m: Media): Boolean {
+            val cloudByPath = stored.mapNotNull { f -> f.localPath?.let { it to f } }.toMap()
+            val cloudByNameSize = stored
+                .filter { it.sizeBytes > 0L }
+                .groupBy { it.name.trim().lowercase() to it.sizeBytes }
+            val cloudBySize = stored
+                .filter { it.sizeBytes > 0L }
+                .groupBy { it.sizeBytes }
+
+            fun findMatchingCloud(m: Media): DriveFile? {
+                cloudByPath[m.path]?.let { return it }
                 val lowerName = m.name.trim().lowercase()
-                return m.size in cloudSizes ||
-                    m.path in cloudPaths ||
-                    (m.size > 0 && (lowerName to m.size) in cloudNameSizes) ||
-                    cloudShapes[m.w to m.h]?.any { kotlin.math.abs(it - m.time) < 3000 } == true
+                if (m.size > 0L) {
+                    cloudByNameSize[lowerName to m.size]?.firstOrNull()?.let { return it }
+                    cloudBySize[m.size]?.firstOrNull()?.let { return it }
+                }
+                if (m.w > 0 && m.h > 0) {
+                    stored.firstOrNull {
+                        it.width == m.w && it.height == m.h &&
+                            kotlin.math.abs(it.modifiedAt - m.time) < 3000
+                    }?.let { return it }
+                }
+                return null
             }
+
+            fun backedUp(m: Media): Boolean = findMatchingCloud(m) != null
+
             val distinctLocal = local.groupBy { Triple(it.size, it.w, it.h) }.flatMap { (key, copies) ->
                 if (key.first > 0 && key.second > 0) copies.sortedBy { if (it.album == "Camera") 0 else 1 }.take(1)
                 else copies
             }
-            val phone = distinctLocal.map { it.copy(backedUp = backedUp(it)) }
+            val phone = distinctLocal.map { m ->
+                val matchedCloud = findMatchingCloud(m)
+                val isDownloadedCopy = m.path.replace('\\', '/').lowercase().let { p ->
+                    p.contains("/download/teledrive/") || p.contains("/downloads/teledrive/")
+                }
+                if (matchedCloud != null && isDownloadedCopy) {
+                    val originalCreated = if (matchedCloud.createdAt > 0L) matchedCloud.createdAt else matchedCloud.modifiedAt
+                    val originalModified = if (matchedCloud.modifiedAt > 0L) matchedCloud.modifiedAt else originalCreated
+                    m.copy(
+                        backedUp = true,
+                        time = if (originalModified > 0L) originalModified else m.time,
+                        dateAdded = if (originalCreated > 0L) originalCreated else m.dateAdded
+                    )
+                } else {
+                    m.copy(backedUp = matchedCloud != null)
+                }
+            }
             val uuidRegex = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
             val cloudOnly = stored
                 .filter { !onPhone(it) }
