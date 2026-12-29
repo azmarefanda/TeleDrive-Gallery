@@ -510,7 +510,11 @@ fun DriveScreen(
         }.toString()
     }
 
-    suspend fun publishSharedManifest(chatId: Long, allEntries: List<DriveEntry>) {
+    suspend fun publishSharedManifest(
+        chatId: Long,
+        allEntries: List<DriveEntry>,
+        forceNewMessage: Boolean = false
+    ) {
         if (telegramClient == null || chatId == 0L) return
         val json = encodeSharedManifestJson(allEntries)
         val manifestFile = withContext(Dispatchers.IO) {
@@ -519,7 +523,7 @@ fun DriveScreen(
             }
         }
         val existingMsgId = store.manifestMessageId(chatId)
-        val updated = if (existingMsgId != 0L) {
+        val updated = if (!forceNewMessage && existingMsgId != 0L) {
             runCatching {
                 telegramClient.editDocument(
                     chatId = chatId,
@@ -570,10 +574,12 @@ fun DriveScreen(
             }
             for (chatId in candidateChats) {
                 val page = runCatching { telegramClient.fetchDocuments(chatId, 0L, 100) }.getOrNull() ?: continue
-                val manifestDoc = page.documents.firstOrNull {
-                    it.caption.contains("#TD_DRIVE_MANIFEST") ||
-                        it.fileName.contains("td_drive_manifest", ignoreCase = true)
-                } ?: continue
+                val manifestDoc = page.documents
+                    .filter {
+                        it.caption.contains("#TD_DRIVE_MANIFEST") ||
+                            it.fileName.contains("td_drive_manifest", ignoreCase = true)
+                    }
+                    .maxByOrNull { it.messageId } ?: continue
                 val isForumChat = runCatching { telegramClient.isForumSupergroup(chatId) }.getOrDefault(false)
                 if (!isForumChat) continue
                 // Only store as this user's own shared channel if they are the creator/owner
@@ -704,7 +710,6 @@ fun DriveScreen(
                 persist(mergedList)
                 foundManifest = true
                 statusMsg = "Synced ${arr.length()} shared item(s)"
-                break
             }
             if (!foundManifest && savedChatId != 0L) {
                 val localShared = store.loadEntries()
@@ -3839,12 +3844,13 @@ fun DriveScreen(
                                                     sharedChatId = chatId,
                                                     inviteLink = realLink ?: it.inviteLink,
                                                     sharedMemberIds = it.sharedMemberIds + resolvedUserId,
-                                                    memberRoles = if (it.memberRoles.containsKey(resolvedUserId)) it.memberRoles else it.memberRoles + (resolvedUserId to "EDITOR")
+                                                    memberRoles = if (it.memberRoles.containsKey(resolvedUserId)) it.memberRoles else it.memberRoles + (resolvedUserId to "EDITOR"),
+                                                    modifiedAt = System.currentTimeMillis()
                                                 )
                                             } else it
                                         }
                                         persist(updatedAfterAdd)
-                                        publishSharedManifest(chatId, updatedAfterAdd)
+                                        publishSharedManifest(chatId, updatedAfterAdd, forceNewMessage = true)
                                         isWorking = false
                                         Toast.makeText(context, "Added @$uname to folder", Toast.LENGTH_SHORT).show()
                                         usernameInput = ""
