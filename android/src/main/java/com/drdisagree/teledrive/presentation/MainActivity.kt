@@ -115,12 +115,19 @@ class MainActivity : FragmentActivity() {
         val shared = sharedUris(intent)
         val sharedText = intent?.takeIf { it.action == Intent.ACTION_SEND }
             ?.getStringExtra(Intent.EXTRA_TEXT)
-        pendingShare.offer(shared.map { it.toString() })
-        pendingShare.offerText(sharedText)
-        destination.value = when {
+        if (shared.isNotEmpty()) {
+            pendingShare.offer(shared.map { it.toString() })
+        }
+        if (!sharedText.isNullOrBlank()) {
+            pendingShare.offerText(sharedText)
+        }
+        val nextDest = when {
             shared.isNotEmpty() -> AppNotifications.DESTINATION_FILES
             !sharedText.isNullOrBlank() -> AppNotifications.DESTINATION_NOTE
             else -> destinationOf(intent)
+        }
+        if (nextDest != null) {
+            destination.value = nextDest
         }
     }
 
@@ -157,7 +164,9 @@ class MainActivity : FragmentActivity() {
         applyWindowBackground()
         observeScreenshotProtection()
         observeLauncherIcon()
-        handleIntent(intent)
+        if (savedInstanceState == null) {
+            handleIntent(intent)
+        }
         setContent {
             ProvideTvFocus {
                 ProvidePlatformActions {
