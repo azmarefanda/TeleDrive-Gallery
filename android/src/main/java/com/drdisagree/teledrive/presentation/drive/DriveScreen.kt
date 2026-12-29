@@ -68,7 +68,13 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.runtime.mutableIntStateOf
+import com.drdisagree.teledrive.presentation.MainActivity
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -261,9 +267,6 @@ fun DriveScreen(
     }
     val telegramClient = remember {
         runCatching { GlobalContext.getOrNull()?.get<TelegramClient>() }.getOrNull()
-    }
-    val activeChannel = remember {
-        runCatching { GlobalContext.getOrNull()?.get<com.drdisagree.teledrive.data.repository.ActiveChannel>() }.getOrNull()
     }
 
     var entries by remember { mutableStateOf(store.loadEntries()) }
@@ -510,11 +513,7 @@ fun DriveScreen(
         }.toString()
     }
 
-    suspend fun publishSharedManifest(
-        chatId: Long,
-        allEntries: List<DriveEntry>,
-        forceNewMessage: Boolean = false
-    ) {
+    suspend fun publishSharedManifest(chatId: Long, allEntries: List<DriveEntry>) {
         if (telegramClient == null || chatId == 0L) return
         val json = encodeSharedManifestJson(allEntries)
         val manifestFile = withContext(Dispatchers.IO) {
@@ -523,7 +522,7 @@ fun DriveScreen(
             }
         }
         val existingMsgId = store.manifestMessageId(chatId)
-        val updated = if (!forceNewMessage && existingMsgId != 0L) {
+        val updated = if (existingMsgId != 0L) {
             runCatching {
                 telegramClient.editDocument(
                     chatId = chatId,
@@ -574,12 +573,10 @@ fun DriveScreen(
             }
             for (chatId in candidateChats) {
                 val page = runCatching { telegramClient.fetchDocuments(chatId, 0L, 100) }.getOrNull() ?: continue
-                val manifestDoc = page.documents
-                    .filter {
-                        it.caption.contains("#TD_DRIVE_MANIFEST") ||
-                            it.fileName.contains("td_drive_manifest", ignoreCase = true)
-                    }
-                    .maxByOrNull { it.messageId } ?: continue
+                val manifestDoc = page.documents.firstOrNull {
+                    it.caption.contains("#TD_DRIVE_MANIFEST") ||
+                        it.fileName.contains("td_drive_manifest", ignoreCase = true)
+                } ?: continue
                 val isForumChat = runCatching { telegramClient.isForumSupergroup(chatId) }.getOrDefault(false)
                 if (!isForumChat) continue
                 // Only store as this user's own shared channel if they are the creator/owner
@@ -710,6 +707,7 @@ fun DriveScreen(
                 persist(mergedList)
                 foundManifest = true
                 statusMsg = "Synced ${arr.length()} shared item(s)"
+                break
             }
             if (!foundManifest && savedChatId != 0L) {
                 val localShared = store.loadEntries()
@@ -726,191 +724,8 @@ fun DriveScreen(
         return statusMsg
     }
 
-
-    fun encodePrivateManifestJson(allEntries: List<DriveEntry>): String {
-        val arr = JSONArray()
-        allEntries.filter { it.channelType == DriveChannelType.PRIVATE && !it.isTrashed }.forEach { e ->
-            val obj = JSONObject().apply {
-                put("id", e.id)
-                put("name", e.name)
-                put("parentId", e.parentId ?: JSONObject.NULL)
-                put("kind", e.kind.name)
-                put("mimeType", e.mimeType)
-                put("sizeBytes", e.sizeBytes)
-                put("cloudFileId", e.cloudFileId ?: JSONObject.NULL)
-                put("telegramMessageId", e.telegramMessageId ?: JSONObject.NULL)
-                put("uploaderUserId", e.uploaderUserId)
-                put("uploaderName", e.uploaderName)
-                put("createdAt", e.createdAt)
-                put("modifiedAt", e.modifiedAt)
-                put("lastOpenedAt", e.lastOpenedAt)
-                put("isStarred", e.isStarred)
-                put("isPinned", e.isPinned)
-                put("coverMessageId", e.coverMessageId ?: JSONObject.NULL)
-                put("coverChatId", e.coverChatId ?: JSONObject.NULL)
-            }
-            arr.put(obj)
-        }
-        val deletedArr = JSONArray().apply {
-            allEntries.filter { it.channelType == DriveChannelType.PRIVATE && it.isTrashed }.forEach { put(it.id) }
-        }
-        return JSONObject().apply {
-            put("v", 1)
-            put("updatedAt", System.currentTimeMillis())
-            put("entries", arr)
-            put("deletedIds", deletedArr)
-        }.toString()
-    }
-
-    suspend fun resolvePrivateChatId(): Long {
-        val fromActive = activeChannel?.id() ?: 0L
-        if (fromActive != 0L) {
-            store.setPrivateChannelId(fromActive)
-            return fromActive
-        }
-        return store.privateChannelId()
-    }
-
-    suspend fun publishPrivateManifest(allEntries: List<DriveEntry>) {
-        val client = telegramClient ?: return
-        val chatId = resolvePrivateChatId()
-        if (chatId == 0L) return
-
-        val json = encodePrivateManifestJson(allEntries)
-        val manifestFile = withContext(Dispatchers.IO) {
-            java.io.File(context.cacheDir, "td_private_drive_manifest.json").apply {
-                writeText(json)
-            }
-        }
-        val existingMsgId = store.privateManifestMessageId(chatId)
-        val updated = if (existingMsgId != 0L) {
-            runCatching {
-                client.editDocument(
-                    chatId = chatId,
-                    messageId = existingMsgId,
-                    localPath = manifestFile.absolutePath,
-                    caption = "#TD_PRIVATE_DRIVE_MANIFEST"
-                )
-            }.getOrNull()
-        } else null
-
-        if (updated != null) {
-            store.setPrivateManifestMessageId(chatId, updated.messageId)
-        } else {
-            runCatching {
-                client.uploadDocument(
-                    chatId = chatId,
-                    localPath = manifestFile.absolutePath,
-                    fileName = "td_private_drive_manifest.json",
-                    mimeType = "application/json",
-                    caption = "#TD_PRIVATE_DRIVE_MANIFEST"
-                ).collect { ev ->
-                    if (ev is TelegramUploadEvent.Completed) {
-                        store.setPrivateManifestMessageId(chatId, ev.document.messageId)
-                    }
-                }
-            }
-        }
-    }
-
-    suspend fun pullPrivateManifest(): String {
-        val client = telegramClient ?: return "Telegram client not ready"
-        val chatId = resolvePrivateChatId()
-        if (chatId == 0L) return "Private storage channel not found"
-
-        var statusMsg = "No private manifest found yet"
-        runCatching {
-            val page = client.fetchDocuments(chatId, 0L, 100)
-            val manifestDoc = page.documents.firstOrNull {
-                it.caption.contains("#TD_PRIVATE_DRIVE_MANIFEST") ||
-                    it.fileName.contains("td_private_drive_manifest", ignoreCase = true)
-            }
-            if (manifestDoc == null) {
-                val localPrivate = store.loadEntries()
-                if (localPrivate.any { it.channelType == DriveChannelType.PRIVATE && !it.isTrashed }) {
-                    publishPrivateManifest(localPrivate)
-                    statusMsg = "Published local private folders"
-                }
-                return@runCatching
-            }
-
-            store.setPrivateManifestMessageId(chatId, manifestDoc.messageId)
-            var downloadedPath: String? = null
-            client.downloadDocument(manifestDoc.remoteFileId).collect { ev ->
-                if (ev is com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent.Completed) {
-                    downloadedPath = ev.localPath
-                }
-            }
-            val rawJson = downloadedPath?.let { path ->
-                withContext(Dispatchers.IO) { runCatching { java.io.File(path).readText() }.getOrNull() }
-            }
-            if (rawJson.isNullOrBlank()) {
-                statusMsg = "Private manifest download failed"
-                return@runCatching
-            }
-
-            val root = JSONObject(rawJson)
-            val arr = root.optJSONArray("entries") ?: return@runCatching
-            val currentLocal = store.loadEntries().associateBy { it.id }.toMutableMap()
-
-            for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
-                val id = obj.getString("id")
-                val existing = currentLocal[id]
-                val remoteEntry = DriveEntry(
-                    id = id,
-                    name = obj.getString("name"),
-                    parentId = if (obj.isNull("parentId")) null else obj.optString("parentId"),
-                    channelType = DriveChannelType.PRIVATE,
-                    channelCode = DriveEntry.CODE_PRIVATE,
-                    kind = runCatching { DriveItemKind.valueOf(obj.optString("kind", "OTHER")) }.getOrDefault(DriveItemKind.OTHER),
-                    mimeType = obj.optString("mimeType", "application/octet-stream"),
-                    sizeBytes = obj.optLong("sizeBytes", 0L),
-                    localUri = existing?.localUri,
-                    cloudFileId = if (obj.isNull("cloudFileId")) existing?.cloudFileId else obj.optString("cloudFileId"),
-                    telegramMessageId = if (obj.isNull("telegramMessageId")) existing?.telegramMessageId else obj.optLong("telegramMessageId"),
-                    isCloudSynced = true,
-                    isUploading = false,
-                    uploaderUserId = obj.optLong("uploaderUserId", currentUserId),
-                    uploaderName = obj.optString("uploaderName", "Me"),
-                    createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
-                    modifiedAt = obj.optLong("modifiedAt", System.currentTimeMillis()),
-                    lastOpenedAt = obj.optLong("lastOpenedAt", obj.optLong("modifiedAt", System.currentTimeMillis())),
-                    isStarred = obj.optBoolean("isStarred", existing?.isStarred ?: false),
-                    isPinned = obj.optBoolean("isPinned", existing?.isPinned ?: false),
-                    coverUri = existing?.coverUri,
-                    coverMessageId = if (obj.isNull("coverMessageId")) existing?.coverMessageId else obj.optLong("coverMessageId"),
-                    coverChatId = if (obj.isNull("coverChatId")) existing?.coverChatId else obj.optLong("coverChatId"),
-                    isShared = false
-                )
-                val merged = if (existing != null && existing.modifiedAt > remoteEntry.modifiedAt) {
-                    existing
-                } else {
-                    remoteEntry
-                }
-                currentLocal[id] = merged
-            }
-
-            val remoteDeletedIds = buildSet {
-                val dArr = root.optJSONArray("deletedIds")
-                if (dArr != null) {
-                    for (di in 0 until dArr.length()) add(dArr.getString(di))
-                }
-            }
-            val mergedList = currentLocal.values.filterNot {
-                it.channelType == DriveChannelType.PRIVATE && !it.isTrashed && it.id in remoteDeletedIds
-            }
-            persist(mergedList)
-            statusMsg = "Synced ${arr.length()} private item(s)"
-        }.onFailure { err ->
-            statusMsg = "Private sync failed: ${err.message ?: err::class.simpleName}"
-        }
-        return statusMsg
-    }
-
     LaunchedEffect(telegramClient, currentUserId) {
         if (telegramClient != null) {
-            pullPrivateManifest()
             pullSharedManifest()
         }
     }
@@ -1268,18 +1083,18 @@ fun DriveScreen(
                             val enqueueResult = transferRepo.enqueueUpload(cloudFile.id)
                             val isQueued = enqueueResult is AppResult.Success
                             val alreadyBackedUp = cloudFile.hasRemoteCopy
-                            val updatedPrivateUpload = store.loadEntries().map {
-                                if (it.id == item.id) {
-                                    it.copy(
-                                        cloudFileId = cloudFile.id,
-                                        telegramMessageId = cloudFile.messageId,
-                                        isUploading = isQueued && !alreadyBackedUp,
-                                        isCloudSynced = alreadyBackedUp
-                                    )
-                                } else it
-                            }
-                            persist(updatedPrivateUpload)
-                            publishPrivateManifest(updatedPrivateUpload)
+                            persist(
+                                store.loadEntries().map {
+                                    if (it.id == item.id) {
+                                        it.copy(
+                                            cloudFileId = cloudFile.id,
+                                            telegramMessageId = cloudFile.messageId,
+                                            isUploading = isQueued && !alreadyBackedUp,
+                                            isCloudSynced = alreadyBackedUp
+                                        )
+                                    } else it
+                                }
+                            )
                             if (isQueued || alreadyBackedUp) queuedCount++ else failCount++
                         }
                         is AppResult.Failure -> {
@@ -1581,9 +1396,8 @@ fun DriveScreen(
                             .clickable(enabled = !isSyncingShared) {
                                 DriveHaptics.tap(view)
                                 scope.launch {
-                                    val privateMsg = pullPrivateManifest()
-                                    val sharedMsg = pullSharedManifest()
-                                    Toast.makeText(context, "$privateMsg • $sharedMsg", Toast.LENGTH_LONG).show()
+                                    val msg = pullSharedManifest()
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 }
                             },
                         contentAlignment = Alignment.Center
@@ -2687,15 +2501,10 @@ fun DriveScreen(
                                 memberRoles = if (finalShared && currentUserId != 0L) mapOf(currentUserId to "OWNER") else emptyMap()
                             )
                             DriveHaptics.confirmAction(context)
-                            val updatedAfterFolderCreate = listOf(newFolder) + entries
-                            persist(updatedAfterFolderCreate)
+                            persist(listOf(newFolder) + entries)
                             showCreateFolderDialog = false
                             val info = if (finalShared) "Shared folder \"$trimmed\" created" else "Folder \"$trimmed\" created"
                             Toast.makeText(context, info, Toast.LENGTH_SHORT).show()
-
-                            if (!finalShared && telegramClient != null) {
-                                scope.launch { publishPrivateManifest(updatedAfterFolderCreate) }
-                            }
 
                             // Reuse ONE single Telegram Shared channel across all Shared folders
                             if (finalShared && inheritedChatId == null && telegramClient != null) {
@@ -2829,8 +2638,6 @@ fun DriveScreen(
                                     }
                                     publishSharedManifest(chId, updatedAfterRename)
                                 }
-                            } else if (target.channelType == DriveChannelType.PRIVATE && telegramClient != null) {
-                                scope.launch { publishPrivateManifest(updatedAfterRename) }
                             }
                             renameTarget = null
                             selectedIds = emptySet()
@@ -3511,8 +3318,14 @@ fun DriveScreen(
     // Full-screen Drive Settings (matching Gallery mode Settings UI)
     if (showDriveSettingsDialog) {
         val langPrefs = remember { context.getSharedPreferences("teledrive_app_prefs", Context.MODE_PRIVATE) }
+        val galleryPrefs = remember { context.getSharedPreferences("teledrive_gallery_prefs", Context.MODE_PRIVATE) }
         var selectedLangCode by remember { mutableStateOf(langPrefs.getString("app_language_code", "en") ?: "en") }
         var showLanguageDialog by remember { mutableStateOf(false) }
+        var settingBestPhoto by remember { mutableStateOf(galleryPrefs.getBoolean("settingBestPhoto", true)) }
+        var settingOnThisDay by remember { mutableStateOf(galleryPrefs.getBoolean("settingOnThisDay", true)) }
+        var settingConvertHeif by remember { mutableStateOf(galleryPrefs.getBoolean("settingConvertHeif", false)) }
+        var albumsPreviewCount by remember { mutableIntStateOf(galleryPrefs.getInt("albumsPreviewCount", 3)) }
+        var showAlbumsCountDialog by remember { mutableStateOf(false) }
         val languageOptions = listOf(
             "en" to "English",
             "id" to "Bahasa Indonesia",
@@ -3554,6 +3367,36 @@ fun DriveScreen(
                     modifier = Modifier.padding(start = 8.dp, bottom = 20.dp)
                 )
 
+                // TeleDrive Backup Card (synced with Gallery mode)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(DarkCard)
+                        .clickable {
+                            DriveHaptics.tap(view)
+                            runCatching {
+                                context.startActivity(Intent(context, MainActivity::class.java))
+                            }
+                        }
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.Cloud,
+                        contentDescription = null,
+                        tint = Color(0xFF0A84FF),
+                        modifier = Modifier.size(32.dp)
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(AppI18n.tr("backup_on"), color = DarkTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        Text(AppI18n.tr("backup_sub"), color = DarkTextSecondary, fontSize = 13.sp)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = DarkTextSecondary)
+                }
+
+                Spacer(Modifier.height(20.dp))
                 // Appearance Theme Switcher (Dark / Light)
                 Text("Appearance", color = DarkTextSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
                 Row(
@@ -3658,6 +3501,135 @@ fun DriveScreen(
                 }
 
                 Spacer(Modifier.height(16.dp))
+                Text(AppI18n.tr("gallery_picks"), color = DarkTextSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(DarkCard)
+                        .clickable {
+                            val next = !settingBestPhoto
+                            settingBestPhoto = next
+                            galleryPrefs.edit().putBoolean("settingBestPhoto", next).apply()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(AppI18n.tr("best_photo"), color = DarkTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(AppI18n.tr("best_photo_sub"), color = DarkTextSecondary, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = settingBestPhoto,
+                        onCheckedChange = {
+                            settingBestPhoto = it
+                            galleryPrefs.edit().putBoolean("settingBestPhoto", it).apply()
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = Color(0xFF0A84FF)
+                        )
+                    )
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(DarkCard)
+                        .clickable {
+                            val next = !settingOnThisDay
+                            settingOnThisDay = next
+                            galleryPrefs.edit().putBoolean("settingOnThisDay", next).apply()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(AppI18n.tr("on_this_day"), color = DarkTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(AppI18n.tr("on_this_day_sub"), color = DarkTextSecondary, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = settingOnThisDay,
+                        onCheckedChange = {
+                            settingOnThisDay = it
+                            galleryPrefs.edit().putBoolean("settingOnThisDay", it).apply()
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = Color(0xFF0A84FF)
+                        )
+                    )
+                }
+
+                Spacer(Modifier.height(16.dp))
+                Text(AppI18n.tr("send"), color = DarkTextSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(DarkCard)
+                        .clickable {
+                            val next = !settingConvertHeif
+                            settingConvertHeif = next
+                            galleryPrefs.edit().putBoolean("settingConvertHeif", next).apply()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(AppI18n.tr("convert_heif"), color = DarkTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(AppI18n.tr("convert_heif_sub"), color = DarkTextSecondary, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = settingConvertHeif,
+                        onCheckedChange = {
+                            settingConvertHeif = it
+                            galleryPrefs.edit().putBoolean("settingConvertHeif", it).apply()
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = Color(0xFF0A84FF)
+                        )
+                    )
+                }
+
+                Spacer(Modifier.height(16.dp))
+                Text(AppI18n.tr("browse"), color = DarkTextSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(DarkCard)
+                        .clickable { showAlbumsCountDialog = true }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(AppI18n.tr("albums_main_tab"), color = DarkTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            if (albumsPreviewCount <= 0) AppI18n.tr("show_all_albums")
+                            else String.format(java.util.Locale.getDefault(), AppI18n.tr("show_n_albums"), albumsPreviewCount),
+                            color = DarkTextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Text(
+                        if (albumsPreviewCount <= 0) AppI18n.tr("filter_all") else "$albumsPreviewCount",
+                        color = Color(0xFF0A84FF),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(end = 4.dp)
+                    )
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = DarkTextSecondary)
+                }
+
+                Spacer(Modifier.height(16.dp))
                 Text(AppI18n.tr("general"), color = DarkTextSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
                 Row(
                     Modifier
@@ -3700,7 +3672,108 @@ fun DriveScreen(
                     }
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = DarkTextSecondary)
                 }
+
+                Spacer(Modifier.height(20.dp))
+                Text(AppI18n.tr("about"), color = DarkTextSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(DarkCard)
+                        .clickable {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/azmarefanda/TeleDrive-Gallery"))
+                                )
+                            }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Code, contentDescription = "GitHub", tint = DarkTextPrimary, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("GitHub", color = DarkTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text("azmarefanda/TeleDrive-Gallery", color = DarkTextSecondary, fontSize = 12.sp)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = DarkTextSecondary)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(DarkCard)
+                        .clickable {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.instagram.com/azdeebo"))
+                                )
+                            }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.OpenInNew, contentDescription = "Instagram", tint = DarkTextPrimary, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Instagram", color = DarkTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text("@azdeebo", color = DarkTextSecondary, fontSize = 12.sp)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = DarkTextSecondary)
+                }
             }
+        }
+
+        if (showAlbumsCountDialog) {
+            var tempCount by remember { mutableIntStateOf(if (albumsPreviewCount <= 0) 0 else albumsPreviewCount) }
+            AlertDialog(
+                onDismissRequest = { showAlbumsCountDialog = false },
+                shape = RoundedCornerShape(28.dp),
+                containerColor = Color(0xFF1C1C1C),
+                title = { Text(AppI18n.tr("albums_on_main_tab"), color = Color.White, fontWeight = FontWeight.Medium) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text(AppI18n.tr("albums_on_main_tab_desc"), color = Color.Gray, fontSize = 13.sp)
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xFF282828)).padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            IconButton(onClick = {
+                                tempCount = if (tempCount <= 0) 3 else (tempCount - 1).coerceAtLeast(1)
+                            }) {
+                                Icon(Icons.Rounded.Remove, contentDescription = null, tint = Color.White)
+                            }
+                            Text(
+                                if (tempCount <= 0) AppI18n.tr("filter_all") else "$tempCount",
+                                color = Color.White,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            IconButton(onClick = {
+                                tempCount = (if (tempCount <= 0) 1 else tempCount + 1).coerceAtMost(20)
+                            }) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White)
+                            }
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showAlbumsCountDialog = false }) {
+                        Text(AppI18n.tr("cancel"), color = Color.Gray)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        albumsPreviewCount = tempCount
+                        galleryPrefs.edit().putInt("albumsPreviewCount", tempCount).apply()
+                        showAlbumsCountDialog = false
+                    }) {
+                        Text(AppI18n.tr("save"), color = Color(0xFF0A84FF), fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            )
         }
 
         if (showLanguageDialog) {
@@ -3844,13 +3917,12 @@ fun DriveScreen(
                                                     sharedChatId = chatId,
                                                     inviteLink = realLink ?: it.inviteLink,
                                                     sharedMemberIds = it.sharedMemberIds + resolvedUserId,
-                                                    memberRoles = if (it.memberRoles.containsKey(resolvedUserId)) it.memberRoles else it.memberRoles + (resolvedUserId to "EDITOR"),
-                                                    modifiedAt = System.currentTimeMillis()
+                                                    memberRoles = if (it.memberRoles.containsKey(resolvedUserId)) it.memberRoles else it.memberRoles + (resolvedUserId to "EDITOR")
                                                 )
                                             } else it
                                         }
                                         persist(updatedAfterAdd)
-                                        publishSharedManifest(chatId, updatedAfterAdd, forceNewMessage = true)
+                                        publishSharedManifest(chatId, updatedAfterAdd)
                                         isWorking = false
                                         Toast.makeText(context, "Added @$uname to folder", Toast.LENGTH_SHORT).show()
                                         usernameInput = ""
@@ -4276,10 +4348,8 @@ fun DriveScreen(
                             .filter { it.channelType == DriveChannelType.SHARED }
                             .mapNotNull { it.sharedChatId ?: store.sharedChannelId().takeIf { cid -> cid != 0L } }
                             .distinct()
-                        val hasPrivateToSync = deleteConfirmTargets.any { it.channelType == DriveChannelType.PRIVATE }
-                        if (telegramClient != null && (sharedIdsToSync.isNotEmpty() || hasPrivateToSync)) {
+                        if (telegramClient != null && sharedIdsToSync.isNotEmpty()) {
                             scope.launch {
-                                if (hasPrivateToSync) publishPrivateManifest(updatedAfterDelete)
                                 sharedIdsToSync.forEach { cid -> publishSharedManifest(cid, updatedAfterDelete) }
                             }
                         }
@@ -4326,10 +4396,8 @@ fun DriveScreen(
                             .distinct()
                         val updatedAfterPerm = entries.filterNot { it.id in ids }
                         persist(updatedAfterPerm)
-                        val hasPrivatePermToSync = permanentDeleteTargets.any { it.channelType == DriveChannelType.PRIVATE }
-                        if (telegramClient != null && (sharedIdsToSync.isNotEmpty() || hasPrivatePermToSync)) {
+                        if (telegramClient != null && sharedIdsToSync.isNotEmpty()) {
                             scope.launch {
-                                if (hasPrivatePermToSync) publishPrivateManifest(updatedAfterPerm)
                                 sharedIdsToSync.forEach { cid -> publishSharedManifest(cid, updatedAfterPerm) }
                             }
                         }
