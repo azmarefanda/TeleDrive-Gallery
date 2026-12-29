@@ -302,9 +302,10 @@ object DriveProfileStorage {
                         telegramClient.downloadDocument(avatarDoc.remoteFileId).collect { ev ->
                             if (ev is TelegramDownloadEvent.Completed) downloadedAvatarPath = ev.localPath
                         }
-                        if (downloadedAvatarPath != null) {
+                        val safeAvatarPath = downloadedAvatarPath
+                        if (!safeAvatarPath.isNullOrBlank()) {
                             runCatching {
-                                File(downloadedAvatarPath!!).copyTo(localAvatarTarget, overwrite = true)
+                                File(safeAvatarPath).copyTo(localAvatarTarget, overwrite = true)
                                 avPrefs.edit().putString("av_fid_$userId", avatarDoc.remoteFileId).apply()
                             }
                         }
@@ -341,8 +342,9 @@ object DriveProfileStorage {
                                     if (ev is TelegramDownloadEvent.Completed) dlPath = ev.localPath
                                 }
                             }
-                            if (!dlPath.isNullOrBlank()) {
-                                runCatching { File(dlPath!!).copyTo(targetFile, overwrite = true) }
+                            val safeDlPath = dlPath
+                            if (!safeDlPath.isNullOrBlank()) {
+                                runCatching { File(safeDlPath).copyTo(targetFile, overwrite = true) }
                                 if (targetFile.isFile) {
                                     resolvedRemoteId = cid
                                     break
@@ -1673,7 +1675,8 @@ private fun ProfileMediaPreviewDialog(
     var downloadError by remember(item.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(item.id, telegramClient, sharedChatId, ownerUserId) {
-        if (resolvedPath != null && File(resolvedPath!!).isFile) return@LaunchedEffect
+        val existingPath = resolvedPath
+        if (!existingPath.isNullOrBlank() && File(existingPath).isFile) return@LaunchedEffect
         if (telegramClient == null) return@LaunchedEffect
         isDownloading = true
         downloadError = null
@@ -1700,9 +1703,9 @@ private fun ProfileMediaPreviewDialog(
                         it.caption.trim().startsWith(mediaTag) ||
                             it.fileName.startsWith("profile_media_${ownerUserId}_${item.id}")
                     }
-                    if (!found?.remoteFileId.isNullOrBlank()) candidateIds.add(found!!.remoteFileId)
+                    found?.remoteFileId?.takeIf { it.isNotBlank() }?.let { candidateIds.add(it) }
                 }
-                if (!item.cloudFileId.isNullOrBlank()) candidateIds.add(item.cloudFileId!!)
+                item.cloudFileId?.takeIf { it.isNotBlank() }?.let { candidateIds.add(it) }
                 for (cid in candidateIds.distinct()) {
                     var dlPath: String? = null
                     runCatching {
@@ -1710,8 +1713,9 @@ private fun ProfileMediaPreviewDialog(
                             if (ev is TelegramDownloadEvent.Completed) dlPath = ev.localPath
                         }
                     }
-                    if (!dlPath.isNullOrBlank()) {
-                        runCatching { File(dlPath!!).copyTo(targetFile, overwrite = true) }
+                    val safeDlPath = dlPath
+                    if (!safeDlPath.isNullOrBlank()) {
+                        runCatching { File(safeDlPath).copyTo(targetFile, overwrite = true) }
                         if (targetFile.isFile) {
                             resolvedPath = targetFile.absolutePath
                             break

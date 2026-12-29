@@ -1159,18 +1159,26 @@ fun DriveChatDialog(
         releaseActivePlayer()
         discardVnDraft()
         val file = File(context.cacheDir, "vn_draft_${roomKey.take(10)}_${System.currentTimeMillis()}.m4a")
-        val rec = runCatching {
-            val r = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
-            r.setAudioSource(MediaRecorder.AudioSource.MIC)
-            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            r.setAudioEncodingBitRate(64000)
-            r.setAudioSamplingRate(22050)
-            r.setOutputFile(file.absolutePath)
-            r.prepare()
-            r.start()
-            r
-        }.getOrNull()
+        val rec = run {
+            val r = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+            }.getOrNull() ?: return@run null
+            runCatching {
+                r.setAudioSource(MediaRecorder.AudioSource.MIC)
+                r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                r.setAudioEncodingBitRate(64000)
+                r.setAudioSamplingRate(22050)
+                r.setOutputFile(file.absolutePath)
+                r.prepare()
+                r.start()
+                r
+            }.getOrElse {
+                runCatching { r.reset() }
+                runCatching { r.release() }
+                null
+            }
+        }
         if (rec != null) {
             vnDraftFile = file
             vnRecorder = rec
@@ -1194,8 +1202,12 @@ fun DriveChatDialog(
         if (vnState != "RECORDING") return
         val rec = vnRecorder ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            runCatching { rec.pause() }
-            vnState = "PAUSED"
+            if (runCatching { rec.pause() }.isSuccess) {
+                vnState = "PAUSED"
+            } else {
+                Toast.makeText(context, "Unable to pause recording", Toast.LENGTH_SHORT).show()
+                return
+            }
         } else {
             runCatching { rec.stop() }
             runCatching { rec.release() }

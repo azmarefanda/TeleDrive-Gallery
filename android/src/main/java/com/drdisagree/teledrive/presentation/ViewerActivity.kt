@@ -2089,8 +2089,16 @@ class ViewerActivity : Activity() {
                                 put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
                                 put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Watermarked")
                             }
-                            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)!!
-                            contentResolver.openOutputStream(uri)!!.use { out.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                                ?: error("Couldn't create MediaStore entry")
+                            try {
+                                val stream = contentResolver.openOutputStream(uri)
+                                    ?: error("Couldn't open output stream")
+                                stream.use { out.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                            } catch (e: Exception) {
+                                runCatching { contentResolver.delete(uri, null, null) }
+                                throw e
+                            }
                         }.isSuccess
                     }
                     toast(if (saved) "Saved watermarked copy to Pictures/Watermarked" else "Couldn't save watermark")

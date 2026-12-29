@@ -358,9 +358,11 @@ fun DriveScreen(
                     seededProf = seededProf.copy(nickname = tgFallbackNick)
                     shouldAutoPushProfile = true
                 }
-                val hasValidLocalAvatar = !seededProf.avatarPath.isNullOrBlank() && java.io.File(seededProf.avatarPath!!).isFile
-                if (!hasValidLocalAvatar && !realUser.photoPath.isNullOrBlank()) {
-                    val tgPhotoFile = java.io.File(realUser.photoPath!!)
+                val localAvatarPath = seededProf.avatarPath
+                val hasValidLocalAvatar = !localAvatarPath.isNullOrBlank() && java.io.File(localAvatarPath).isFile
+                val tgPhotoPath = realUser.photoPath
+                if (!hasValidLocalAvatar && !tgPhotoPath.isNullOrBlank()) {
+                    val tgPhotoFile = java.io.File(tgPhotoPath)
                     if (tgPhotoFile.isFile) {
                         val destAvatar = DriveProfileStorage.avatarFile(context, realId)
                         val copied = runCatching {
@@ -850,7 +852,7 @@ fun DriveScreen(
                         val folderName = latestForName.firstOrNull { it.id == item.parentId }?.name ?: "Shared"
                         var copyResult = runCatching {
                             telegramClient.copyDocument(
-                                chatId = targetChatId!!,
+                                chatId = targetChatId ?: return@launch,
                                 remoteFileId = remoteId,
                                 fileName = item.name,
                                 mimeType = item.mimeType,
@@ -2824,7 +2826,7 @@ fun DriveScreen(
                             }
                             fun roleOf(m: SharedMemberInfo): String = when {
                                 latestFolder.memberRoles[m.userId] == "OWNER" || m.userId == latestFolder.uploaderUserId -> "OWNER"
-                                latestFolder.memberRoles[m.userId] != null -> latestFolder.memberRoles[m.userId]!!
+                                latestFolder.memberRoles[m.userId] != null -> latestFolder.memberRoles[m.userId] ?: "EDITOR"
                                 else -> "EDITOR"
                             }
                             val owners = folderMembers.filter { roleOf(it) == "OWNER" }
@@ -4674,9 +4676,10 @@ private fun DriveListRow(
                     .background(tint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
-                if (!isSelected && listThumb != null && (item.kind == DriveItemKind.IMAGE || item.kind == DriveItemKind.VIDEO || item.kind == DriveItemKind.AUDIO)) {
+                val safeListThumb = listThumb
+                if (!isSelected && safeListThumb != null && (item.kind == DriveItemKind.IMAGE || item.kind == DriveItemKind.VIDEO || item.kind == DriveItemKind.AUDIO)) {
                     Image(
-                        bitmap = listThumb!!.asImageBitmap(),
+                        bitmap = safeListThumb.asImageBitmap(),
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -4827,9 +4830,10 @@ private fun DriveGridCard(
                     .background(if (!isSelected && thumbBitmap != null) DarkSurfaceElevated else tint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
-                if (!isSelected && thumbBitmap != null) {
+                val safeThumbBitmap = thumbBitmap
+                if (!isSelected && safeThumbBitmap != null) {
                     Image(
-                        bitmap = thumbBitmap!!.asImageBitmap(),
+                        bitmap = safeThumbBitmap.asImageBitmap(),
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
