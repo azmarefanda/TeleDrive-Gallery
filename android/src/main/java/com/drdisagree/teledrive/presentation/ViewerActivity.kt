@@ -77,7 +77,9 @@ class ViewerActivity : Activity() {
     private var video = false
     private var isAudioOnly = false
     private var audioArtImage: ImageView? = null
-    private var audioArtVideo: VideoView? = null
+    private var audioArtTexture: android.view.TextureView? = null
+    private var audioArtMediaPlayer: MediaPlayer? = null
+    private var audioArtSurface: android.view.Surface? = null
     private var audioArtGif: android.graphics.drawable.AnimatedImageDrawable? = null
     private var audioArtContainer: FrameLayout? = null
     private var audioCoverKey: String = ""
@@ -806,14 +808,14 @@ class ViewerActivity : Activity() {
             if (videoView.isPlaying) {
                 videoView.pause()
                 mainPlayBtn.setImageResource(R.drawable.ic_g_play)
-                audioArtVideo?.let { vv -> if (vv.isPlaying) vv.pause() }
+                audioArtMediaPlayer?.let { mp -> runCatching { if (mp.isPlaying) mp.pause() } }
                 if (Build.VERSION.SDK_INT >= 28) {
                     audioArtGif?.stop()
                 }
             } else {
                 videoView.start()
                 mainPlayBtn.setImageResource(R.drawable.ic_g_pause)
-                audioArtVideo?.let { vv -> if (!vv.isPlaying) vv.start() }
+                audioArtMediaPlayer?.let { mp -> runCatching { if (!mp.isPlaying) mp.start() } }
                 if (Build.VERSION.SDK_INT >= 28) {
                     audioArtGif?.start()
                 }
@@ -938,7 +940,7 @@ class ViewerActivity : Activity() {
                 openTrackAt(currentIdx + 1)
             } else {
                 mainPlayBtn.setImageResource(R.drawable.ic_g_play)
-                audioArtVideo?.let { vv -> if (vv.isPlaying) vv.pause() }
+                audioArtMediaPlayer?.let { mp -> runCatching { if (mp.isPlaying) mp.pause() } }
                 if (Build.VERSION.SDK_INT >= 28) {
                     audioArtGif?.stop()
                 }
@@ -1390,6 +1392,7 @@ class ViewerActivity : Activity() {
                         .putFloat("scale_$audioCoverKey", cropScale)
                         .putFloat("tx_$audioCoverKey", cropTx)
                         .putFloat("ty_$audioCoverKey", cropTy)
+                        .putFloat("box_$audioCoverKey", previewSize.toFloat())
                         .putInt("start_$audioCoverKey", startMs)
                         .putInt("end_$audioCoverKey", endMs)
                         .apply()
@@ -1470,43 +1473,87 @@ class ViewerActivity : Activity() {
         val kind = prefs.getString("mime_$audioCoverKey", "image") ?: "image"
         val file = java.io.File(path)
         if (!file.exists()) return
-        audioArtVideo?.let { oldVv ->
-            runCatching { oldVv.stopPlayback() }
-            box.removeView(oldVv)
-            audioArtVideo = null
+        runCatching { audioArtMediaPlayer?.stop() }
+        runCatching { audioArtMediaPlayer?.release() }
+        audioArtMediaPlayer = null
+        runCatching { audioArtSurface?.release() }
+        audioArtSurface = null
+        audioArtTexture?.let { oldTv ->
+            box.removeView(oldTv)
+            audioArtTexture = null
         }
         val savedScale = prefs.getFloat("scale_$audioCoverKey", 1f)
         val savedTx = prefs.getFloat("tx_$audioCoverKey", 0f)
         val savedTy = prefs.getFloat("ty_$audioCoverKey", 0f)
+        val savedBox = prefs.getFloat("box_$audioCoverKey", 0f)
         val trimStartMs = prefs.getInt("start_$audioCoverKey", 0)
         val trimEndMs = prefs.getInt("end_$audioCoverKey", 3000)
         if (kind == "video") {
             img.visibility = View.GONE
-            val vv = VideoView(this).apply {
-                setVideoURI(Uri.fromFile(file))
-                setOnPreparedListener { mp ->
-                    mp.isLooping = true
-                    mp.setVolume(0f, 0f)
-                    val vw = mp.videoWidth.toFloat().coerceAtLeast(1f)
-                    val vh = mp.videoHeight.toFloat().coerceAtLeast(1f)
-                    val bw = box.width.toFloat().coerceAtLeast(dp(220).toFloat())
-                    val bh = box.height.toFloat().coerceAtLeast(dp(220).toFloat())
-                    val fillScale = maxOf(bw / vw, bh / vh)
-                    scaleX = fillScale * savedScale
-                    scaleY = fillScale * savedScale
-                    translationX = savedTx
-                    translationY = savedTy
-                    if (trimStartMs > 0) seekTo(trimStartMs)
-                    start()
+            lateinit var tv: android.view.TextureView
+            tv = android.view.TextureView(this).apply {
+                surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
+                        if (audioArtTexture !== tv) return
+                        runCatching {
+                            val surface = android.view.Surface(st)
+                            audioArtSurface = surface
+                            val mp = MediaPlayer()
+                            audioArtMediaPlayer = mp
+                            mp.setDataSource(file.absolutePath)
+                            mp.setSurface(surface)
+                            mp.isLooping = true
+                            mp.setVolume(0f, 0f)
+                            mp.setOnPreparedListener { prepared ->
+                                if (audioArtMediaPlayer !== prepared) return@setOnPreparedListener
+                                val vw = prepared.videoWidth.toFloat().coerceAtLeast(1f)
+                                val vh = prepared.videoHeight.toFloat().coerceAtLeast(1f)
+                                val bw = w.toFloat().coerceAtLeast(box.width.toFloat()).coerceAtLeast(dp(220).toFloat())
+                                val bh = h.toFloat().coerceAtLeast(box.height.toFloat()).coerceAtLeast(dp(220).toFloat())
+                                val s = maxOf(bw / vw, bh / vh)
+                                val tx = (bw - vw * s) / 2f
+                                val ty = (bh - vh * s) / 2f
+                                val m = android.graphics.Matrix()
+                                m.setScale((vw * s) / bw, (vh * s) / bh)
+                                m.postTranslate(tx, ty)
+                                setTransform(m)
+                                val ratio = if (savedBox > 0f) (bw / savedBox) else 1f
+                                scaleX = savedScale
+                                scaleY = savedScale
+                                translationX = savedTx * ratio
+                                translationY = savedTy * ratio
+                                if (trimStartMs > 0) prepared.seekTo(trimStartMs)
+                                prepared.start()
+                            }
+                            mp.setOnErrorListener { _, _, _ -> true }
+                            mp.prepareAsync()
+                        }
+                    }
+                    override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
+                    override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
+                        if (audioArtTexture === tv) {
+                            runCatching { audioArtMediaPlayer?.stop() }
+                            runCatching { audioArtMediaPlayer?.release() }
+                            audioArtMediaPlayer = null
+                            runCatching { audioArtSurface?.release() }
+                            audioArtSurface = null
+                        }
+                        return true
+                    }
+                    override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
                 }
-                setOnErrorListener { _, _, _ -> true }
             }
-            box.addView(vv, 0, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-            audioArtVideo = vv
+            box.addView(tv, 0, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+            audioArtTexture = tv
             scope.launch {
-                while (isActive && audioArtVideo === vv) {
-                    if (vv.isPlaying && trimEndMs > trimStartMs && vv.currentPosition >= trimEndMs) {
-                        vv.seekTo(trimStartMs)
+                while (isActive && audioArtTexture === tv) {
+                    val mp = audioArtMediaPlayer
+                    if (mp != null) {
+                        runCatching {
+                            if (mp.isPlaying && trimEndMs > trimStartMs && mp.currentPosition >= trimEndMs) {
+                                mp.seekTo(trimStartMs)
+                            }
+                        }
                     }
                     delay(120)
                 }
@@ -1539,10 +1586,14 @@ class ViewerActivity : Activity() {
         prefs.edit().remove("path_$audioCoverKey").remove("mime_$audioCoverKey").apply()
         val box = audioArtContainer ?: return
         val img = audioArtImage ?: return
-        audioArtVideo?.let { oldVv ->
-            runCatching { oldVv.stopPlayback() }
-            box.removeView(oldVv)
-            audioArtVideo = null
+        runCatching { audioArtMediaPlayer?.stop() }
+        runCatching { audioArtMediaPlayer?.release() }
+        audioArtMediaPlayer = null
+        runCatching { audioArtSurface?.release() }
+        audioArtSurface = null
+        audioArtTexture?.let { oldTv ->
+            box.removeView(oldTv)
+            audioArtTexture = null
         }
         img.visibility = View.VISIBLE
         img.setPadding(dp(64), dp(64), dp(64), dp(64))
