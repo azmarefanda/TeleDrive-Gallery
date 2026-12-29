@@ -45,7 +45,8 @@ class AndroidFileImporter(
         val targetDir = File(context.filesDir, IMPORT_DIR).apply { mkdirs() }
 
         val staged = File(targetDir, displayName)
-        if (staged.isFile && staged.length() == metadata.size && metadata.size > 0) {
+        val sameModified = metadata.modifiedAt == null || staged.lastModified() == metadata.modifiedAt
+        if (staged.isFile && staged.length() == metadata.size && metadata.size > 0 && sameModified) {
             return ImportedFile(staged.absolutePath, displayName, staged.length())
         }
 
@@ -94,7 +95,7 @@ class AndroidFileImporter(
         return file.takeIf { it.isFile && it.canRead() && it.length() > 0 }
     }
 
-    private fun queryMetadata(uri: Uri): ProviderMetadata? =
+    private fun queryMetadata(uri: Uri): ProviderMetadata? = runCatching {
         context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             if (!cursor.moveToFirst()) return@use null
             fun long(column: String): Long? = cursor.getColumnIndex(column)
@@ -102,7 +103,7 @@ class AndroidFileImporter(
                 ?.let(cursor::getLong)
                 ?.takeIf { it > 0 }
             val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            val name = if (nameIndex >= 0) cursor.getString(nameIndex) else null
+            val name = if (nameIndex >= 0 && !cursor.isNull(nameIndex)) cursor.getString(nameIndex) else null
             ProviderMetadata(
                 name = name ?: uri.lastPathSegment ?: "file",
                 size = long(OpenableColumns.SIZE) ?: 0L,
@@ -112,6 +113,9 @@ class AndroidFileImporter(
                     ?: long(MediaStore.MediaColumns.DATE_MODIFIED)?.times(1000)
             )
         }
+    }.onFailure {
+        SafeLog.w(TAG, "Import metadata query failed", it)
+    }.getOrNull()
 
     companion object {
         private const val TAG = "FileImporter"

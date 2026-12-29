@@ -147,25 +147,34 @@ class MediaStoreDownloadWriter(
             return null
         }
 
-        runCatching {
+        val published = runCatching {
             val doneValues = ContentValues().apply {
                 put(MediaStore.MediaColumns.IS_PENDING, 0)
                 if (modifiedAtMs != null && modifiedAtMs > 0L) {
                     put(MediaStore.MediaColumns.DATE_MODIFIED, modifiedAtMs / 1000L)
                 }
             }
-            resolver.update(uri, doneValues, null, null)
+            resolver.update(uri, doneValues, null, null) > 0
+        }.onFailure {
+            SafeLog.w(TAG, "Failed to clear IS_PENDING on downloaded file", it)
+        }.getOrDefault(false)
+
+        if (!published) {
+            runCatching { resolver.delete(uri, null, null) }
+            return null
         }
 
-        val resolvedPath = resolver.query(
-            uri,
-            arrayOf(MediaStore.MediaColumns.DATA),
-            null,
-            null,
-            null
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else null
-        }
+        val resolvedPath = runCatching {
+            resolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DATA),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
 
         if (modifiedAtMs != null && modifiedAtMs > 0L && !resolvedPath.isNullOrBlank()) {
             runCatching { File(resolvedPath).setLastModified(modifiedAtMs) }

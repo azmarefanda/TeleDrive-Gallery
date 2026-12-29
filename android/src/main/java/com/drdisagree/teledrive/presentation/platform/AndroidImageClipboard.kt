@@ -14,17 +14,23 @@ class AndroidImageClipboard(private val context: Context) : ImageClipboard {
     override val confirmsCopy: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
     override suspend fun copy(path: String, mimeType: String): Boolean = runCatching {
+        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return@runCatching false
         val copy = withContext(Dispatchers.IO) {
             val source = File(path)
+            if (!source.isFile || !source.canRead()) return@withContext null
             val folder = File(context.cacheDir, CLIP_FOLDER).apply {
-                deleteRecursively()
                 mkdirs()
             }
-            val target = File(folder, "image.${source.extension.ifBlank { "jpg" }}")
+            val target = File(folder, "image_${System.currentTimeMillis()}.${source.extension.ifBlank { "jpg" }}")
             source.copyTo(target, overwrite = true)
-        }
+            folder.listFiles()?.forEach { existing ->
+                if (existing.absolutePath != target.absolutePath) {
+                    existing.delete()
+                }
+            }
+            target
+        } ?: return@runCatching false
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", copy)
-        val clipboard = context.getSystemService(ClipboardManager::class.java)
         val clip = ClipData(copy.name, arrayOf(mimeType), ClipData.Item(uri))
         clipboard.setPrimaryClip(clip)
         true
