@@ -104,13 +104,17 @@ class BackupRepositoryImpl(
             for (folderPath in channel.backingUpFolders) {
                 val root = File(folderPath)
                 if (!root.exists()) continue
+                if (isTeleDriveDownloadPath(root)) continue
                 if (root.listFiles() == null) {
                     unreadable++
                     SafeLog.w(TAG, "Backup folder cannot be read: $folderPath")
                     continue
                 }
                 root.walkTopDown()
-                    .onEnter { dir -> dir == root || !skipHidden || !isHiddenName(dir) }
+                    .onEnter { dir ->
+                        !isTeleDriveDownloadPath(dir) &&
+                            (dir == root || !skipHidden || !isHiddenName(dir))
+                    }
                     .filter { it.isFile && it.length() > 0 }
                     .forEach { file ->
                         val candidate = file to channel.chatId
@@ -304,6 +308,14 @@ class BackupRepositoryImpl(
         } else {
             folderPathResolver.resolveOrCreate(relative, chatId = chatId)
         }
+    }
+
+    private fun isTeleDriveDownloadPath(file: File): Boolean {
+        val norm = file.absolutePath.replace('\\', '/').trimEnd('/').lowercase()
+        return norm.endsWith("/download/teledrive") ||
+            norm.contains("/download/teledrive/") ||
+            norm.endsWith("/downloads/teledrive") ||
+            norm.contains("/downloads/teledrive/")
     }
 
     private fun relativeToStorageRoot(absolutePath: String): String =
