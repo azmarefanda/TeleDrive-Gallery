@@ -1601,7 +1601,13 @@ fun DriveChatDialog(
                 hasMoreMessages = true
             }
         }
-        val initialSenderIds = (messages.map { it.senderId } + currentUserId).filter { it != 0L }.distinct()
+        val initialSenderIds = (
+            messages.map { it.senderId } +
+                membersMap.keys +
+                target.sharedMemberIds +
+                target.memberRoles.keys +
+                listOf(target.uploaderUserId, currentUserId)
+            ).filter { it != 0L }.distinct()
         if (initialSenderIds.isNotEmpty()) {
             val localLoaded = initialSenderIds.associateWith { DriveProfileStorage.loadLocal(context, it) }
             profilesMap = profilesMap + localLoaded
@@ -2573,7 +2579,7 @@ fun DriveChatDialog(
                     if (target.uploaderUserId != 0L) add(target.uploaderUserId)
                 }
             }
-            val mentionCandidates = remember(mentionQuery, membersMap, folderMemberIds, currentUserId, currentUserName) {
+            val mentionCandidates = remember(mentionQuery, membersMap, profilesMap, folderMemberIds, currentUserId, currentUserName) {
                 if (mentionQuery == null || !canSend) emptyList()
                 else {
                     val q = mentionQuery.lowercase()
@@ -2583,9 +2589,10 @@ fun DriveChatDialog(
                         membersMap.values
                     }
                     val list = eligibleMembers.filter { m ->
+                        val profNick = profilesMap[m.userId]?.nickname?.trim().orEmpty().lowercase()
                         val handle = m.username.orEmpty().lowercase()
                         val disp = m.displayName.lowercase()
-                        q.isEmpty() || handle.contains(q) || disp.contains(q)
+                        q.isEmpty() || profNick.contains(q) || handle.contains(q) || disp.contains(q)
                     }
                     list.take(6)
                 }
@@ -2599,7 +2606,13 @@ fun DriveChatDialog(
                         .padding(vertical = 4.dp)
                 ) {
                     mentionCandidates.forEach { member ->
-                        val tagText = if (!member.username.isNullOrBlank()) "@${member.username}" else "@${member.displayName.replace(" ", "")}"
+                        val syncedProf = profilesMap[member.userId]
+                            ?: remember(member.userId) { DriveProfileStorage.loadLocal(context, member.userId) }
+                        val resolvedName = syncedProf.nickname?.trim()?.takeIf { it.isNotBlank() }
+                            ?: resolveSenderName(member.userId, member.displayName)
+                        val resolvedPhoto = syncedProf.avatarPath?.takeIf { File(it).isFile }
+                            ?: member.photoPath
+                        val tagText = if (!member.username.isNullOrBlank()) "@${member.username}" else "@${resolvedName.replace(" ", "")}"
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2613,11 +2626,17 @@ fun DriveChatDialog(
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            ChatAvatar(name = member.displayName, photoPath = member.photoPath)
+                            ProfileAvatarView(
+                                userId = member.userId,
+                                name = resolvedName,
+                                photoPath = resolvedPhoto,
+                                customColorHex = syncedProf.avatarColorHex,
+                                size = 34.dp
+                            )
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = member.displayName,
+                                    text = resolvedName,
                                     color = ChatTextPrimary,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
