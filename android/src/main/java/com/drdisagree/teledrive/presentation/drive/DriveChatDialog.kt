@@ -1159,26 +1159,18 @@ fun DriveChatDialog(
         releaseActivePlayer()
         discardVnDraft()
         val file = File(context.cacheDir, "vn_draft_${roomKey.take(10)}_${System.currentTimeMillis()}.m4a")
-        val rec = run {
-            val r = runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
-            }.getOrNull() ?: return@run null
-            runCatching {
-                r.setAudioSource(MediaRecorder.AudioSource.MIC)
-                r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                r.setAudioEncodingBitRate(64000)
-                r.setAudioSamplingRate(22050)
-                r.setOutputFile(file.absolutePath)
-                r.prepare()
-                r.start()
-                r
-            }.getOrElse {
-                runCatching { r.reset() }
-                runCatching { r.release() }
-                null
-            }
-        }
+        val rec = runCatching {
+            val r = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+            r.setAudioSource(MediaRecorder.AudioSource.MIC)
+            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            r.setAudioEncodingBitRate(64000)
+            r.setAudioSamplingRate(22050)
+            r.setOutputFile(file.absolutePath)
+            r.prepare()
+            r.start()
+            r
+        }.getOrNull()
         if (rec != null) {
             vnDraftFile = file
             vnRecorder = rec
@@ -1202,12 +1194,8 @@ fun DriveChatDialog(
         if (vnState != "RECORDING") return
         val rec = vnRecorder ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            if (runCatching { rec.pause() }.isSuccess) {
-                vnState = "PAUSED"
-            } else {
-                Toast.makeText(context, "Unable to pause recording", Toast.LENGTH_SHORT).show()
-                return
-            }
+            runCatching { rec.pause() }
+            vnState = "PAUSED"
         } else {
             runCatching { rec.stop() }
             runCatching { rec.release() }
@@ -1305,44 +1293,53 @@ fun DriveChatDialog(
         messages = messages + tempMsg
 
         scope.launch {
-            if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
-            if (telegramClient != null && sharedChatId != null && sharedChatId != 0L) {
-                val caption = DriveChatStorage.formatVoiceNoteCaption(target, tempMsg, role = myRole)
-                var uploadedTgId: Long? = null
-                var uploadedRemoteId: String? = null
-                runCatching {
-                    telegramClient.uploadDocument(
-                        chatId = sharedChatId,
-                        localPath = file.absolutePath,
-                        fileName = "vn_${roomKey.take(10)}_${clientMsgId.take(8)}.m4a",
-                        mimeType = "audio/mp4",
-                        caption = caption,
-                        topicId = target.forumTopicId
-                    ).collect { ev ->
-                        if (ev is TelegramUploadEvent.Completed) {
-                            uploadedTgId = ev.document.messageId
-                            uploadedRemoteId = ev.document.remoteFileId
+            try {
+                if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+                if (telegramClient != null && sharedChatId != null && sharedChatId != 0L) {
+                    val caption = DriveChatStorage.formatVoiceNoteCaption(target, tempMsg, role = myRole)
+                    var uploadedTgId: Long? = null
+                    var uploadedRemoteId: String? = null
+                    runCatching {
+                        telegramClient.uploadDocument(
+                            chatId = sharedChatId,
+                            localPath = file.absolutePath,
+                            fileName = "vn_${roomKey.take(10)}_${clientMsgId.take(8)}.m4a",
+                            mimeType = "audio/mp4",
+                            caption = caption,
+                            topicId = target.forumTopicId
+                        ).collect { ev ->
+                            if (ev is TelegramUploadEvent.Completed) {
+                                uploadedTgId = ev.document.messageId
+                                uploadedRemoteId = ev.document.remoteFileId
+                            }
                         }
                     }
-                }
-                if (uploadedTgId != null) {
-                    messages = messages.map { m ->
-                        if (m.id == clientMsgId) m.copy(
-                            id = "tg_$uploadedTgId",
-                            audioRemoteFileId = uploadedRemoteId,
-                            isPending = false,
-                            sendError = null
-                        ) else m
+                    if (uploadedTgId != null) {
+                        messages = messages.map { m ->
+                            if (m.id == clientMsgId) m.copy(
+                                id = "tg_$uploadedTgId",
+                                audioRemoteFileId = uploadedRemoteId,
+                                isPending = false,
+                                sendError = null
+                            ) else m
+                        }
+                    } else {
+                        val errText = "Failed to send voice note"
+                        messages = messages.map { m ->
+                            if (m.id == clientMsgId) m.copy(isPending = false, sendError = errText) else m
+                        }
+                        Toast.makeText(context, errText, Toast.LENGTH_SHORT).show()
                     }
                 } else {
-                    val errText = "Failed to send voice note"
+                    val errText = "Telegram connection not ready"
                     messages = messages.map { m ->
                         if (m.id == clientMsgId) m.copy(isPending = false, sendError = errText) else m
                     }
                     Toast.makeText(context, errText, Toast.LENGTH_SHORT).show()
                 }
+            } finally {
+                isSendingVn = false
             }
-            isSendingVn = false
         }
     }
 
@@ -1875,16 +1872,25 @@ fun DriveChatDialog(
     fun deleteMessage(msg: DriveChatMessage) {
         if (msg.senderId != currentUserId && !isAdminOrOwner) return
         messages = messages.filterNot { it.id == msg.id }
+        if (editingTarget?.id == msg.id) {
+            editingTarget = null
+            inputText = ""
+        }
+        if (replyTarget?.id == msg.id) {
+            replyTarget = null
+        }
         val tgId = msg.id.removePrefix("tg_").toLongOrNull()
         if (tgId != null && telegramClient != null && sharedChatId != null && sharedChatId != 0L) {
             val myRole = if (isAdminOrOwner) "ADMIN" else "MEMBER"
             scope.launch {
                 // Opsi B: send Type: HIDE marker so original message in Telegram stays untouched
-                telegramClient.sendTextMessageInTopic(
-                    sharedChatId,
-                    target.forumTopicId,
-                    DriveChatStorage.formatHideEvent(target, tgId, currentUserId, myRole)
-                )
+                runCatching {
+                    telegramClient.sendTextMessageInTopic(
+                        sharedChatId,
+                        target.forumTopicId,
+                        DriveChatStorage.formatHideEvent(target, tgId, currentUserId, myRole)
+                    )
+                }
             }
         }
     }
