@@ -296,7 +296,8 @@ fun DriveScreen(
     val completedTransfers = remember(rawCompletedTransfers, driveCloudFileIds) {
         rawCompletedTransfers.filter { it.fileId != null && it.fileId in driveCloudFileIds }
     }
-    val activeTransferCount = activeTransfers.size
+    var sharedUploadProgress by remember { mutableStateOf<Map<String, Triple<String, Long, Long>>>(emptyMap()) }
+    val activeTransferCount = activeTransfers.size + sharedUploadProgress.size
     var currentFolderId by remember { mutableStateOf<String?>(null) }
     var activeTab by remember { mutableStateOf(DriveNavTab.HOME) }
     var searchQuery by remember { mutableStateOf("") }
@@ -1021,17 +1022,32 @@ fun DriveScreen(
                     var uploadedMsgId: Long? = null
                     suspend fun doSharedUpload(chatId: Long, topicId: Long): Result<Unit> = runCatching {
                         uploadedMsgId = null
-                        telegramClient.uploadDocument(
-                            chatId = chatId,
-                            localPath = tempFile.absolutePath,
-                            fileName = item.name,
-                            mimeType = item.mimeType,
-                            caption = buildSharedCaption(item, folderName, store.loadEntries()),
-                            topicId = topicId
-                        ).collect { event ->
-                            if (event is TelegramUploadEvent.Completed) {
-                                uploadedMsgId = event.document.messageId
+                        sharedUploadProgress = sharedUploadProgress + (
+                            item.id to Triple(item.name, 0L, item.sizeBytes.coerceAtLeast(0L))
+                        )
+                        try {
+                            telegramClient.uploadDocument(
+                                chatId = chatId,
+                                localPath = tempFile.absolutePath,
+                                fileName = item.name,
+                                mimeType = item.mimeType,
+                                caption = buildSharedCaption(item, folderName, store.loadEntries()),
+                                topicId = topicId
+                            ).collect { event ->
+                                when (event) {
+                                    is TelegramUploadEvent.Progress -> {
+                                        sharedUploadProgress = sharedUploadProgress + (
+                                            item.id to Triple(item.name, event.transferredBytes, event.totalBytes)
+                                        )
+                                    }
+                                    is TelegramUploadEvent.Completed -> {
+                                        uploadedMsgId = event.document.messageId
+                                    }
+                                    else -> Unit
+                                }
                             }
+                        } finally {
+                            sharedUploadProgress = sharedUploadProgress - item.id
                         }
                     }
                     var sharedTopicId = item.forumTopicId
@@ -2297,7 +2313,7 @@ fun DriveScreen(
                 }
             },
             text = {
-                val allEmpty = activeTransfers.isEmpty() && failedTransfers.isEmpty() && completedTransfers.isEmpty()
+                val allEmpty = activeTransfers.isEmpty() && sharedUploadProgress.isEmpty() && failedTransfers.isEmpty() && completedTransfers.isEmpty()
                 if (allEmpty) {
                     Column(
                         modifier = Modifier
@@ -2333,9 +2349,54 @@ fun DriveScreen(
                             .heightIn(max = 360.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (activeTransfers.isNotEmpty()) {
+                        if (activeTransfers.isNotEmpty() || sharedUploadProgress.isNotEmpty()) {
                             item {
                                 Text("Uploading", color = DarkAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            items(sharedUploadProgress.entries.toList(), key = { "shared_${it.key}" }) { (_, info) ->
+                                val (fileName, transferred, total) = info
+                                val fraction = if (total > 0L) (transferred.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                                val pct = (fraction * 100f).toInt()
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF1F1F24))
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = fileName,
+                                            color = DarkTextPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = "$pct%",
+                                            color = DarkAccent,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { fraction },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp)),
+                                        color = DarkAccent,
+                                        trackColor = DarkBorder
+                                    )
+                                }
                             }
                             items(activeTransfers, key = { it.id }) { task ->
                                 TransferProgressRow(

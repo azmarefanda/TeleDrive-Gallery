@@ -2624,12 +2624,11 @@ fun DriveChatDialog(
                 Regex("(?:^|\\s)@([\\w.]*)$").find(inputText)
             }
             val mentionQuery = activeMentionMatch?.groupValues?.getOrNull(1)
-            val folderMemberIds = remember(target.id, target.sharedMemberIds, target.memberRoles, target.uploaderUserId, messages) {
+            val folderMemberIds = remember(target.id, target.sharedMemberIds, target.memberRoles, target.uploaderUserId) {
                 buildSet {
                     addAll(target.sharedMemberIds)
                     addAll(target.memberRoles.keys)
                     if (target.uploaderUserId != 0L) add(target.uploaderUserId)
-                    messages.forEach { if (it.senderId != 0L) add(it.senderId) }
                 }
             }
             val mentionSpecials = remember(mentionQuery, canSend) {
