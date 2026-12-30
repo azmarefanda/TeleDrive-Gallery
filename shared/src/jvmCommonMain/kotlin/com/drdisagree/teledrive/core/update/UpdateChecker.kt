@@ -39,7 +39,7 @@ class UpdateChecker(
     }
 
     private fun fetchLatest(): String {
-        val connection = (URL(RELEASES_URL).openConnection() as HttpURLConnection).apply {
+        val connection = ((URL(RELEASES_URL).openConnection() as? HttpURLConnection) ?: error("Unexpected connection type")).apply {
             requestMethod = "GET"
             connectTimeout = TIMEOUT_MS
             readTimeout = TIMEOUT_MS

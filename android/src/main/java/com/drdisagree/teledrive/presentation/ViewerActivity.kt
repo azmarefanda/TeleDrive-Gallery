@@ -994,7 +994,27 @@ class ViewerActivity : Activity() {
                     val localUri = local ?: throw IOException("Image URI unavailable")
                     ImageDecoder.createSource(contentResolver, localUri)
                 }
-                else ImageDecoder.createSource(ByteBuffer.wrap(URL(url).openStream().use { it.readBytes() }))
+                else {
+                    val conn = URL(url).openConnection().apply {
+                        connectTimeout = 15_000
+                        readTimeout = 30_000
+                    }
+                    val bytes = conn.getInputStream().use { input ->
+                        val maxBytes = 50L * 1024L * 1024L
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(64 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read < 0) break
+                            total += read
+                            if (total > maxBytes) throw IOException("Image too large to decode")
+                            out.write(buf, 0, read)
+                        }
+                        out.toByteArray()
+                    }
+                    ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+                }
                 ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
                     val longest = maxOf(info.size.width, info.size.height)
                     if (longest > max) decoder.setTargetSampleSize((longest + max - 1) / max)
@@ -1024,18 +1044,32 @@ class ViewerActivity : Activity() {
                 val target = File(folder, file.name.replace('/', '_'))
                 if (target.length() != file.sizeBytes) {
                     val url = server.serve(file.name, file.mimeType, checkNotNull(sources.sourceFor(file)))
+                    val partial = File(folder, "${target.name}.part")
                     withContext(Dispatchers.IO) {
                         folder.mkdirs()
-                        URL(url).openStream().use { input ->
-                            target.outputStream().use { output ->
-                                val buffer = ByteArray(64 * 1024)
-                                while (true) {
-                                    ensureActive()
-                                    val read = input.read(buffer)
-                                    if (read < 0) break
-                                    output.write(buffer, 0, read)
+                        try {
+                            val conn = URL(url).openConnection().apply {
+                                connectTimeout = 15_000
+                                readTimeout = 30_000
+                            }
+                            conn.getInputStream().use { input ->
+                                partial.outputStream().use { output ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    while (true) {
+                                        ensureActive()
+                                        val read = input.read(buffer)
+                                        if (read < 0) break
+                                        output.write(buffer, 0, read)
+                                    }
                                 }
                             }
+                            check(partial.length() == file.sizeBytes) { "Incomplete download" }
+                            if (target.exists() && !target.delete()) {
+                                error("Could not replace cached file")
+                            }
+                            check(partial.renameTo(target)) { "Could not finalize cached file" }
+                        } finally {
+                            if (partial.exists()) partial.delete()
                         }
                     }
                 }
@@ -2261,11 +2295,13 @@ class ViewerActivity : Activity() {
         runCatching {
             contentResolver.query(localUri, null, null, null, null)?.use {
                 if (!it.moveToFirst()) return@use
-                fun column(name: String) = it.getColumnIndex(name)
+                val nameCol = it.getColumnIndex("_display_name")
+                val sizeCol = it.getColumnIndex("_size")
+                val modCol = it.getColumnIndex("date_modified")
                 result = Triple(
-                    it.getString(column("_display_name")).orEmpty(),
-                    it.getLong(column("_size")),
-                    if (column("date_modified") >= 0) it.getLong(column("date_modified")) * 1000 else 0L
+                    if (nameCol >= 0) it.getString(nameCol).orEmpty() else "",
+                    if (sizeCol >= 0) it.getLong(sizeCol) else 0L,
+                    if (modCol >= 0) it.getLong(modCol) * 1000 else 0L
                 )
             }
         }

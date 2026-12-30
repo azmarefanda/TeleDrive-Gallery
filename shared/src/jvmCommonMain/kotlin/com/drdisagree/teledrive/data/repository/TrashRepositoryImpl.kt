@@ -185,24 +185,22 @@ class TrashRepositoryImpl(
         val parts = ids.chunked(SQL_BATCH).flatMap { filePartDao.partsOfAll(it) }
         val sharedIcons = iconsKeptElsewhere(entities)
         val remoteByChat = (
-                entities
-                    .mapNotNull { entity ->
-                        val cid = entity.chatId
-                        val mid = entity.messageId
-                        if (cid != null && mid != null) cid to mid else null
-                    } +
-                        parts
-                            .mapNotNull { part ->
-                                val cid = part.chatId
-                                val mid = part.messageId
-                                if (cid != null && mid != null) cid to mid else null
-                            } +
+                entities.mapNotNull { entity ->
+                    val cid = entity.chatId ?: return@mapNotNull null
+                    val mid = entity.messageId ?: return@mapNotNull null
+                    cid to mid
+                } +
+                        parts.mapNotNull { part ->
+                            val cid = part.chatId ?: return@mapNotNull null
+                            val mid = part.messageId ?: return@mapNotNull null
+                            cid to mid
+                        } +
                         entities
                             .filter { it.iconFileId != null && it.iconFileId !in sharedIcons }
                             .mapNotNull { entity ->
-                                val cid = entity.chatId
+                                val cid = entity.chatId ?: return@mapNotNull null
                                 val iconMsgId = entity.iconFileId?.let(PreviewUploader::messageIdOf)
-                                if (cid != null && iconMsgId != null) cid to iconMsgId else null
+                                if (iconMsgId != null) cid to iconMsgId else null
                             }
                 )
             .distinct()

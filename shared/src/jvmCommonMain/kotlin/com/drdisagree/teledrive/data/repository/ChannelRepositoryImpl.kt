@@ -165,8 +165,9 @@ class ChannelRepositoryImpl(
         )
         seedDefaultsOnce(created.chatId)
         SafeLog.d(TAG, "Registered a new drive channel")
-        val saved = channelDao.byId(created.chatId) ?: return AppResult.Failure(AppError.NotFound)
-        AppResult.Success(saved.toDomain(activeId = null))
+        val stored = channelDao.byId(created.chatId)
+            ?: return AppResult.Failure(com.drdisagree.teledrive.core.common.AppError.Unknown("Channel could not be loaded after creation"))
+        AppResult.Success(stored.toDomain(activeId = null))
     }
 
     override suspend fun switchTo(chatId: Long, index: Boolean): AppResult<Unit> {

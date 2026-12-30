@@ -12,8 +12,11 @@ class NoteStore(
             ?: File(directory, name)
         if (target.name != name) {
             val renamed = File(directory, name)
-            target.renameTo(renamed)
+            val moved = if (target.exists()) target.renameTo(renamed) else true
             renamed.writeText(body)
+            if (!moved && target.exists() && target.absolutePath != renamed.absolutePath) {
+                target.delete()
+            }
             return renamed
         }
         target.writeText(body)

@@ -26,7 +26,9 @@ class DebugLogRecorder(private val storagePaths: AppStoragePaths) : LogSink {
                 directory.mkdirs()
                 if (current.length() > MAX_FILE_BYTES) {
                     previous.delete()
-                    current.renameTo(previous)
+                    if (!current.renameTo(previous)) {
+                        current.writeText("")
+                    }
                 }
                 current.appendText(line)
             }
