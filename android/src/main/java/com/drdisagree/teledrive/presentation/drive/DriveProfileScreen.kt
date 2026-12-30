@@ -94,6 +94,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.drdisagree.teledrive.core.telegram.RemoteDocument
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent
 import com.drdisagree.teledrive.core.telegram.TelegramUploadEvent
@@ -259,7 +260,7 @@ object DriveProfileStorage {
                 val targetName = fileNameFor(userId)
                 val avatarTag = "#profile_avatar:$userId"
                 val avatarFileName = "profile_avatar_$userId.jpg"
-                val allDocs = mutableListOf<TelegramDocument>()
+                val allDocs = mutableListOf<RemoteDocument>()
                 var cursor = 0L
                 var pages = 0
                 while (pages < 10) {
