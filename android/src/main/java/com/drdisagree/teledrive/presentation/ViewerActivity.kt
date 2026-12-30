@@ -332,11 +332,49 @@ class ViewerActivity : Activity() {
         }
         heart = barButton(R.drawable.ic_g_heart, "Favorite") { favorite() }
         barButton(R.drawable.ic_g_trash, "Delete") { confirmTrash() }
-        if (id != null) {
-            barButton(R.drawable.ic_g_download, "Download") {
+        barButton(R.drawable.ic_g_download, "Download") {
+            if (id != null) {
                 if (!isOnline()) return@barButton toast("No internet connection")
                 scope.launch { transfers.enqueueDownload(id) }
                 toast("Download queued")
+            } else {
+                withUri { uri, mimeType ->
+                    val isVideo = video || mimeType.startsWith("video/")
+                    scope.launch {
+                        val saved = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val rawName = intent.getStringExtra("fileName")
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: "TeleDrive_${System.currentTimeMillis()}"
+                                val values = ContentValues().apply {
+                                    put(MediaStore.MediaColumns.DISPLAY_NAME, rawName)
+                                    if (mimeType.isNotBlank()) put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                                    put(
+                                        MediaStore.MediaColumns.RELATIVE_PATH,
+                                        if (isVideo) "Movies/TeleDrive" else "Pictures/TeleDrive"
+                                    )
+                                }
+                                val collection = if (isVideo) {
+                                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                                } else {
+                                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                                }
+                                val dest = contentResolver.insert(collection, values) ?: return@runCatching false
+                                val ok = runCatching {
+                                    val ins = contentResolver.openInputStream(uri) ?: error("Source unavailable")
+                                    val outs = contentResolver.openOutputStream(dest) ?: error("Destination unavailable")
+                                    ins.use { i -> outs.use { o -> i.copyTo(o) } }
+                                }.isSuccess
+                                if (!ok) {
+                                    runCatching { contentResolver.delete(dest, null, null) }
+                                    return@runCatching false
+                                }
+                                true
+                            }.getOrDefault(false)
+                        }
+                        toast(if (saved) "Saved to Gallery" else "Couldn't download")
+                    }
+                }
             }
         }
         barButton(R.drawable.ic_g_more, "More") { showHyperOsMoreSheet() }

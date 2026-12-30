@@ -9,24 +9,30 @@ class TeleDriveMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
         val data = remoteMessage.data
-        if (data.isEmpty()) return
+        val notif = remoteMessage.notification
 
-        val chatIdStr = data["chatId"] ?: return
-        val chatId = chatIdStr.toLongOrNull() ?: return
-        val roomName = data["roomName"] ?: "Shared Folder"
+        val chatIdStr = data["chatId"].orEmpty()
+        val chatId = chatIdStr.toLongOrNull()
+        val roomName = data["roomName"] ?: notif?.title ?: "Shared Folder"
         val senderName = data["senderName"] ?: "Anggota"
-        val text = data["text"] ?: "Ada mention baru di chat"
+        val text = data["text"] ?: notif?.body ?: "Ada mention baru di chat"
         val isEveryone = data["isEveryone"]?.toBooleanStrictOrNull() ?: true
 
-        // Jangan tampilkan notif jika pengguna sedang membuka room yang sama
-        if (ChatNotificationBridge.activeChatId == chatId) {
+        // Skip hanya jika pengguna sedang aktif membuka room chat yang sama
+        if (chatId != null && ChatNotificationBridge.activeChatId == chatId) {
             return
         }
 
-        // Panggil helper notifikasi chat yang sudah ada di DriveChatDialog.kt
+        // Hormati mode mute (MODE_NONE) jika chatId diketahui
+        val roomKey = chatIdStr.ifBlank { roomName }
+        val mode = DriveChatNotifPrefs.getMode(applicationContext, roomKey)
+        if (mode == DriveChatNotifPrefs.MODE_NONE) {
+            return
+        }
+
         DriveChatNotifPrefs.postNotification(
             context = applicationContext,
-            roomKey = chatIdStr,
+            roomKey = roomKey,
             roomName = roomName,
             senderName = senderName,
             messageText = text,
@@ -36,6 +42,6 @@ class TeleDriveMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        // Tidak perlu dikirim ke server karena kita memakai FCM Topic per room
+        // Menggunakan FCM Topic per room (room_<chatId>)
     }
 }
