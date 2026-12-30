@@ -156,7 +156,12 @@ class CloudDocumentsProvider : DocumentsProvider() {
                     }
                 }
                 check(partial.length() == file.sizeBytes) { "incomplete download" }
-                if (!partial.renameTo(target)) throw FileNotFoundException("Could not finalize download")
+                if (target.exists() && !target.delete()) {
+                    throw FileNotFoundException("Could not replace cached download")
+                }
+                if (!partial.renameTo(target)) {
+                    throw FileNotFoundException("Could not finalize download")
+                }
             } finally {
                 partial.delete()
             }
@@ -172,9 +177,11 @@ class CloudDocumentsProvider : DocumentsProvider() {
         val chat = file.chatId ?: throw FileNotFoundException("no thumbnail")
         val message = file.messageId ?: throw FileNotFoundException("no thumbnail")
         val ctx = context ?: throw FileNotFoundException("Provider not ready")
-        val bytes = runBlocking(Dispatchers.IO) {
-            kotlinx.coroutines.withTimeoutOrNull(15_000L) { telegram.fetchThumbnail(chat, message) }
-        } ?: throw FileNotFoundException("no thumbnail")
+        val bytes = runCatching {
+            runBlocking(Dispatchers.IO) {
+                kotlinx.coroutines.withTimeoutOrNull(15_000L) { telegram.fetchThumbnail(chat, message) }
+            }
+        }.getOrNull() ?: throw FileNotFoundException("no thumbnail")
         val target = File(ctx.cacheDir, "share/t_${file.id.replace('/', '_')}.jpg")
         target.parentFile?.mkdirs()
         target.writeBytes(bytes)

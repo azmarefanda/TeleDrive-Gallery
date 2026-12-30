@@ -89,19 +89,23 @@ class CloudMediaProviderImpl : CloudMediaProvider() {
         }
     }
 
-    /** Size to MediaStore uri, so a file that is also on the phone appears only once. */
-    private fun onPhone(): Map<Long, String> {
-        val found = HashMap<Long, String>()
+    /** (Size, lowercase display name) to MediaStore uri, avoiding collisions between different files of equal size. */
+    private fun onPhone(): Map<Pair<Long, String>, String> {
+        val found = HashMap<Pair<Long, String>, String>()
         val ctx = context ?: return emptyMap()
         runCatching {
             ctx.contentResolver.query(
-                MediaStore.Files.getContentUri("external"), arrayOf("_id", "media_type", "_size"),
+                MediaStore.Files.getContentUri("external"),
+                arrayOf("_id", "media_type", "_size", MediaStore.MediaColumns.DISPLAY_NAME),
                 "media_type IN (1,3)", null, null
             )?.use { c ->
                 while (c.moveToNext()) {
                     val base = if (c.getInt(1) == 3) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                     else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                    found[c.getLong(2)] = ContentUris.withAppendedId(base, c.getLong(0)).toString()
+                    val name = c.getString(3).orEmpty().lowercase()
+                    if (name.isNotEmpty()) {
+                        found[c.getLong(2) to name] = ContentUris.withAppendedId(base, c.getLong(0)).toString()
+                    }
                 }
             }
         }
@@ -119,7 +123,7 @@ class CloudMediaProviderImpl : CloudMediaProvider() {
         ))
         cloud().forEach { f ->
             cursor.addRow(arrayOf<Any?>(
-                f.id, local[f.sizeBytes], f.modifiedAt, f.addedAt, f.sizeBytes, mime(f),
+                f.id, local[f.sizeBytes to f.name.lowercase()], f.modifiedAt, f.addedAt, f.sizeBytes, mime(f),
                 0, f.durationMs ?: 0L, 0, f.width ?: 0, f.height ?: 0, 0
             ))
         }
@@ -164,7 +168,12 @@ class CloudMediaProviderImpl : CloudMediaProvider() {
                     }
                 }
                 check(partial.length() == file.sizeBytes) { "incomplete download" }
-                if (!partial.renameTo(target)) throw FileNotFoundException("Could not finalize download")
+                if (target.exists() && !target.delete()) {
+                    throw FileNotFoundException("Could not replace cached download")
+                }
+                if (!partial.renameTo(target)) {
+                    throw FileNotFoundException("Could not finalize download")
+                }
             } finally {
                 partial.delete()
             }

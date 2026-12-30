@@ -22,10 +22,17 @@ class MediaStoreLocalCopyDeleter(
 
         val mediaUris = paths.mapNotNull { mediaUriFor(it) }
         if (needsUserConsent() && mediaUris.isNotEmpty()) {
+            val batch = mediaUris.take(CONSENT_BATCH)
+            if (mediaUris.size > CONSENT_BATCH) {
+                SafeLog.d(
+                    TAG,
+                    "Delete consent limited to first $CONSENT_BATCH of ${mediaUris.size} local copies"
+                )
+            }
             val request = runCatching {
                 MediaStore.createDeleteRequest(
                     context.contentResolver,
-                    mediaUris.take(CONSENT_BATCH)
+                    batch
                 )
             }.getOrNull()
             if (request != null) return LocalCleanup(0, request.intentSender)

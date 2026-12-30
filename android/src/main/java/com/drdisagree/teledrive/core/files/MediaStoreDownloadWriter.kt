@@ -194,15 +194,19 @@ class MediaStoreDownloadWriter(
 
         val existingNames = directory.list()?.toSet().orEmpty()
         val target = File(directory, FileNameUtils.uniqueName(fileName) { it in existingNames })
+        val partial = File(directory, "${target.name}.part")
         return runCatching {
-            target.outputStream().buffered().use(body)
+            partial.outputStream().buffered().use(body)
+            if (!partial.renameTo(target)) {
+                error("Could not finalize downloaded file")
+            }
             if (modifiedAtMs != null && modifiedAtMs > 0L) {
                 runCatching { target.setLastModified(modifiedAtMs) }
             }
             target.absolutePath
         }.getOrElse {
             SafeLog.w(TAG, "Download write failed", it)
-            target.delete()
+            partial.delete()
             null
         }
     }
