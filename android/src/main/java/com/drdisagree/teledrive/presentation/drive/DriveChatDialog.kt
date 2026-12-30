@@ -2683,7 +2683,7 @@ fun DriveChatDialog(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "@$tag",
-                                    color = ChatAccent,
+                                    color = ChatAccentWhite,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1
