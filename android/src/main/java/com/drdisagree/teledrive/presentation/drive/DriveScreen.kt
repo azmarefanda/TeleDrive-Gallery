@@ -1141,7 +1141,7 @@ fun DriveScreen(
             if (!hasAccessToEntry(item, byId, currentUserId)) return@filter false
             when (activeTab) {
                 DriveNavTab.HOME -> {
-                    if (item.parentId != currentFolderId) return@filter false
+                    if (searchQuery.isBlank() && item.parentId != currentFolderId) return@filter false
                 }
                 DriveNavTab.RECENT -> {
                     if (item.isFolder && searchQuery.isBlank()) return@filter false
@@ -2478,16 +2478,6 @@ fun DriveScreen(
                     onClick = {
                         val trimmed = folderName.trim()
                         if (trimmed.isNotEmpty()) {
-                            val hasDuplicate = entries.any {
-                                it.isFolder &&
-                                    it.trashedAt == null &&
-                                    it.parentId == currentFolderId &&
-                                    it.name.equals(trimmed, ignoreCase = true)
-                            }
-                            if (hasDuplicate) {
-                                Toast.makeText(context, "Folder \"$trimmed\" already exists here", Toast.LENGTH_SHORT).show()
-                                return@Button
-                            }
                             val finalShared = parentIsShared || isSharedFolder
                             val type = if (finalShared) DriveChannelType.SHARED else DriveChannelType.PRIVATE
                             val code = if (finalShared) DriveEntry.CODE_SHARED else DriveEntry.CODE_PRIVATE
@@ -5250,13 +5240,15 @@ private suspend fun loadDriveThumbnail(context: Context, item: DriveEntry): Bitm
                             }
                         }.getOrNull()
                     }
-                    if (bmp == null && driveFile.chatId != null && driveFile.chatId != 0L &&
-                        driveFile.messageId != null && driveFile.messageId != 0L
+                    val thumbChatId = driveFile.chatId
+                    val thumbMessageId = driveFile.messageId
+                    if (bmp == null && thumbChatId != null && thumbChatId != 0L &&
+                        thumbMessageId != null && thumbMessageId != 0L
                     ) {
                         val client = runCatching { GlobalContext.getOrNull()?.get<TelegramClient>() }.getOrNull()
                         if (client != null) {
                             val bytes = runCatching {
-                                client.fetchThumbnail(driveFile.chatId, driveFile.messageId)
+                                client.fetchThumbnail(thumbChatId, thumbMessageId)
                             }.getOrNull()
                             if (bytes != null && bytes.isNotEmpty()) {
                                 bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
