@@ -125,7 +125,12 @@ class LocalStreamServer {
                     throw IOException("Media source ended before byte $end (stopped at $position)")
                 }
                 emptyReads++
-                Thread.sleep(EMPTY_READ_RETRY_DELAY_MS)
+                try {
+                    Thread.sleep(EMPTY_READ_RETRY_DELAY_MS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
                 continue
             }
             if (data.size > count) {

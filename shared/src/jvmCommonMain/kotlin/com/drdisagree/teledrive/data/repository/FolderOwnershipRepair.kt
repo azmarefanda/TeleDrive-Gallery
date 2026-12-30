@@ -115,7 +115,12 @@ class FolderOwnershipRepair(
         }
 
         val owners = fromFiles.filterValues { it != null }.mapValues { it.value as Long }.toMutableMap()
-        val childrenByParent = folders.filter { it.parentId != null }.groupBy { it.parentId!! }
+        val childrenByParent = buildMap<String, MutableList<FolderEntity>> {
+            for (folder in folders) {
+                val pid = folder.parentId ?: continue
+                getOrPut(pid) { mutableListOf() }.add(folder)
+            }
+        }
 
         repeat(MAX_DEPTH) {
             var changed = false

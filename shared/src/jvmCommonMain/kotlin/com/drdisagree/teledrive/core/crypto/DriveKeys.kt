@@ -42,7 +42,7 @@ class DriveKeys(
         chatId != null && chatId in sharedDrives && chatId !in ownDrives
 
     fun aliasFor(chatId: Long?): String =
-        if (usesOwnKey(chatId)) ownAlias(chatId!!) else CryptoKeys.CONTENT
+        if (chatId != null && chatId in ownDrives) ownAlias(chatId) else CryptoKeys.CONTENT
 
     fun ownAlias(chatId: Long): String = "${CryptoKeys.CONTENT}-$chatId"
 

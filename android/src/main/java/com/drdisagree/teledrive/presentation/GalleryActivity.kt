@@ -561,7 +561,7 @@ class GalleryActivity : ComponentActivity() {
                         BackHandler { showSettingsScreen = false }
                         MiuiSettingsScreen(
                             onBack = { showSettingsScreen = false },
-                            onOpenTeleDrive = { startActivity(Intent(this@GalleryActivity, MainActivity::class.java)) }
+                            onOpenTeleDrive = { runCatching { startActivity(Intent(this@GalleryActivity, MainActivity::class.java)) } }
                         )
                     }
 
@@ -2273,7 +2273,7 @@ private fun Photos(media: List<Media>, title: String?, onBack: (() -> Unit)? = n
                                 fontSize = 13.sp,
                                 modifier = Modifier.clickable {
                                     if (signedIn) onResync()
-                                    else context.startActivity(Intent(context, MainActivity::class.java))
+                                    else runCatching { context.startActivity(Intent(context, MainActivity::class.java)) }
                                 }.padding(vertical = 4.dp)
                             )
                         }
@@ -2320,14 +2320,18 @@ private fun Tile(item: Media, modifier: Modifier = Modifier, clickable: Boolean 
     Box(modifier.aspectRatio(1f).background(Card).then(if (!clickable) Modifier else Modifier.combinedClickable(onLongClick = { togglePick(Pick(item.uri, item.video, item.cloud)) }) {
         if (pickerMode && !pickerMultiple && picks.isEmpty()) onPick(listOf(Pick(item.uri, item.video, item.cloud)))
         else if (pickerMode || picks.isNotEmpty()) togglePick(Pick(item.uri, item.video, item.cloud))
-        else if (item.cloud != null) context.startActivity(
-            Intent(context, ViewerActivity::class.java)
-                .putExtra("cloudId", item.cloud.id)
-                .setType(if (item.video) "video/*" else "image/*")
-        ) else context.startActivity(
-            Intent(context, ViewerActivity::class.java)
-                .setDataAndType(item.uri, if (item.video) "video/*" else "image/*")
-        )
+        else if (item.cloud != null) runCatching {
+            context.startActivity(
+                Intent(context, ViewerActivity::class.java)
+                    .putExtra("cloudId", item.cloud.id)
+                    .setType(if (item.video) "video/*" else "image/*")
+            )
+        } else runCatching {
+            context.startActivity(
+                Intent(context, ViewerActivity::class.java)
+                    .setDataAndType(item.uri, if (item.video) "video/*" else "image/*")
+            )
+        }
     })) {
         bitmap?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         if (clickable && item.uri in picks) Box(

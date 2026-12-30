@@ -165,7 +165,8 @@ class ChannelRepositoryImpl(
         )
         seedDefaultsOnce(created.chatId)
         SafeLog.d(TAG, "Registered a new drive channel")
-        AppResult.Success(channelDao.byId(created.chatId)!!.toDomain(activeId = null))
+        val saved = channelDao.byId(created.chatId) ?: return AppResult.Failure(AppError.NotFound)
+        AppResult.Success(saved.toDomain(activeId = null))
     }
 
     override suspend fun switchTo(chatId: Long, index: Boolean): AppResult<Unit> {

@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 
 fun share(context: Context, uri: Uri, video: Boolean) {
     val send = Intent(Intent.ACTION_SEND)
@@ -11,5 +12,9 @@ fun share(context: Context, uri: Uri, video: Boolean) {
         .putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     send.clipData = ClipData.newRawUri(null, uri)
-    context.startActivity(Intent.createChooser(send, "Share"))
+    runCatching {
+        context.startActivity(Intent.createChooser(send, "Share"))
+    }.onFailure {
+        Toast.makeText(context, "Couldn't open share sheet", Toast.LENGTH_SHORT).show()
+    }
 }
