@@ -23,7 +23,7 @@ object LauncherIconSwitcher {
             } else {
                 PackageManager.COMPONENT_ENABLED_STATE_DISABLED
             }
-            val current = when (val state = packageManager.getComponentEnabledSetting(component)) {
+            val current = when (val state = runCatching { packageManager.getComponentEnabledSetting(component) }.getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)) {
                 PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> if (entry == LauncherIcon.CLASSIC) {
                     PackageManager.COMPONENT_ENABLED_STATE_ENABLED
                 } else {

@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -25,16 +26,16 @@ class UpdateSkipReceiver : BroadcastReceiver(), KoinComponent {
         val version = intent.getStringExtra(AppNotifications.EXTRA_VERSION).orEmpty()
         if (version.isBlank()) return
 
-        runCatching {
-            NotificationManagerCompat.from(context)
-                .cancel(AppNotifications.NOTIFICATION_ID_UPDATE)
-        }
+        NotificationManagerCompat.from(context)
+            .cancel(AppNotifications.NOTIFICATION_ID_UPDATE)
 
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                runCatching {
-                    settingsRepository.update { it.copy(skippedUpdateVersion = version) }
+                withTimeoutOrNull(8_000L) {
+                    runCatching {
+                        settingsRepository.update { it.copy(skippedUpdateVersion = version) }
+                    }
                 }
             } finally {
                 pending.finish()

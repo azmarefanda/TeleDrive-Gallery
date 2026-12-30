@@ -14,16 +14,22 @@ fun requireDeviceOwner(
     onConfirmed: () -> Unit
 ) {
     val host = activity ?: run {
-        onConfirmed()
+        onDenied(null)
         return
     }
     val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
-    if (BiometricManager.from(host).canAuthenticate(authenticators) !=
-        BiometricManager.BIOMETRIC_SUCCESS
-    ) {
-        onConfirmed()
-        return
+    when (BiometricManager.from(host).canAuthenticate(authenticators)) {
+        BiometricManager.BIOMETRIC_SUCCESS -> Unit
+        BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED,
+        BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> {
+            onConfirmed()
+            return
+        }
+        else -> {
+            onDenied(null)
+            return
+        }
     }
 
     val prompt = BiometricPrompt(
@@ -42,11 +48,15 @@ fun requireDeviceOwner(
             }
         }
     )
-    prompt.authenticate(
-        BiometricPrompt.PromptInfo.Builder()
-            .setTitle(title)
-            .setSubtitle(subtitle)
-            .setAllowedAuthenticators(authenticators)
-            .build()
-    )
+    runCatching {
+        prompt.authenticate(
+            BiometricPrompt.PromptInfo.Builder()
+                .setTitle(title)
+                .setSubtitle(subtitle)
+                .setAllowedAuthenticators(authenticators)
+                .build()
+        )
+    }.onFailure { error ->
+        onDenied(error.message)
+    }
 }

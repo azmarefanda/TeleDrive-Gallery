@@ -30,8 +30,9 @@ class AppNotifications(
             .setContentIntent(screenIntent(DESTINATION_TRANSFERS, REQUEST_FAILURE))
             .setAutoCancel(true)
             .build()
+        val notificationId = NOTIFICATION_ID_FAILURE + ((title.hashCode() * 31 + message.hashCode()) and 0x0FFF)
         runCatching {
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_FAILURE, notification)
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
         }
     }
 
@@ -102,7 +103,7 @@ class AppNotifications(
                     Manifest.permission.POST_NOTIFICATIONS
                 ) == PackageManager.PERMISSION_GRANTED
 
-    fun createChannels() {
+    fun createChannels() = runCatching {
         val manager = NotificationManagerCompat.from(context)
         manager.createNotificationChannel(
             NotificationChannel(
@@ -143,7 +144,7 @@ class AppNotifications(
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply { description = context.getString(R.string.notification_channel_failures_desc) }
         )
-    }
+    }.let { Unit }
 
     companion object {
         const val ACTION_OPEN_DESTINATION = "com.drdisagree.teledrive.OPEN"

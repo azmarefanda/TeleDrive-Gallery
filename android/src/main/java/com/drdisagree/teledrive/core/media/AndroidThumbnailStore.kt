@@ -76,9 +76,19 @@ class AndroidThumbnailStore(
             thumbnailDao.delete(fileId)
             return@withLock
         }
-        val sealed = streamCrypto.encryptBytes(thumbnailKey(), file.readBytes())
-        runCatching { file.writeBytes(sealed) }.onSuccess {
+        val raw = runCatching { file.readBytes() }.getOrNull() ?: run {
+            thumbnailDao.delete(fileId)
+            return@withLock
+        }
+        val sealed = streamCrypto.encryptBytes(thumbnailKey(), raw)
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        runCatching {
+            tmp.writeBytes(sealed)
+            check(tmp.renameTo(file)) { "Could not replace thumbnail with sealed copy" }
+        }.onSuccess {
             thumbnailDao.upsert(current.copy(encrypted = true, sizeBytes = sealed.size.toLong()))
+        }.onFailure {
+            tmp.delete()
         }
     }
 
@@ -94,8 +104,12 @@ class AndroidThumbnailStore(
             thumbnailDao.byFileId(fileId)?.let { cached ->
                 val file = File(cached.path)
                 if (file.exists()) {
+                    val raw = runCatching { file.readBytes() }.getOrNull()
+                    if (raw == null) {
+                        thumbnailDao.delete(fileId)
+                        return@withLock
+                    }
                     thumbnailDao.touch(fileId, System.currentTimeMillis())
-                    val raw = file.readBytes()
                     return if (cached.encrypted) {
                         runCatching {
                             streamCrypto.decryptBytes(thumbnailKey(), raw)

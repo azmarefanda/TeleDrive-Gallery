@@ -15,12 +15,16 @@ class CacheCleanupWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val maxBytes = settingsRepository.preferences.first().maxCacheSizeMb.toLong() * 1024 * 1024
-        cacheRepository.enforceLimit(maxBytes)
-        return Result.success()
+        return runCatching {
+            val maxMb = settingsRepository.preferences.first().maxCacheSizeMb.coerceAtLeast(MIN_CACHE_MB)
+            val maxBytes = maxMb.toLong() * 1024 * 1024
+            cacheRepository.enforceLimit(maxBytes)
+            Result.success()
+        }.getOrElse { Result.retry() }
     }
 
     companion object {
         const val UNIQUE_NAME = "cache_cleanup"
+        private const val MIN_CACHE_MB = 32
     }
 }

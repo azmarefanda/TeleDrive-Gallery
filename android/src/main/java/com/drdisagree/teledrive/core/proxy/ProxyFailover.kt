@@ -28,18 +28,22 @@ class ProxyFailover(
             authRepository.connectionState
                 .collectLatest { state ->
                     if (state != TelegramConnectionState.CONNECTING) return@collectLatest
-                    if (!routingEnabled()) return@collectLatest
+                    if (runCatching { routingEnabled() }.getOrDefault(false).not()) return@collectLatest
                     var tried = 0
                     while (isActive) {
                         delay(SETTLE_MS)
-                        if (!routingEnabled()) return@collectLatest
-                        val limit = proxyRepository.observeProxies().first().size
+                        if (runCatching { routingEnabled() }.getOrDefault(false).not()) return@collectLatest
+                        val limit = runCatching { proxyRepository.observeProxies().first().size }.getOrNull() ?: continue
+                        if (limit == 0) {
+                            SafeLog.d(TAG, "Proxy routing enabled but no saved proxies configured")
+                            return@collectLatest
+                        }
                         if (tried >= limit) {
                             SafeLog.w(TAG, "Every saved proxy was tried without connecting")
                             return@collectLatest
                         }
                         tried++
-                        val rotated = proxyRepository.rotate()
+                        val rotated = runCatching { proxyRepository.rotate() }.getOrNull() ?: continue
                         if (rotated !is AppResult.Success || !rotated.value) return@collectLatest
                     }
                 }

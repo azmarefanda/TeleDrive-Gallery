@@ -83,7 +83,7 @@ class MediaStorePartialDownload private constructor(
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            val uri = resolver.insert(collection, values) ?: return null
+            val uri = runCatching { resolver.insert(collection, values) }.getOrNull() ?: return null
             return MediaStorePartialDownload(resolver, uri).materialised()
         }
 
