@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Deselect
@@ -61,9 +62,9 @@ import com.drdisagree.teledrive.presentation.components.rememberDragSelect
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
 import com.drdisagree.teledrive.presentation.components.skeleton.CollectionSkeleton
-import com.drdisagree.teledrive.presentation.navigation.TopLevelDestination
 import com.drdisagree.teledrive.presentation.preview.PreviewSequence
 import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.nav_gallery
 import com.drdisagree.teledrive.resources.collection_empty_title
 import com.drdisagree.teledrive.resources.collection_offline_download_missing
 import com.drdisagree.teledrive.resources.collection_remove_from
@@ -182,11 +183,11 @@ private fun CollectionFiles(
                 actions = {
                     if (!selectionMode && onShowGallery != null) {
                         GlassToolbarItem {
-                            val galleryLabel = stringResource(TopLevelDestination.GALLERY.labelRes)
+                            val galleryLabel = stringResource(Res.string.nav_gallery)
                             IconTooltip(label = galleryLabel) {
                                 IconButton(onClick = onShowGallery) {
                                     Icon(
-                                        TopLevelDestination.GALLERY.selectedIcon,
+                                        Icons.Filled.Photo,
                                         contentDescription = galleryLabel
                                     )
                                 }
