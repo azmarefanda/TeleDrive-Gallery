@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
-import androidx.core.content.FileProvider
 import android.provider.OpenableColumns
 import android.widget.Toast
 import android.widget.VideoView
@@ -258,54 +257,64 @@ object DriveProfileStorage {
             runCatching {
                 val tag = tagFor(userId)
                 val targetName = fileNameFor(userId)
-                val firstPage = telegramClient.fetchDocuments(sharedChatId, 0L, 100)
-                val secondPage = if (firstPage.nextFromMessageId != 0L) {
-                    runCatching { telegramClient.fetchDocuments(sharedChatId, firstPage.nextFromMessageId, 100) }.getOrNull()
-                } else null
-                val thirdCursor = secondPage?.nextFromMessageId ?: 0L
-                val thirdPage = if (thirdCursor != 0L) {
-                    runCatching { telegramClient.fetchDocuments(sharedChatId, thirdCursor, 100) }.getOrNull()
-                } else null
-                val allDocs = firstPage.documents +
-                    (secondPage?.documents.orEmpty()) +
-                    (thirdPage?.documents.orEmpty())
+                val avatarTag = "#profile_avatar:$userId"
+                val avatarFileName = "profile_avatar_$userId.jpg"
+                val allDocs = mutableListOf<TelegramDocument>()
+                var cursor = 0L
+                var pages = 0
+                while (pages < 10) {
+                    val page = runCatching {
+                        telegramClient.fetchDocuments(sharedChatId, cursor, 100)
+                    }.getOrNull() ?: break
+                    allDocs.addAll(page.documents)
+                    pages++
+                    val hasProfileDoc = allDocs.any { it.caption.trim().startsWith(tag) || it.fileName == targetName }
+                    val hasAvatarDoc = allDocs.any { it.caption.trim().startsWith(avatarTag) || it.fileName == avatarFileName }
+                    if (hasProfileDoc && hasAvatarDoc && pages >= 2) break
+                    if (page.nextFromMessageId == 0L || page.nextFromMessageId == cursor) break
+                    cursor = page.nextFromMessageId
+                }
                 val doc = allDocs
                     .filter { it.caption.trim().startsWith(tag) || it.fileName == targetName }
                     .maxByOrNull { it.messageId }
-                    ?: return@withContext local
-                var downloadedPath: String? = null
-                telegramClient.downloadDocument(doc.remoteFileId).collect { ev ->
-                    if (ev is TelegramDownloadEvent.Completed) downloadedPath = ev.localPath
-                }
-                val path = downloadedPath ?: return@withContext local
-                val rawJson = File(path).readText()
-                val rawObj = JSONObject(rawJson)
-                val avatarRemoved = rawObj.optBoolean("avatarRemoved", false)
-                var remote = decodeProfile(rawJson, userId)
+                val avatarDoc = allDocs
+                    .filter { it.caption.trim().startsWith(avatarTag) || it.fileName == avatarFileName }
+                    .maxByOrNull { it.messageId }
                 val localAvatarTarget = avatarFile(context, userId)
+                val avPrefs = context.getSharedPreferences("drive_avatar_sync", Context.MODE_PRIVATE)
+                val lastRemoteAvId = avPrefs.getString("av_fid_$userId", null)
+
+                var downloadedPath: String? = null
+                if (doc != null) {
+                    runCatching {
+                        telegramClient.downloadDocument(doc.remoteFileId).collect { ev ->
+                            if (ev is TelegramDownloadEvent.Completed) downloadedPath = ev.localPath
+                        }
+                    }
+                }
+                val path = downloadedPath
+                val rawJson = if (path != null) runCatching { File(path).readText() }.getOrNull() else null
+                val rawObj = if (rawJson != null) runCatching { JSONObject(rawJson) }.getOrNull() else null
+                val avatarRemoved = rawObj?.optBoolean("avatarRemoved", false) == true
+                var remote = if (rawJson != null) decodeProfile(rawJson, userId) else local
+
                 if (avatarRemoved) {
                     runCatching { if (localAvatarTarget.exists()) localAvatarTarget.delete() }
                     remote = remote.copy(avatarPath = null)
                 } else {
-                    val avatarTag = "#profile_avatar:$userId"
-                    val avatarFileName = "profile_avatar_$userId.jpg"
-                    val avatarDoc = allDocs
-                        .filter { it.caption.trim().startsWith(avatarTag) || it.fileName == avatarFileName }
-                        .maxByOrNull { it.messageId }
-                    val avPrefs = context.getSharedPreferences("drive_avatar_sync", Context.MODE_PRIVATE)
-                    val lastRemoteAvId = avPrefs.getString("av_fid_$userId", null)
                     val needDownloadAvatar = avatarDoc != null &&
-                        (!localAvatarTarget.isFile ||
-                            avatarDoc.remoteFileId != lastRemoteAvId ||
-                            remote.updatedAt >= local.updatedAt)
+                        (!localAvatarTarget.isFile || avatarDoc.remoteFileId != lastRemoteAvId)
                     if (needDownloadAvatar && avatarDoc != null) {
                         var downloadedAvatarPath: String? = null
-                        telegramClient.downloadDocument(avatarDoc.remoteFileId).collect { ev ->
-                            if (ev is TelegramDownloadEvent.Completed) downloadedAvatarPath = ev.localPath
+                        runCatching {
+                            telegramClient.downloadDocument(avatarDoc.remoteFileId).collect { ev ->
+                                if (ev is TelegramDownloadEvent.Completed) downloadedAvatarPath = ev.localPath
+                            }
                         }
-                        if (downloadedAvatarPath != null) {
+                        val avPath = downloadedAvatarPath
+                        if (avPath != null) {
                             runCatching {
-                                File(downloadedAvatarPath!!).copyTo(localAvatarTarget, overwrite = true)
+                                File(avPath).copyTo(localAvatarTarget, overwrite = true)
                                 avPrefs.edit().putString("av_fid_$userId", avatarDoc.remoteFileId).apply()
                             }
                         }
@@ -316,6 +325,12 @@ object DriveProfileStorage {
                         val validLocal = local.avatarPath?.takeIf { File(it).isFile }
                         remote.copy(avatarPath = validLocal)
                     }
+                }
+                if (doc == null || rawJson == null) {
+                    if (remote.avatarPath != local.avatarPath) {
+                        saveLocal(context, remote)
+                    }
+                    return@withContext remote
                 }
                 // Download remote profile media items that do not exist locally on this device
                 val mediaDir = File(context.filesDir, "profile_media").apply { mkdirs() }
@@ -1743,40 +1758,18 @@ private fun ProfileMediaPreviewDialog(
                     Text("Loading media...", color = Color.White, fontSize = 13.sp)
                 }
             } else if (item.isVideo && !activePath.isNullOrBlank() && File(activePath).isFile) {
-                var videoError by remember(activePath) { mutableStateOf(false) }
-                if (videoError) {
-                    Column(
-                        modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            "Unable to play this video",
-                            color = Color.White,
-                            fontSize = 14.sp
-                        )
-                    }
-                } else {
-                    AndroidView(
-                        factory = { ctx ->
-                            VideoView(ctx).apply {
-                                val mc = android.widget.MediaController(ctx)
-                                mc.setAnchorView(this)
-                                setMediaController(mc)
-                                val videoFile = File(activePath)
-                                val videoUri = runCatching {
-                                    FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", videoFile)
-                                }.getOrElse { Uri.fromFile(videoFile) }
-                                setVideoURI(videoUri)
-                                setOnPreparedListener { mp -> mp.isLooping = true; start() }
-                                setOnErrorListener { _, _, _ ->
-                                    videoError = true
-                                    true
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth().align(Alignment.Center)
-                    )
-                }
+                AndroidView(
+                    factory = { ctx ->
+                        VideoView(ctx).apply {
+                            val mc = android.widget.MediaController(ctx)
+                            mc.setAnchorView(this)
+                            setMediaController(mc)
+                            setVideoURI(Uri.fromFile(File(activePath)))
+                            setOnPreparedListener { mp -> mp.isLooping = true; start() }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().align(Alignment.Center)
+                )
             } else if (!activePath.isNullOrBlank() && File(activePath).isFile) {
                 val bmp = remember(activePath) { runCatching { BitmapFactory.decodeFile(activePath) }.getOrNull() }
                 if (bmp != null) {
