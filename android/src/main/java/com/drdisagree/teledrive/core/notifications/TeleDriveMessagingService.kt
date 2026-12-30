@@ -1,5 +1,7 @@
 package com.drdisagree.teledrive.core.notifications
 
+import com.drdisagree.teledrive.presentation.drive.ChatNotificationBridge
+import com.drdisagree.teledrive.presentation.drive.DriveChatNotifPrefs
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 
@@ -9,23 +11,26 @@ class TeleDriveMessagingService : FirebaseMessagingService() {
         val data = remoteMessage.data
         if (data.isEmpty()) return
 
-        val chatId = data["chatId"]?.toLongOrNull() ?: return
+        val chatIdStr = data["chatId"] ?: return
+        val chatId = chatIdStr.toLongOrNull() ?: return
         val roomName = data["roomName"] ?: "Shared Folder"
         val senderName = data["senderName"] ?: "Anggota"
         val text = data["text"] ?: "Ada mention baru di chat"
+        val isEveryone = data["isEveryone"]?.toBooleanStrictOrNull() ?: true
 
         // Jangan tampilkan notif jika pengguna sedang membuka room yang sama
-        if (ChatNotificationBridge.activeRoomKey == chatId.toString()) {
+        if (ChatNotificationBridge.activeChatId == chatId) {
             return
         }
 
-        // Panggil fungsi notifikasi yang sudah ada di proyek TeleDrive
+        // Panggil helper notifikasi chat yang sudah ada di DriveChatDialog.kt
         DriveChatNotifPrefs.postNotification(
             context = applicationContext,
-            chatId = chatId,
+            roomKey = chatIdStr,
             roomName = roomName,
             senderName = senderName,
-            text = text
+            messageText = text,
+            isMention = isEveryone
         )
     }
 

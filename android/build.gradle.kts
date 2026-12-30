@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.google.services)
 }
 
 android {
@@ -179,6 +180,7 @@ dependencies {
     implementation(libs.androidx.exifinterface)
     implementation(libs.zxing.core)
     implementation(libs.tdlib)
+    implementation(libs.firebase.messaging)
 
     testImplementation(libs.junit)
     testImplementation(libs.koin.test)

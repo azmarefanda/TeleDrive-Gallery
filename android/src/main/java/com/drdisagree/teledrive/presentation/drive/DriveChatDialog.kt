@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import android.widget.Toast
 import com.drdisagree.teledrive.presentation.AppI18n
 import com.drdisagree.teledrive.presentation.AppThemeState
+import com.google.firebase.messaging.FirebaseMessaging
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -964,7 +965,15 @@ private val FullEmojiCatalog: List<EmojiEntry> = listOf(
 
 private const val DRIVE_CHAT_NOTIF_CHANNEL_ID = "teledrive_chat_messages"
 
-private object DriveChatNotifPrefs {
+internal object ChatNotificationBridge {
+    @Volatile
+    var activeRoomKey: String? = null
+
+    @Volatile
+    var activeChatId: Long? = null
+}
+
+internal object DriveChatNotifPrefs {
     const val MODE_ALL = "ALL"
     const val MODE_MENTIONS = "MENTIONS"
     const val MODE_EVERYONE = "EVERYONE"
@@ -1448,6 +1457,24 @@ fun DriveChatDialog(
         onDispose {
             discardVnDraft()
             releaseActivePlayer()
+        }
+    }
+
+    DisposableEffect(roomKey, sharedChatId) {
+        ChatNotificationBridge.activeRoomKey = roomKey
+        ChatNotificationBridge.activeChatId = sharedChatId
+        if (sharedChatId != null && sharedChatId != 0L) {
+            runCatching {
+                FirebaseMessaging.getInstance().subscribeToTopic("room_$sharedChatId")
+            }
+        }
+        onDispose {
+            if (ChatNotificationBridge.activeRoomKey == roomKey) {
+                ChatNotificationBridge.activeRoomKey = null
+            }
+            if (ChatNotificationBridge.activeChatId == sharedChatId) {
+                ChatNotificationBridge.activeChatId = null
+            }
         }
     }
     var showPinnedDialog by remember { mutableStateOf(false) }
