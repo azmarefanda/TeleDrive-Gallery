@@ -410,7 +410,7 @@ class GalleryActivity : ComponentActivity() {
         AppI18n.init(this)
         val prefs = getPreferences(MODE_PRIVATE)
         appTheme = (prefs.getString("appTheme", "Dark") ?: "Dark").let { if (it == "Light") it else "Dark" }
-        columns = prefs.getInt("columns", 4)
+        galleryColumns = prefs.getInt("columns", 4)
         showPinned = prefs.getBoolean("showPinned", true)
         showAlbumsSection = prefs.getBoolean("showAlbumsSection", true)
         showMemories = prefs.getBoolean("showMemories", true)
@@ -447,4 +447,4 @@ class GalleryActivity : ComponentActivity() {
                 if (idx <= 0) null else line.substring(0, idx) to line.substring(idx + 1)
             }.toMap()
         settingBestPhoto = prefs.getBoolean("settingBestPhoto", true)
-        settingOnThisDay = prefs.getBoolean("settingO
+        settingOnThisDay = prefs.getBoolean("s
