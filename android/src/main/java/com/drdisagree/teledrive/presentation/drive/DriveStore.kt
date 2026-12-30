@@ -96,7 +96,20 @@ class DriveStore(context: Context) {
                         mirroredToShared = obj.optBoolean("mirroredToShared", false),
                         inviteLink = if (obj.isNull("inviteLink")) null else obj.optString("inviteLink"),
                         trashedAt = trashedAt,
-                        originalParentId = if (obj.isNull("originalParentId")) null else obj.optString("originalParentId")
+                        originalParentId = if (obj.isNull("originalParentId")) null else obj.optString("originalParentId"),
+                        chatMode = obj.optString("chatMode", "ACTIVE").ifBlank { "ACTIVE" },
+                        forumTopicId = obj.optLong("forumTopicId", 0L),
+                        memberProfiles = obj.optJSONObject("memberProfiles")?.let { profObj ->
+                            buildMap {
+                                val keys = profObj.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    val uid = k.toLongOrNull() ?: continue
+                                    val v = profObj.optString(k, "")
+                                    if (v.isNotEmpty()) put(uid, v)
+                                }
+                            }
+                        } ?: emptyMap()
                 )
             }.onFailure {
                 skippedCorrupt = true
@@ -154,6 +167,11 @@ class DriveStore(context: Context) {
                 put("inviteLink", entry.inviteLink ?: JSONObject.NULL)
                 put("trashedAt", entry.trashedAt ?: JSONObject.NULL)
                 put("originalParentId", entry.originalParentId ?: JSONObject.NULL)
+                put("chatMode", entry.chatMode)
+                put("forumTopicId", entry.forumTopicId)
+                val profilesObj = JSONObject()
+                entry.memberProfiles.forEach { (uid, profileName) -> profilesObj.put(uid.toString(), profileName) }
+                put("memberProfiles", profilesObj)
             }
             array.put(obj)
         }

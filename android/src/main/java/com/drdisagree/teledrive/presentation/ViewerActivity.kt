@@ -1614,7 +1614,8 @@ class ViewerActivity : Activity() {
 
     private fun canStep(by: Int): Boolean {
         val queue = viewerQueue
-        val here = queue.indexOfFirst { if (cloud != null) it.cloud?.id == cloud!!.id else it.uri == local }
+        val cloudItem = cloud
+        val here = queue.indexOfFirst { if (cloudItem != null) it.cloud?.id == cloudItem.id else it.uri == local }
         return here >= 0 && queue.getOrNull(here + by) != null
     }
 
@@ -1630,7 +1631,8 @@ class ViewerActivity : Activity() {
 
     private fun step(by: Int) {
         val queue = viewerQueue
-        val here = queue.indexOfFirst { if (cloud != null) it.cloud?.id == cloud!!.id else it.uri == local }
+        val cloudItem = cloud
+        val here = queue.indexOfFirst { if (cloudItem != null) it.cloud?.id == cloudItem.id else it.uri == local }
         val next = queue.getOrNull(here + by)?.takeIf { here >= 0 } ?: run {
             stage.animate().translationX(0f).alpha(1f).setDuration(180).start()
             return
@@ -1650,8 +1652,9 @@ class ViewerActivity : Activity() {
         cloud?.let { c ->
             isFavorite = c.isFavorite
         } ?: run {
-            if (Build.VERSION.SDK_INT >= 30 && local != null) isFavorite = runCatching {
-                contentResolver.query(local!!, arrayOf(MediaStore.MediaColumns.IS_FAVORITE), null, null, null)
+            val localUri = local
+            if (Build.VERSION.SDK_INT >= 30 && localUri != null) isFavorite = runCatching {
+                contentResolver.query(localUri, arrayOf(MediaStore.MediaColumns.IS_FAVORITE), null, null, null)
                     ?.use { it.moveToFirst() && it.getInt(0) == 1 } ?: false
             }.getOrDefault(false)
         }
@@ -2252,9 +2255,10 @@ class ViewerActivity : Activity() {
 
     private fun info(): Triple<String, Long, Long> {
         cloud?.let { return Triple(it.name, it.sizeBytes, if (it.modifiedAt > 0L) it.modifiedAt else it.createdAt) }
+        val localUri = local ?: return Triple("", 0L, 0L)
         var result = Triple("", 0L, 0L)
         runCatching {
-            contentResolver.query(local!!, null, null, null, null)?.use {
+            contentResolver.query(localUri, null, null, null, null)?.use {
                 if (!it.moveToFirst()) return@use
                 fun column(name: String) = it.getColumnIndex(name)
                 result = Triple(
@@ -2270,18 +2274,23 @@ class ViewerActivity : Activity() {
     private fun details() {
         val (name, size, time) = info()
         val takenOn = if (time > 0) DateFormat.format("EEEE, MMMM d, yyyy • HH:mm", time).toString() else "Unknown"
+        val localUri = local
         val path = cloud?.let { c ->
             c.localPath ?: "TeleDrive Cloud / ${c.name}"
-        } ?: runCatching {
-            contentResolver.query(local!!, arrayOf("_data", "relative_path"), null, null, null)?.use {
-                if (!it.moveToFirst()) return@use local.toString()
-                val dataCol = it.getColumnIndex("_data")
-                val relCol = it.getColumnIndex("relative_path")
-                val full = if (dataCol >= 0) it.getString(dataCol) else null
-                val rel = if (relCol >= 0) it.getString(relCol) else null
-                full ?: (if (rel != null) "$rel$name" else local.toString())
-            } ?: local.toString()
-        }.getOrDefault(local.toString())
+        } ?: if (localUri != null) {
+            runCatching {
+                contentResolver.query(localUri, arrayOf("_data", "relative_path"), null, null, null)?.use {
+                    if (!it.moveToFirst()) return@use localUri.toString()
+                    val dataCol = it.getColumnIndex("_data")
+                    val relCol = it.getColumnIndex("relative_path")
+                    val full = if (dataCol >= 0) it.getString(dataCol) else null
+                    val rel = if (relCol >= 0) it.getString(relCol) else null
+                    full ?: (if (rel != null) "$rel$name" else localUri.toString())
+                } ?: localUri.toString()
+            }.getOrDefault(localUri.toString())
+        } else {
+            ""
+        }
 
         val driveSynced = intent.getBooleanExtra("driveSynced", false)
         val driveChannel = intent.getStringExtra("driveChannel")
@@ -2383,9 +2392,15 @@ class ViewerActivity : Activity() {
                     }
                     val base = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                     else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                    val copy = contentResolver.insert(base, values)!!
-                    contentResolver.openInputStream(source)!!.use { input ->
-                        contentResolver.openOutputStream(copy)!!.use { input.copyTo(it) }
+                    val copy = contentResolver.insert(base, values) ?: return@runCatching false
+                    val copied = runCatching {
+                        val input = contentResolver.openInputStream(source) ?: error("Source unavailable")
+                        val output = contentResolver.openOutputStream(copy) ?: error("Destination unavailable")
+                        input.use { ins -> output.use { outs -> ins.copyTo(outs) } }
+                    }.isSuccess
+                    if (!copied) {
+                        runCatching { contentResolver.delete(copy, null, null) }
+                        error("Failed to copy media")
                     }
                 }.isSuccess
             }
