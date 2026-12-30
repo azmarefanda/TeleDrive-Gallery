@@ -1214,7 +1214,14 @@ fun DriveChatDialog(
                 rec.resume()
                 vnState = "RECORDING"
             }.onFailure {
-                startVnRecordingInternal()
+                runCatching { rec.stop() }
+                runCatching { rec.release() }
+                vnRecorder = null
+                Toast.makeText(
+                    context,
+                    "Unable to resume recording. Your current draft is kept.",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         } else {
             startVnRecordingInternal()
@@ -1342,15 +1349,29 @@ fun DriveChatDialog(
         releaseActivePlayer()
         val localExisting = msg.audioLocalPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
         if (localExisting != null) {
+            var mp: MediaPlayer? = null
             runCatching {
-                val mp = MediaPlayer()
-                mp.setDataSource(localExisting.absolutePath)
-                mp.prepare()
-                mp.setOnCompletionListener { releaseActivePlayer() }
-                mp.start()
-                activePlayer = mp
-                activePlayingVnId = msg.id
+                mp = MediaPlayer().apply {
+                    setDataSource(localExisting.absolutePath)
+                    setOnCompletionListener { releaseActivePlayer() }
+                    setOnPreparedListener { player ->
+                        if (activePlayer === player) {
+                            player.start()
+                        } else {
+                            runCatching { player.release() }
+                        }
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        releaseActivePlayer()
+                        Toast.makeText(context, "Unable to play voice note", Toast.LENGTH_SHORT).show()
+                        true
+                    }
+                    activePlayer = this
+                    activePlayingVnId = msg.id
+                    prepareAsync()
+                }
             }.onFailure {
+                runCatching { mp?.release() }
                 releaseActivePlayer()
                 Toast.makeText(context, "Unable to play voice note", Toast.LENGTH_SHORT).show()
             }
@@ -1372,15 +1393,29 @@ fun DriveChatDialog(
             val path = downloadedPath
             if (path != null) {
                 messages = messages.map { if (it.id == msg.id) it.copy(audioLocalPath = path) else it }
+                var mp: MediaPlayer? = null
                 runCatching {
-                    val mp = MediaPlayer()
-                    mp.setDataSource(path)
-                    mp.prepare()
-                    mp.setOnCompletionListener { releaseActivePlayer() }
-                    mp.start()
-                    activePlayer = mp
-                    activePlayingVnId = msg.id
+                    mp = MediaPlayer().apply {
+                        setDataSource(path)
+                        setOnCompletionListener { releaseActivePlayer() }
+                        setOnPreparedListener { player ->
+                            if (activePlayer === player) {
+                                player.start()
+                            } else {
+                                runCatching { player.release() }
+                            }
+                        }
+                        setOnErrorListener { _, _, _ ->
+                            releaseActivePlayer()
+                            Toast.makeText(context, "Unable to play voice note", Toast.LENGTH_SHORT).show()
+                            true
+                        }
+                        activePlayer = this
+                        activePlayingVnId = msg.id
+                        prepareAsync()
+                    }
                 }.onFailure {
+                    runCatching { mp?.release() }
                     releaseActivePlayer()
                     Toast.makeText(context, "Unable to play voice note", Toast.LENGTH_SHORT).show()
                 }
@@ -1783,15 +1818,17 @@ fun DriveChatDialog(
             if (nextList.isNotEmpty()) listState.animateScrollToItem(nextList.lastIndex)
             val myRole = if (isAdminOrOwner) "ADMIN" else "MEMBER"
             if (telegramClient != null && sharedChatId != null && sharedChatId != 0L) {
-                if (editMsg != null && editMsg.id.startsWith("tg_")) {
-                    val tgId = editMsg.id.removePrefix("tg_").toLongOrNull()
-                    if (tgId != null) {
-                        val updatedMsg = editMsg.copy(text = trimmed, edited = true)
-                        telegramClient.editTextMessage(
-                            sharedChatId,
-                            tgId,
-                            DriveChatStorage.formatForTelegram(target, updatedMsg, role = myRole)
-                        )
+                if (editMsg != null) {
+                    if (editMsg.id.startsWith("tg_")) {
+                        val tgId = editMsg.id.removePrefix("tg_").toLongOrNull()
+                        if (tgId != null) {
+                            val updatedMsg = editMsg.copy(text = trimmed, edited = true)
+                            telegramClient.editTextMessage(
+                                sharedChatId,
+                                tgId,
+                                DriveChatStorage.formatForTelegram(target, updatedMsg, role = myRole)
+                            )
+                        }
                     }
                 } else {
                     val created = nextList.lastOrNull()

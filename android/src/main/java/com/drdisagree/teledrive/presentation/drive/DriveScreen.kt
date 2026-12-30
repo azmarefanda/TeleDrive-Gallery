@@ -3723,9 +3723,25 @@ fun DriveScreen(
                         .clip(RoundedCornerShape(16.dp))
                         .background(DarkCard)
                         .clickable {
-                            val cacheDir = java.io.File(context.cacheDir, "drive_uploads")
-                            if (cacheDir.exists()) cacheDir.deleteRecursively()
-                            Toast.makeText(context, "Temporary upload cache cleared", Toast.LENGTH_SHORT).show()
+                            if (activeTransferCount > 0) {
+                                Toast.makeText(
+                                    context,
+                                    "Cannot clear cache while uploads are active",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        val cacheDir = java.io.File(context.cacheDir, "drive_uploads")
+                                        if (cacheDir.exists()) cacheDir.deleteRecursively()
+                                    }
+                                    Toast.makeText(
+                                        context,
+                                        "Temporary upload cache cleared",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
                         }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
