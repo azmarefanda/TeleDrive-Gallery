@@ -172,7 +172,6 @@ import com.drdisagree.teledrive.presentation.GalleryActivity
 import com.drdisagree.teledrive.presentation.ViewerActivity
 import com.drdisagree.teledrive.presentation.AppI18n
 import com.drdisagree.teledrive.presentation.AppThemeState
-import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
@@ -341,17 +340,6 @@ fun DriveScreen(
 
     var currentUserId by remember { mutableStateOf(1001L) }
     var myDriveProfile by remember(currentUserId) { mutableStateOf(DriveProfileStorage.loadLocal(context, currentUserId)) }
-    LaunchedEffect(entries) {
-        entries.asSequence()
-            .mapNotNull { it.sharedChatId }
-            .filter { it != 0L }
-            .distinct()
-            .forEach { chatId ->
-                runCatching {
-                    FirebaseMessaging.getInstance().subscribeToTopic("room_$chatId")
-                }
-            }
-    }
     val isCurrentUserAdmin = false
 
     LaunchedEffect(telegramClient) {
@@ -588,12 +576,21 @@ fun DriveScreen(
                 statusMsg = "No TeleDrive Shared channel found"
                 return@runCatching
             }
+            var totalSyncedItems = 0
             for (chatId in candidateChats) {
-                val page = runCatching { telegramClient.fetchDocuments(chatId, 0L, 100) }.getOrNull() ?: continue
-                val manifestDoc = page.documents.firstOrNull {
-                    it.caption.contains("#TD_DRIVE_MANIFEST") ||
-                        it.fileName.contains("td_drive_manifest", ignoreCase = true)
-                } ?: continue
+                var manifestDoc: com.drdisagree.teledrive.core.telegram.RemoteDocument? = null
+                var fromMessageId = 0L
+                for (pageIndex in 0 until 10) {
+                    val page = runCatching { telegramClient.fetchDocuments(chatId, fromMessageId, 100) }.getOrNull() ?: break
+                    manifestDoc = page.documents.firstOrNull {
+                        it.caption.contains("#TD_DRIVE_MANIFEST") ||
+                            it.fileName.contains("td_drive_manifest", ignoreCase = true)
+                    }
+                    if (manifestDoc != null) break
+                    if (page.nextFromMessageId == 0L || page.nextFromMessageId == fromMessageId) break
+                    fromMessageId = page.nextFromMessageId
+                }
+                if (manifestDoc == null) continue
                 val isForumChat = runCatching { telegramClient.isForumSupergroup(chatId) }.getOrDefault(false)
                 if (!isForumChat) continue
                 // Only store as this user's own shared channel if they are the creator/owner
@@ -718,13 +715,14 @@ fun DriveScreen(
                 val mergedList = currentLocal.values.filterNot { localItem ->
                     localItem.channelType == DriveChannelType.SHARED &&
                         !localItem.isTrashed &&
+                        !localItem.isUploading &&
                         (localItem.id in remoteDeletedIds ||
-                            (localItem.sharedChatId == chatId && localItem.id !in remoteActiveIds))
+                            (localItem.sharedChatId == chatId && localItem.isCloudSynced && localItem.id !in remoteActiveIds))
                 }
                 persist(mergedList)
                 foundManifest = true
-                statusMsg = "Synced ${arr.length()} shared item(s)"
-                break
+                totalSyncedItems += arr.length()
+                statusMsg = "Synced $totalSyncedItems shared item(s)"
             }
             if (!foundManifest && savedChatId != 0L) {
                 val localShared = store.loadEntries()
@@ -744,6 +742,15 @@ fun DriveScreen(
     LaunchedEffect(telegramClient, currentUserId) {
         if (telegramClient != null) {
             pullSharedManifest()
+        }
+    }
+
+    LaunchedEffect(telegramClient, currentFolderId) {
+        if (telegramClient != null && currentFolderId != null) {
+            val openedFolder = entries.firstOrNull { it.id == currentFolderId }
+            if (openedFolder?.channelType == DriveChannelType.SHARED) {
+                pullSharedManifest()
+            }
         }
     }
 
@@ -2807,7 +2814,6 @@ fun DriveScreen(
         val folder = currentFolder
         val targetChatId = folder.sharedChatId ?: store.sharedChannelId().takeIf { it != 0L }
         var membersList by remember(folder.id, targetChatId) { mutableStateOf<List<SharedMemberInfo>>(emptyList()) }
-        var memberProfilesMap by remember(folder.id, targetChatId) { mutableStateOf<Map<Long, DriveUserProfile>>(emptyMap()) }
         var isLoadingMembers by remember(folder.id, targetChatId) { mutableStateOf(true) }
         var kickConfirmTarget by remember(folder.id) { mutableStateOf<SharedMemberInfo?>(null) }
         var banConfirmTarget by remember(folder.id) { mutableStateOf<SharedMemberInfo?>(null) }
@@ -2851,33 +2857,7 @@ fun DriveScreen(
                     )
                 }
             }
-            // Load custom TeleDrive profiles so Members tab matches Profile photo & name
-            val initialProfiles = linkedMapOf<Long, DriveUserProfile>()
-            membersList.forEach { m ->
-                initialProfiles[m.userId] = if (m.userId == currentUserId) {
-                    myDriveProfile
-                } else {
-                    DriveProfileStorage.loadLocal(context, m.userId)
-                }
-            }
-            memberProfilesMap = initialProfiles
             isLoadingMembers = false
-
-            // Background sync latest custom profiles from Telegram chat
-            if (targetChatId != null && telegramClient != null) {
-                val updated = initialProfiles.toMutableMap()
-                membersList.forEach { m ->
-                    if (m.userId != currentUserId) {
-                        val pulled = runCatching {
-                            DriveProfileStorage.syncPull(context, telegramClient, targetChatId, m.userId)
-                        }.getOrNull()
-                        if (pulled != null) {
-                            updated[m.userId] = pulled
-                        }
-                    }
-                }
-                memberProfilesMap = updated
-            }
         }
 
         AlertDialog(
@@ -2951,18 +2931,8 @@ fun DriveScreen(
                                 groupMembers.forEach { member ->
                                     val currentRole = roleOf(member)
                                     var roleMenuOpen by remember(member.userId) { mutableStateOf(false) }
-                                    val customProfile = if (member.userId == currentUserId) {
-                                        myDriveProfile
-                                    } else {
-                                        memberProfilesMap[member.userId]
-                                    }
-                                    val effectiveDisplayName = customProfile?.effectiveDisplayName(member.displayName)
-                                        ?: member.displayName
-                                    val effectiveAvatarPath = customProfile?.avatarPath
-                                        ?.takeIf { it.isNotBlank() && File(it).exists() }
-                                        ?: member.photoPath
-                                    val avatarBmp = remember(effectiveAvatarPath) {
-                                        effectiveAvatarPath?.let { p ->
+                                    val avatarBmp = remember(member.photoPath) {
+                                        member.photoPath?.let { p ->
                                             runCatching { BitmapFactory.decodeFile(p) }.getOrNull()
                                         }
                                     }
@@ -2991,13 +2961,13 @@ fun DriveScreen(
                                             if (avatarBmp != null) {
                                                 Image(
                                                     bitmap = avatarBmp.asImageBitmap(),
-                                                    contentDescription = effectiveDisplayName,
+                                                    contentDescription = member.displayName,
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize().clip(CircleShape)
                                                 )
                                             } else {
                                                 Text(
-                                                    text = effectiveDisplayName.take(1).uppercase(),
+                                                    text = member.displayName.take(1).uppercase(),
                                                     color = DarkTextPrimary,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 16.sp
@@ -3010,7 +2980,7 @@ fun DriveScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 Text(
-                                                    text = if (!member.username.isNullOrBlank()) "@${member.username}" else effectiveDisplayName,
+                                                    text = if (!member.username.isNullOrBlank()) "@${member.username}" else member.displayName,
                                                     color = DarkTextPrimary,
                                                     fontWeight = FontWeight.Medium,
                                                     fontSize = 14.sp,
@@ -3038,9 +3008,9 @@ fun DriveScreen(
                                                     )
                                                 }
                                             }
-                                            if (!member.username.isNullOrBlank() && effectiveDisplayName != member.username) {
+                                            if (!member.username.isNullOrBlank() && member.displayName != member.username) {
                                                 Text(
-                                                    text = effectiveDisplayName,
+                                                    text = member.displayName,
                                                     color = DarkTextSecondary,
                                                     fontSize = 12.sp,
                                                     maxLines = 1,
