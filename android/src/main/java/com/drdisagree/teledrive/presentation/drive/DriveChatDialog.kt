@@ -1293,53 +1293,44 @@ fun DriveChatDialog(
         messages = messages + tempMsg
 
         scope.launch {
-            try {
-                if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
-                if (telegramClient != null && sharedChatId != null && sharedChatId != 0L) {
-                    val caption = DriveChatStorage.formatVoiceNoteCaption(target, tempMsg, role = myRole)
-                    var uploadedTgId: Long? = null
-                    var uploadedRemoteId: String? = null
-                    runCatching {
-                        telegramClient.uploadDocument(
-                            chatId = sharedChatId,
-                            localPath = file.absolutePath,
-                            fileName = "vn_${roomKey.take(10)}_${clientMsgId.take(8)}.m4a",
-                            mimeType = "audio/mp4",
-                            caption = caption,
-                            topicId = target.forumTopicId
-                        ).collect { ev ->
-                            if (ev is TelegramUploadEvent.Completed) {
-                                uploadedTgId = ev.document.messageId
-                                uploadedRemoteId = ev.document.remoteFileId
-                            }
+            if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+            if (telegramClient != null && sharedChatId != null && sharedChatId != 0L) {
+                val caption = DriveChatStorage.formatVoiceNoteCaption(target, tempMsg, role = myRole)
+                var uploadedTgId: Long? = null
+                var uploadedRemoteId: String? = null
+                runCatching {
+                    telegramClient.uploadDocument(
+                        chatId = sharedChatId,
+                        localPath = file.absolutePath,
+                        fileName = "vn_${roomKey.take(10)}_${clientMsgId.take(8)}.m4a",
+                        mimeType = "audio/mp4",
+                        caption = caption,
+                        topicId = target.forumTopicId
+                    ).collect { ev ->
+                        if (ev is TelegramUploadEvent.Completed) {
+                            uploadedTgId = ev.document.messageId
+                            uploadedRemoteId = ev.document.remoteFileId
                         }
                     }
-                    if (uploadedTgId != null) {
-                        messages = messages.map { m ->
-                            if (m.id == clientMsgId) m.copy(
-                                id = "tg_$uploadedTgId",
-                                audioRemoteFileId = uploadedRemoteId,
-                                isPending = false,
-                                sendError = null
-                            ) else m
-                        }
-                    } else {
-                        val errText = "Failed to send voice note"
-                        messages = messages.map { m ->
-                            if (m.id == clientMsgId) m.copy(isPending = false, sendError = errText) else m
-                        }
-                        Toast.makeText(context, errText, Toast.LENGTH_SHORT).show()
+                }
+                if (uploadedTgId != null) {
+                    messages = messages.map { m ->
+                        if (m.id == clientMsgId) m.copy(
+                            id = "tg_$uploadedTgId",
+                            audioRemoteFileId = uploadedRemoteId,
+                            isPending = false,
+                            sendError = null
+                        ) else m
                     }
                 } else {
-                    val errText = "Telegram connection not ready"
+                    val errText = "Failed to send voice note"
                     messages = messages.map { m ->
                         if (m.id == clientMsgId) m.copy(isPending = false, sendError = errText) else m
                     }
                     Toast.makeText(context, errText, Toast.LENGTH_SHORT).show()
                 }
-            } finally {
-                isSendingVn = false
             }
+            isSendingVn = false
         }
     }
 
@@ -1872,25 +1863,16 @@ fun DriveChatDialog(
     fun deleteMessage(msg: DriveChatMessage) {
         if (msg.senderId != currentUserId && !isAdminOrOwner) return
         messages = messages.filterNot { it.id == msg.id }
-        if (editingTarget?.id == msg.id) {
-            editingTarget = null
-            inputText = ""
-        }
-        if (replyTarget?.id == msg.id) {
-            replyTarget = null
-        }
         val tgId = msg.id.removePrefix("tg_").toLongOrNull()
         if (tgId != null && telegramClient != null && sharedChatId != null && sharedChatId != 0L) {
             val myRole = if (isAdminOrOwner) "ADMIN" else "MEMBER"
             scope.launch {
                 // Opsi B: send Type: HIDE marker so original message in Telegram stays untouched
-                runCatching {
-                    telegramClient.sendTextMessageInTopic(
-                        sharedChatId,
-                        target.forumTopicId,
-                        DriveChatStorage.formatHideEvent(target, tgId, currentUserId, myRole)
-                    )
-                }
+                telegramClient.sendTextMessageInTopic(
+                    sharedChatId,
+                    target.forumTopicId,
+                    DriveChatStorage.formatHideEvent(target, tgId, currentUserId, myRole)
+                )
             }
         }
     }
@@ -2633,11 +2615,20 @@ fun DriveChatDialog(
                 Regex("(?:^|\\s)@([\\w.]*)$").find(inputText)
             }
             val mentionQuery = activeMentionMatch?.groupValues?.getOrNull(1)
-            val folderMemberIds = remember(target.id, target.sharedMemberIds, target.memberRoles, target.uploaderUserId) {
+            val folderMemberIds = remember(target.id, target.sharedMemberIds, target.memberRoles, target.uploaderUserId, messages) {
                 buildSet {
                     addAll(target.sharedMemberIds)
                     addAll(target.memberRoles.keys)
                     if (target.uploaderUserId != 0L) add(target.uploaderUserId)
+                    messages.forEach { if (it.senderId != 0L) add(it.senderId) }
+                }
+            }
+            val mentionSpecials = remember(mentionQuery, canSend) {
+                if (mentionQuery == null || !canSend) emptyList()
+                else {
+                    val q = mentionQuery.lowercase()
+                    listOf("everyone" to "Notify everyone in this chat", "all" to "Notify all members in this chat")
+                        .filter { (tag, _) -> q.isEmpty() || tag.startsWith(q) || tag.contains(q) }
                 }
             }
             val mentionCandidates = remember(mentionQuery, membersMap, profilesMap, folderMemberIds, currentUserId, currentUserName) {
@@ -2655,10 +2646,10 @@ fun DriveChatDialog(
                         val disp = m.displayName.lowercase()
                         q.isEmpty() || profNick.contains(q) || handle.contains(q) || disp.contains(q)
                     }
-                    list.take(6)
+                    list.take(8)
                 }
             }
-            if (mentionCandidates.isNotEmpty() && activeMentionMatch != null) {
+            if ((mentionSpecials.isNotEmpty() || mentionCandidates.isNotEmpty()) && activeMentionMatch != null) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2666,6 +2657,37 @@ fun DriveChatDialog(
                         .border(1.dp, ChatBorder, RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
                         .padding(vertical = 4.dp)
                 ) {
+                    mentionSpecials.forEach { (tag, desc) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    DriveHaptics.tap(view)
+                                    val matchStart = activeMentionMatch.range.first
+                                    val prefix = inputText.substring(0, matchStart)
+                                    val spacer = if (prefix.isNotEmpty() && !prefix.last().isWhitespace()) " " else ""
+                                    inputText = prefix + spacer + "@$tag "
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "@$tag",
+                                    color = ChatAccent,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = desc,
+                                    color = ChatTextMuted,
+                                    fontSize = 11.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                     mentionCandidates.forEach { member ->
                         val syncedProf = profilesMap[member.userId]
                             ?: remember(member.userId) { DriveProfileStorage.loadLocal(context, member.userId) }
