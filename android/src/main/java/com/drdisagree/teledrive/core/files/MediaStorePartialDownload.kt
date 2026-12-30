@@ -23,9 +23,10 @@ class MediaStorePartialDownload private constructor(
     }.getOrDefault(0L)
 
     override fun truncate(size: Long) {
-        if (size == 0L && length() == 0L) return
+        val targetSize = size.coerceAtLeast(0L)
+        if (targetSize == 0L && length() == 0L) return
         resolver.openFileDescriptor(uri, "rw")?.use { descriptor ->
-            FileOutputStream(descriptor.fileDescriptor).channel.truncate(size)
+            FileOutputStream(descriptor.fileDescriptor).channel.truncate(targetSize)
         } ?: error("No file to truncate")
     }
 

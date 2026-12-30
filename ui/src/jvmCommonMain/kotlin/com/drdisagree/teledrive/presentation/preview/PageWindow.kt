@@ -2,10 +2,11 @@ package com.drdisagree.teledrive.presentation.preview
 
 internal class PageWindow(private val ids: List<String>, position: Int, private val step: Int) {
 
-    private var start = (position - step).coerceAtLeast(0)
-    private var end = (position + step + 1).coerceAtMost(ids.size)
+    private val safePosition = if (ids.isEmpty()) 0 else position.coerceIn(0, ids.lastIndex)
+    private var start = if (ids.isEmpty()) 0 else (safePosition - step).coerceAtLeast(0)
+    private var end = if (ids.isEmpty()) 0 else (safePosition + step + 1).coerceAtMost(ids.size)
 
-    val initial: List<String> = ids.subList(start, end)
+    val initial: List<String> = if (start < end) ids.subList(start, end) else emptyList()
 
     val hasAfter: Boolean get() = end < ids.size
 

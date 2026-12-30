@@ -9,6 +9,7 @@ import com.drdisagree.teledrive.domain.model.BackupTrigger
 import com.drdisagree.teledrive.domain.repository.BackupRepository
 import com.drdisagree.teledrive.domain.repository.TelegramAuthRepository
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 class ScheduledBackupWorker(
     appContext: Context,
@@ -21,7 +22,9 @@ class ScheduledBackupWorker(
         val started = telegramAuthRepository.startFromStoredCredentials()
         if (started is AppResult.Failure || started.getOrNull() != true) return Result.retry()
 
-        val state = telegramAuthRepository.authState.first { it != TelegramAuthState.Initializing }
+        val state = withTimeoutOrNull(30_000L) {
+            telegramAuthRepository.authState.first { it != TelegramAuthState.Initializing }
+        } ?: return Result.retry()
         if (state != TelegramAuthState.Ready) return Result.retry()
 
         return when (backupRepository.startBackup(BackupTrigger.SCHEDULED)) {

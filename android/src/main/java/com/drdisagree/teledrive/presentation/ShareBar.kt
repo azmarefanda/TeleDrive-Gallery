@@ -54,13 +54,14 @@ private fun shareDir(context: Context) = File(context.cacheDir, "share")
 fun cleanShared(context: Context, maxAge: Long = 24 * 60 * 60 * 1000L) {
     val limit = System.currentTimeMillis() - maxAge
     shareDir(context).listFiles()?.forEach {
-        if (it.lastModified() <= limit) runCatching { it.deleteRecursively() }
+        if (it.lastModified() <= limit) it.deleteRecursively()
     }
 }
 
 @Composable
 fun CleanButton() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var ask by remember { mutableStateOf(false) }
     Text(AppI18n.tr("delete_temp_share"), color = Color(0xFF1E88E5),
         modifier = Modifier.clickable { ask = true }.padding(8.dp))
@@ -70,9 +71,11 @@ fun CleanButton() {
         text = { Text(AppI18n.tr("delete_temp_desc")) },
         confirmButton = {
             TextButton(onClick = {
-                cleanShared(context, 0)
                 ask = false
-                Toast.makeText(context, AppI18n.tr("temp_deleted"), Toast.LENGTH_SHORT).show()
+                scope.launch {
+                    withContext(Dispatchers.IO) { cleanShared(context, 0) }
+                    Toast.makeText(context, AppI18n.tr("temp_deleted"), Toast.LENGTH_SHORT).show()
+                }
             }) { Text(AppI18n.tr("delete")) }
         },
         dismissButton = { TextButton(onClick = { ask = false }) { Text(AppI18n.tr("cancel")) } }
@@ -104,23 +107,32 @@ fun ShareBar(modifier: Modifier) {
                     if (target.length() != file.sizeBytes) {
                         val source = checkNotNull(sources.sourceFor(file))
                         val url = server.serve(file.name, file.mimeType, source)
+                        val partial = File(folder, "${target.name}.part")
                         withContext(Dispatchers.IO) {
                             folder.mkdirs()
-                            URL(url).openStream().use { input ->
-                                target.outputStream().use { output ->
-                                    val buffer = ByteArray(64 * 1024)
-                                    while (true) {
-                                        ensureActive()
-                                        val read = input.read(buffer)
-                                        if (read < 0) break
-                                        output.write(buffer, 0, read)
-                                        done += read
-                                        progress = done.toFloat() / total
+                            try {
+                                URL(url).openStream().use { input ->
+                                    partial.outputStream().use { output ->
+                                        val buffer = ByteArray(64 * 1024)
+                                        while (true) {
+                                            ensureActive()
+                                            val read = input.read(buffer)
+                                            if (read < 0) break
+                                            output.write(buffer, 0, read)
+                                            done += read
+                                            progress = done.toFloat() / total
+                                        }
                                     }
                                 }
+                                check(partial.length() == file.sizeBytes)
+                                if (target.exists() && !target.delete()) {
+                                    error("Could not replace cached share file")
+                                }
+                                check(partial.renameTo(target))
+                            } finally {
+                                if (partial.exists()) partial.delete()
                             }
                         }
-                        check(target.length() == file.sizeBytes)
                     } else done += file.sizeBytes
                     folder.setLastModified(System.currentTimeMillis())
                     FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target)
@@ -130,6 +142,7 @@ fun ShareBar(modifier: Modifier) {
                     chosen.none { it.video } -> "image/*"
                     else -> "*/*"
                 }
+                if (uris.isEmpty()) return@launch
                 val send = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE)
                     .setType(type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 if (uris.size == 1) send.putExtra(Intent.EXTRA_STREAM, uris[0])
@@ -137,7 +150,11 @@ fun ShareBar(modifier: Modifier) {
                 send.clipData = ClipData.newRawUri(null, uris[0]).apply {
                     uris.drop(1).forEach { addItem(ClipData.Item(it)) }
                 }
-                context.startActivity(Intent.createChooser(send, AppI18n.tr("share")))
+                runCatching {
+                    context.startActivity(Intent.createChooser(send, AppI18n.tr("share")))
+                }.onFailure {
+                    Toast.makeText(context, "No app available to share", Toast.LENGTH_SHORT).show()
+                }
                 picks.clear()
             } catch (cancelled: CancellationException) {
                 throw cancelled
