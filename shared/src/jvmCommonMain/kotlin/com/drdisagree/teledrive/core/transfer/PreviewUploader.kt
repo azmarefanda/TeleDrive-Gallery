@@ -118,7 +118,7 @@ class PreviewUploader(
                 mimeType = mimeType,
                 caption = ICON_CAPTION,
                 thumbnailPath = null
-            ).first { it is TelegramUploadEvent.Completed } as TelegramUploadEvent.Completed
+            ).firstOrNull { it is TelegramUploadEvent.Completed } as? TelegramUploadEvent.Completed ?: return null
             "${completed.document.remoteFileId}:${completed.document.messageId}"
         } catch (cancelled: CancellationException) {
             throw cancelled

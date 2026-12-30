@@ -16,7 +16,7 @@ class ConnectivityNetworkMonitor(
 ) : NetworkMonitor {
 
     private val connectivityManager =
-        context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        (context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager) ?: error("ConnectivityManager unavailable")
 
     override val status: Flow<NetworkStatus> = callbackFlow {
         val callback = object : ConnectivityManager.NetworkCallback() {
@@ -38,15 +38,9 @@ class ConnectivityNetworkMonitor(
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
-        val registered = runCatching {
-            connectivityManager.registerNetworkCallback(request, callback)
-        }.isSuccess
+        connectivityManager.registerNetworkCallback(request, callback)
         trySend(currentStatus())
-        awaitClose {
-            if (registered) {
-                runCatching { connectivityManager.unregisterNetworkCallback(callback) }
-            }
-        }
+        awaitClose { connectivityManager.unregisterNetworkCallback(callback) }
     }
         .conflate()
         .distinctUntilChanged()

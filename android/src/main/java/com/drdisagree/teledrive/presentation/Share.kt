@@ -15,6 +15,6 @@ fun share(context: Context, uri: Uri, video: Boolean) {
     runCatching {
         context.startActivity(Intent.createChooser(send, "Share"))
     }.onFailure {
-        Toast.makeText(context, "Couldn't open share sheet", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "No app available to share", Toast.LENGTH_SHORT).show()
     }
 }

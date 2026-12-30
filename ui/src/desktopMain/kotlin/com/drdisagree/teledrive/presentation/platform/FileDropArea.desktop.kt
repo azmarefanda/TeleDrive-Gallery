@@ -78,5 +78,5 @@ private fun draggedFiles(event: DragAndDropEvent): List<File> = runCatching {
         return emptyList()
     }
     @Suppress("UNCHECKED_CAST")
-    transferable.getTransferData(DataFlavor.javaFileListFlavor) as List<File>
+    (transferable.getTransferData(DataFlavor.javaFileListFlavor) as? List<File>).orEmpty()
 }.getOrNull().orEmpty()

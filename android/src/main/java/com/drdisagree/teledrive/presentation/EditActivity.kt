@@ -604,7 +604,7 @@ class EditActivity : Activity() {
         anim.duration = 200
         anim.interpolator = DecelerateInterpolator(1.8f)
         anim.addUpdateListener {
-            canvasView.extraAnimDeg = it.animatedValue as Float
+            canvasView.extraAnimDeg = (it.animatedValue as? Float) ?: return@addUpdateListener
             canvasView.invalidate()
         }
         anim.start()
@@ -1469,7 +1469,7 @@ class EditActivity : Activity() {
                 val startPanX = state.panX; val startPanY = state.panY
                 anim.addUpdateListener {
                     val f = it.animatedFraction
-                    val sc = it.animatedValue as Float
+                    val sc = (it.animatedValue as? Float) ?: return@addUpdateListener
                     state = state.copy(
                         userScale = sc,
                         panX = if (targetScale == 1f) startPanX * (1f - f) else startPanX,

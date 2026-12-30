@@ -980,9 +980,10 @@ private object DriveChatNotifPrefs {
         sp.edit().putString("mode_$roomKey", mode).apply()
     }
 
+    private val everyoneMentionRegex = Regex("""(?:^|[^\w.])@(everyone|all)(?=$|[^\w.])""")
+
     fun hasEveryoneMention(messageText: String): Boolean {
-        val lower = messageText.lowercase()
-        return Regex("""(?:^|[^\w.])@(everyone|all)(?=$|[^\w.])""").containsMatchIn(lower)
+        return everyoneMentionRegex.containsMatchIn(messageText.lowercase())
     }
 
     fun hasPersonalMention(

@@ -60,6 +60,6 @@ class EvaluateExclusionsUseCase {
                 i++
             }
         }
-        return Regex(regex).matches(path)
+        return runCatching { Regex(regex).matches(path) }.getOrDefault(false)
     }
 }
