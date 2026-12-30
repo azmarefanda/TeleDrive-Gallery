@@ -1,6 +1,14 @@
 package com.drdisagree.teledrive.presentation.preview
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.runtime.Composable
@@ -33,17 +41,30 @@ fun ZoomableImage(
     onTap: () -> Unit = {}
 ) {
     var undecodable by remember(model) { mutableStateOf(false) }
+    var retryKey by remember(model) { mutableStateOf(0) }
     if (undecodable) {
-        EmptyState(
-            icon = Icons.Filled.BrokenImage,
-            title = stringResource(Res.string.preview_image_undecodable),
-            modifier = modifier.fillMaxSize()
-        )
+        Column(
+            modifier = modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            EmptyState(
+                icon = Icons.Filled.BrokenImage,
+                title = stringResource(Res.string.preview_image_undecodable)
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(onClick = {
+                undecodable = false
+                retryKey++
+            }) {
+                Text("Retry")
+            }
+        }
         return
     }
 
     val context = LocalContext.current
-    val request = remember(model) {
+    val request = remember(model, retryKey) {
         ImageRequest.Builder(context)
             .data(model)
             .listener(onError = { _, result ->

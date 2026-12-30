@@ -97,6 +97,7 @@ fun PlayerGestureArea(
                         onDragStart = { offset ->
                             onLeftHalf = offset.x < size.width / 2f
                             volume = currentVolume(audioManager, maxVolume)
+                            brightness = systemBrightness(activity)
                             adjustStart()
                         },
                         onVerticalDrag = { change, dragAmount ->

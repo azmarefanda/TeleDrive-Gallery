@@ -66,6 +66,7 @@ class PipController(context: Context) {
 
 /** The system rejects anything outside 1:2.39 to 2.39:1 with an exception. */
 private fun Rational.clampedForPip(): Rational {
+    if (denominator <= 0 || numerator <= 0) return Rational(16, 9)
     val value = numerator.toFloat() / denominator
     return when {
         value < MIN_PIP_RATIO -> Rational(100, 239)

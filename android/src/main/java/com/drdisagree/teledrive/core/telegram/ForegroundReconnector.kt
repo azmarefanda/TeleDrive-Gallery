@@ -22,7 +22,7 @@ class ForegroundReconnector(
         if (startedActivities++ > 0) return
         when (connectionState()) {
             TelegramConnectionState.READY, TelegramConnectionState.UPDATING -> Unit
-            else -> scope.launch { reconnect() }
+            else -> scope.launch { runCatching { reconnect() } }
         }
     }
 

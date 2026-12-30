@@ -82,7 +82,11 @@ class TransferQueueWorker(
     private suspend fun showProgress() {
         val seen = mutableMapOf<String, TransferEntity>()
         transferDao.observeActive(PROGRESS_ROW_LIMIT, null).conflate().collect { active ->
-            active.forEach { seen[it.id] = it }
+            if (active.isEmpty()) {
+                seen.clear()
+            } else {
+                active.forEach { seen[it.id] = it }
+            }
             progressNotification(active, seen.values, driveNameOf(active))?.let { notification ->
                 runCatching { setForeground(foregroundInfo(notification)) }
             }

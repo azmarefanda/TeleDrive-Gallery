@@ -39,7 +39,7 @@ class PublishOutboxWorker(
                 if (total >= FOREGROUND_MIN_FILES) show(foregroundInfo(published, total))
             },
             onWaiting = { secondsLeft ->
-                show(foregroundInfo(lastPublished, lastTotal, secondsLeft))
+                show(foregroundInfo(lastPublished, lastTotal.coerceAtLeast(1), secondsLeft))
             }
         )
         return if (drained) Result.success() else Result.retry()
