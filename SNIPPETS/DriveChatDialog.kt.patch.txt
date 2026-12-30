@@ -1,0 +1,9 @@
+// Tambahkan pada file: DriveChatDialog.kt
+
+import com.google.firebase.messaging.FirebaseMessaging
+
+// Saat ruang chat berhasil dibuka / sharedChatId sudah tersedia:
+FirebaseMessaging.getInstance().subscribeToTopic("room_$sharedChatId")
+
+// Jika pengguna meng-mute room (MODE_NONE):
+// FirebaseMessaging.getInstance().unsubscribeFromTopic("room_$sharedChatId")

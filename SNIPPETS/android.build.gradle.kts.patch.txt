@@ -1,0 +1,7 @@
+// Tambahkan baris berikut pada file: android/build.gradle.kts
+
+// 1. Di dalam blok plugins { ... }:
+alias(libs.plugins.google.services)
+
+// 2. Di dalam blok dependencies { ... }:
+implementation(libs.firebase.messaging)

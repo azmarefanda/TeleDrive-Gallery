@@ -1,0 +1,2 @@
+// Tambahkan baris berikut di dalam blok plugins { ... } pada file: build.gradle.kts (root)
+alias(libs.plugins.google.services) apply false

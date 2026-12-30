@@ -1,0 +1,11 @@
+# Tambahkan baris berikut ke file: gradle/libs.versions.toml
+
+[versions]
+googleServices = "4.4.2"
+firebaseMessaging = "24.1.0"
+
+[libraries]
+firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging", version.ref = "firebaseMessaging" }
+
+[plugins]
+google-services = { id = "com.google.gms.google-services", version.ref = "googleServices" }

@@ -1,0 +1,10 @@
+<!-- Tambahkan di dalam tag <application> ... </application> pada file: android/src/main/AndroidManifest.xml -->
+<service
+    android:name=".core.notifications.TeleDriveMessagingService"
+    android:exported="false">
+    <intent-filter>
+        <action android:name="com.google.firebase.MESSAGING_EVENT" />
+    </intent-filter>
+</service>
+
+<!-- Hapus/nonaktifkan deklarasi ChatMentionMonitorService jika sudah tidak dipakai -->
