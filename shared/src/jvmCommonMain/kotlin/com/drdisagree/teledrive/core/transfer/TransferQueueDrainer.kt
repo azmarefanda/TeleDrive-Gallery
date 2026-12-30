@@ -175,6 +175,7 @@ class TransferQueueDrainer(
         onTerminalFailure: suspend (TransferEntity) -> Unit
     ) {
         var attempt = 0
+        var rateLimitAttempt = 0
         while (true) {
             val current = transferDao.byId(transferId) ?: return
             if (current.state != TransferState.RUNNING) return
@@ -206,6 +207,21 @@ class TransferQueueDrainer(
                 }
 
                 is TransferOutcome.Failed -> {
+                    val parsedRetrySeconds = outcome.retryAfterSeconds
+                        ?: parseRetryAfterSeconds(outcome.message)
+                    val isRateLimited = parsedRetrySeconds != null ||
+                        outcome.message.contains("Too Many Requests", ignoreCase = true) ||
+                        outcome.message.contains("FLOOD_WAIT", ignoreCase = true)
+
+                    if (isRateLimited && rateLimitAttempt < MAX_RATE_LIMIT_RETRIES) {
+                        rateLimitAttempt++
+                        val waitSeconds = ((parsedRetrySeconds ?: DEFAULT_RATE_LIMIT_WAIT_SECONDS) + RATE_LIMIT_BUFFER_SECONDS)
+                            .coerceIn(1, MAX_BACKOFF_SECONDS)
+                        SafeLog.w(TAG, "Rate limited for $transferId, waiting ${waitSeconds}s (attempt $rateLimitAttempt/$MAX_RATE_LIMIT_RETRIES)")
+                        delay((waitSeconds * 1000L).milliseconds)
+                        continue
+                    }
+
                     attempt++
                     if (attempt > maxRetries) {
                         withContext(NonCancellable) {
@@ -227,7 +243,7 @@ class TransferQueueDrainer(
                         refreshSession(current.backupSessionId)
                         return
                     }
-                    val backoffSeconds = outcome.retryAfterSeconds
+                    val backoffSeconds = parsedRetrySeconds
                         ?: (BASE_BACKOFF_SECONDS shl (attempt - 1)).coerceAtMost(MAX_BACKOFF_SECONDS)
                     delay((backoffSeconds * 1000L).milliseconds)
                 }
@@ -245,6 +261,11 @@ class TransferQueueDrainer(
         }
     }
 
+    private fun parseRetryAfterSeconds(message: String): Int? {
+        val match = RETRY_AFTER_REGEX.find(message) ?: return null
+        return match.groupValues[1].toIntOrNull()?.takeIf { it > 0 }
+    }
+
     private companion object {
         const val TAG = "TransferQueue"
         const val MAX_CONCURRENCY = 6
@@ -252,5 +273,9 @@ class TransferQueueDrainer(
         const val IDLE_POLL_MS = 1_000L
         const val BASE_BACKOFF_SECONDS = 2
         const val MAX_BACKOFF_SECONDS = 300
+        const val DEFAULT_RATE_LIMIT_WAIT_SECONDS = 15
+        const val RATE_LIMIT_BUFFER_SECONDS = 2
+        const val MAX_RATE_LIMIT_RETRIES = 12
+        val RETRY_AFTER_REGEX = Regex("""(?:retry after|FLOOD_WAIT_)\s*(\d+)""", RegexOption.IGNORE_CASE)
     }
 }
