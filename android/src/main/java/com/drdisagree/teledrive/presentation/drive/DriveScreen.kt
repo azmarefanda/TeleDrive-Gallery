@@ -358,9 +358,11 @@ fun DriveScreen(
                     seededProf = seededProf.copy(nickname = tgFallbackNick)
                     shouldAutoPushProfile = true
                 }
-                val hasValidLocalAvatar = !seededProf.avatarPath.isNullOrBlank() && java.io.File(seededProf.avatarPath!!).isFile
-                if (!hasValidLocalAvatar && !realUser.photoPath.isNullOrBlank()) {
-                    val tgPhotoFile = java.io.File(realUser.photoPath!!)
+                val seededAvatar = seededProf.avatarPath
+                val hasValidLocalAvatar = !seededAvatar.isNullOrBlank() && java.io.File(seededAvatar).isFile
+                val realPhoto = realUser.photoPath
+                if (!hasValidLocalAvatar && !realPhoto.isNullOrBlank()) {
+                    val tgPhotoFile = java.io.File(realPhoto)
                     if (tgPhotoFile.isFile) {
                         val destAvatar = DriveProfileStorage.avatarFile(context, realId)
                         val copied = runCatching {
@@ -845,12 +847,13 @@ fun DriveScreen(
                 mirroringIds = mirroringIds + item.id
                 scope.launch {
                     var targetChatId = ensureWritableSharedChannel(item.sharedChatId)
-                    if (targetChatId != null) {
+                    val initialTargetChatId = targetChatId
+                    if (initialTargetChatId != null) {
                         val latestForName = store.loadEntries()
                         val folderName = latestForName.firstOrNull { it.id == item.parentId }?.name ?: "Shared"
                         var copyResult = runCatching {
                             telegramClient.copyDocument(
-                                chatId = targetChatId!!,
+                                chatId = initialTargetChatId,
                                 remoteFileId = remoteId,
                                 fileName = item.name,
                                 mimeType = item.mimeType,
@@ -2824,7 +2827,7 @@ fun DriveScreen(
                             }
                             fun roleOf(m: SharedMemberInfo): String = when {
                                 latestFolder.memberRoles[m.userId] == "OWNER" || m.userId == latestFolder.uploaderUserId -> "OWNER"
-                                latestFolder.memberRoles[m.userId] != null -> latestFolder.memberRoles[m.userId]!!
+                                latestFolder.memberRoles[m.userId] != null -> latestFolder.memberRoles[m.userId] ?: "EDITOR"
                                 else -> "EDITOR"
                             }
                             val owners = folderMembers.filter { roleOf(it) == "OWNER" }
@@ -3838,7 +3841,7 @@ fun DriveScreen(
 
         LaunchedEffect(target.id) {
             if (telegramClient == null) return@LaunchedEffect
-            if (activeChatId == null || realLink.isNullOrBlank() || realLink!!.contains("teledrive-")) {
+            if (activeChatId == null || realLink.isNullOrBlank() || realLink?.contains("teledrive-") == true) {
                 isWorking = true
                 val chatId = ensureWritableSharedChannel(activeChatId)
                 if (chatId != null) {

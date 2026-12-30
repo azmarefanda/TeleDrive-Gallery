@@ -52,7 +52,8 @@ class CloudDocumentsProvider : DocumentsProvider() {
 
     private fun month(ms: Long): String = SimpleDateFormat("yyyy-MM", Locale.US).format(Date(ms))
     private fun monthName(m: String): String = runCatching {
-        SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(SimpleDateFormat("yyyy-MM", Locale.US).parse(m)!!)
+        val parsed = SimpleDateFormat("yyyy-MM", Locale.US).parse(m) ?: return@runCatching m
+        SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(parsed)
     }.getOrDefault(m)
 
     private fun isReady(): Boolean = GlobalContext.getOrNull() != null
@@ -134,7 +135,8 @@ class CloudDocumentsProvider : DocumentsProvider() {
     ): ParcelFileDescriptor {
         val file = find(documentId) ?: throw FileNotFoundException(documentId)
         // Same temporary folder as sharing, so the daily cleanup also removes these copies
-        val folder = File(context!!.cacheDir, "share/${file.id.replace('/', '_')}")
+        val ctx = context ?: throw FileNotFoundException("Provider not ready")
+        val folder = File(ctx.cacheDir, "share/${file.id.replace('/', '_')}")
         val target = File(folder, file.name.replace('/', '_'))
         if (target.length() != file.sizeBytes) runBlocking(Dispatchers.IO) {
             val partial = File(folder, target.name + ".part")
@@ -154,7 +156,7 @@ class CloudDocumentsProvider : DocumentsProvider() {
                     }
                 }
                 check(partial.length() == file.sizeBytes) { "incomplete download" }
-                partial.renameTo(target)
+                if (!partial.renameTo(target)) throw FileNotFoundException("Could not finalize download")
             } finally {
                 partial.delete()
             }
@@ -169,9 +171,11 @@ class CloudDocumentsProvider : DocumentsProvider() {
         val file = find(documentId) ?: throw FileNotFoundException(documentId)
         val chat = file.chatId ?: throw FileNotFoundException("no thumbnail")
         val message = file.messageId ?: throw FileNotFoundException("no thumbnail")
-        val bytes = runBlocking(Dispatchers.IO) { telegram.fetchThumbnail(chat, message) }
-            ?: throw FileNotFoundException("no thumbnail")
-        val target = File(context!!.cacheDir, "share/t_${file.id.replace('/', '_')}.jpg")
+        val ctx = context ?: throw FileNotFoundException("Provider not ready")
+        val bytes = runBlocking(Dispatchers.IO) {
+            kotlinx.coroutines.withTimeoutOrNull(15_000L) { telegram.fetchThumbnail(chat, message) }
+        } ?: throw FileNotFoundException("no thumbnail")
+        val target = File(ctx.cacheDir, "share/t_${file.id.replace('/', '_')}.jpg")
         target.parentFile?.mkdirs()
         target.writeBytes(bytes)
         return AssetFileDescriptor(

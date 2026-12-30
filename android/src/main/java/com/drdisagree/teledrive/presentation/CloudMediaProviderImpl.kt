@@ -92,8 +92,9 @@ class CloudMediaProviderImpl : CloudMediaProvider() {
     /** Size to MediaStore uri, so a file that is also on the phone appears only once. */
     private fun onPhone(): Map<Long, String> {
         val found = HashMap<Long, String>()
+        val ctx = context ?: return emptyMap()
         runCatching {
-            context!!.contentResolver.query(
+            ctx.contentResolver.query(
                 MediaStore.Files.getContentUri("external"), arrayOf("_id", "media_type", "_size"),
                 "media_type IN (1,3)", null, null
             )?.use { c ->
@@ -141,7 +142,8 @@ class CloudMediaProviderImpl : CloudMediaProvider() {
         mediaId: String, extras: Bundle?, signal: CancellationSignal?
     ): ParcelFileDescriptor {
         val file = find(mediaId)
-        val folder = File(context!!.cacheDir, "share/${file.id.replace('/', '_')}")
+        val ctx = context ?: throw FileNotFoundException("Provider not ready")
+        val folder = File(ctx.cacheDir, "share/${file.id.replace('/', '_')}")
         val target = File(folder, file.name.replace('/', '_'))
         if (target.length() != file.sizeBytes) runBlocking(Dispatchers.IO) {
             val partial = File(folder, target.name + ".part")
@@ -162,7 +164,7 @@ class CloudMediaProviderImpl : CloudMediaProvider() {
                     }
                 }
                 check(partial.length() == file.sizeBytes) { "incomplete download" }
-                partial.renameTo(target)
+                if (!partial.renameTo(target)) throw FileNotFoundException("Could not finalize download")
             } finally {
                 partial.delete()
             }
@@ -180,7 +182,8 @@ class CloudMediaProviderImpl : CloudMediaProvider() {
         val client = telegram ?: throw FileNotFoundException("TeleDrive is not signed in")
         val bytes = runCatching { runBlocking(Dispatchers.IO) { withTimeoutOrNull(PREVIEW_TIMEOUT_MS) { client.fetchThumbnail(chat, message) } } }
             .getOrNull() ?: throw FileNotFoundException("no preview")
-        val target = File(context!!.cacheDir, "share/t_${file.id.replace('/', '_')}.jpg")
+        val ctx = context ?: throw FileNotFoundException("Provider not ready")
+        val target = File(ctx.cacheDir, "share/t_${file.id.replace('/', '_')}.jpg")
         target.parentFile?.mkdirs()
         target.writeBytes(bytes)
         return AssetFileDescriptor(

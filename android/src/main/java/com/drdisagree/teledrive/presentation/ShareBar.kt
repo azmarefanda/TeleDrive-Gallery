@@ -54,7 +54,7 @@ private fun shareDir(context: Context) = File(context.cacheDir, "share")
 fun cleanShared(context: Context, maxAge: Long = 24 * 60 * 60 * 1000L) {
     val limit = System.currentTimeMillis() - maxAge
     shareDir(context).listFiles()?.forEach {
-        if (it.lastModified() <= limit) it.deleteRecursively()
+        if (it.lastModified() <= limit) runCatching { it.deleteRecursively() }
     }
 }
 

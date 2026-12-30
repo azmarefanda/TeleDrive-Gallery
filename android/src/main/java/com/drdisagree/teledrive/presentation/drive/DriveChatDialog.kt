@@ -1519,6 +1519,7 @@ fun DriveChatDialog(
             val prevIds = messages.map { it.id }.toSet()
             val merged = DriveChatStorage.mergeFirstPage(pulled, messages)
             if (merged != messages) {
+                val wasAtBottom = isAtBottom
                 val newlyArrived = merged.filter { it.id !in prevIds }
                 if (merged.isNotEmpty() || messages.isEmpty()) {
                     messages = merged
@@ -1526,10 +1527,14 @@ fun DriveChatDialog(
                 }
                 val incomingFromOthers = newlyArrived.filter { it.senderId != currentUserId }
                 if (incomingFromOthers.isNotEmpty()) {
-                    if (isAtBottom) {
+                    if (wasAtBottom) {
                         unreadBelowIds = emptySet()
-                        scope.launch {
-                            if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+                        val targetIdx = merged.lastIndex
+                        if (targetIdx >= 0) {
+                            scope.launch {
+                                delay(40L)
+                                runCatching { listState.animateScrollToItem(targetIdx) }
+                            }
                         }
                     } else {
                         val lastVisibleIdx = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -1585,10 +1590,14 @@ fun DriveChatDialog(
                             )
                         }
                     }
-                } else if (isAtBottom && messages.isNotEmpty()) {
-                    scope.launch { listState.animateScrollToItem(messages.lastIndex) }
+                } else if (wasAtBottom && merged.isNotEmpty()) {
+                    val targetIdx = merged.lastIndex
+                    scope.launch {
+                        delay(40L)
+                        runCatching { listState.animateScrollToItem(targetIdx) }
+                    }
                 }
-                if (isAtBottom) {
+                if (wasAtBottom) {
                     DriveChatStorage.markRead(context, roomKey)
                 }
             }

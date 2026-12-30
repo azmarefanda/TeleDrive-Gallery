@@ -22,7 +22,9 @@ class FreeUpSpaceWorker(
     override suspend fun doWork(): Result {
         appNotifications.createChannels()
         runCatching { setForeground(foregroundInfo()) }
-        while (!isStopped) {
+        var iterations = 0
+        while (!isStopped && iterations < 100) {
+            iterations++
             val result = fileRepository.freeUpSpace()
             if (result !is AppResult.Success) return Result.failure()
             val cleanup = result.value

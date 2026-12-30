@@ -358,7 +358,7 @@ object DriveProfileStorage {
                                 }
                             }
                             if (!dlPath.isNullOrBlank()) {
-                                runCatching { File(dlPath!!).copyTo(targetFile, overwrite = true) }
+                                val dl = dlPath; if (!dl.isNullOrBlank()) runCatching { File(dl).copyTo(targetFile, overwrite = true) }
                                 if (targetFile.isFile) {
                                     resolvedRemoteId = cid
                                     break
@@ -1689,7 +1689,8 @@ private fun ProfileMediaPreviewDialog(
     var downloadError by remember(item.id) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(item.id, telegramClient, sharedChatId, ownerUserId) {
-        if (resolvedPath != null && File(resolvedPath!!).isFile) return@LaunchedEffect
+        val existingResolved = resolvedPath
+        if (existingResolved != null && File(existingResolved).isFile) return@LaunchedEffect
         if (telegramClient == null) return@LaunchedEffect
         isDownloading = true
         downloadError = null
@@ -1706,19 +1707,28 @@ private fun ProfileMediaPreviewDialog(
                 }
                 val candidateIds = mutableListOf<String>()
                 if (sharedChatId != null && sharedChatId != 0L) {
-                    val p1 = runCatching { telegramClient.fetchDocuments(sharedChatId, 0L, 100) }.getOrNull()
-                    val p2 = if (p1 != null && p1.nextFromMessageId != 0L) {
-                        runCatching { telegramClient.fetchDocuments(sharedChatId, p1.nextFromMessageId, 100) }.getOrNull()
-                    } else null
-                    val docs = (p1?.documents.orEmpty()) + (p2?.documents.orEmpty())
                     val mediaTag = "#profile_media:${ownerUserId}:${item.id}"
-                    val found = docs.firstOrNull {
-                        it.caption.trim().startsWith(mediaTag) ||
-                            it.fileName.startsWith("profile_media_${ownerUserId}_${item.id}")
+                    var cursor = 0L
+                    var pages = 0
+                    var foundId: String? = null
+                    while (pages < 10 && foundId == null) {
+                        val page = runCatching { telegramClient.fetchDocuments(sharedChatId, cursor, 100) }.getOrNull() ?: break
+                        pages++
+                        val found = page.documents.firstOrNull {
+                            it.caption.trim().startsWith(mediaTag) ||
+                                it.fileName.startsWith("profile_media_${ownerUserId}_${item.id}")
+                        }
+                        if (found != null && found.remoteFileId.isNotBlank()) {
+                            foundId = found.remoteFileId
+                            break
+                        }
+                        if (page.nextFromMessageId == 0L || page.nextFromMessageId == cursor) break
+                        cursor = page.nextFromMessageId
                     }
-                    if (!found?.remoteFileId.isNullOrBlank()) candidateIds.add(found!!.remoteFileId)
+                    if (foundId != null) candidateIds.add(foundId)
                 }
-                if (!item.cloudFileId.isNullOrBlank()) candidateIds.add(item.cloudFileId!!)
+                val cidFallback = item.cloudFileId
+                if (!cidFallback.isNullOrBlank()) candidateIds.add(cidFallback)
                 for (cid in candidateIds.distinct()) {
                     var dlPath: String? = null
                     runCatching {
@@ -1727,7 +1737,7 @@ private fun ProfileMediaPreviewDialog(
                         }
                     }
                     if (!dlPath.isNullOrBlank()) {
-                        runCatching { File(dlPath!!).copyTo(targetFile, overwrite = true) }
+                        val dl = dlPath; if (!dl.isNullOrBlank()) runCatching { File(dl).copyTo(targetFile, overwrite = true) }
                         if (targetFile.isFile) {
                             resolvedPath = targetFile.absolutePath
                             break

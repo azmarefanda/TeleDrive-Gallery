@@ -73,7 +73,7 @@ object AppI18n {
         options.firstOrNull { it.first == code }?.second ?: "English"
 
     fun tr(key: String): String {
-        val map = translations[langCode] ?: translations["en"]!!
+        val map = translations[langCode] ?: translations["en"].orEmpty()
         return map[key] ?: translations["en"]?.get(key) ?: key
     }
 

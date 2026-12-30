@@ -449,7 +449,8 @@ class ViewerActivity : Activity() {
                 } else null
                 heading.text = info().let { (_, _, time) -> if (time > 0) DateFormat.format("MMMM d, yyyy\nHH:mm", time) else "" }
                 if (video) {
-                    val primaryUri = if (canReadFallback) fallbackUri!! else (url?.let(Uri::parse) ?: fallbackUri ?: error("File unavailable"))
+                    val fbUri = fallbackUri
+                val primaryUri = if (canReadFallback && fbUri != null) fbUri else (url?.let(Uri::parse) ?: fbUri ?: error("File unavailable"))
                     val secondaryUri = if (primaryUri != fallbackUri) fallbackUri else null
                     showVideo(primaryUri, secondaryUri)
                 } else {

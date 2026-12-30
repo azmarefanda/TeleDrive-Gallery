@@ -25,13 +25,17 @@ class UpdateSkipReceiver : BroadcastReceiver(), KoinComponent {
         val version = intent.getStringExtra(AppNotifications.EXTRA_VERSION).orEmpty()
         if (version.isBlank()) return
 
-        NotificationManagerCompat.from(context)
-            .cancel(AppNotifications.NOTIFICATION_ID_UPDATE)
+        runCatching {
+            NotificationManagerCompat.from(context)
+                .cancel(AppNotifications.NOTIFICATION_ID_UPDATE)
+        }
 
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                settingsRepository.update { it.copy(skippedUpdateVersion = version) }
+                runCatching {
+                    settingsRepository.update { it.copy(skippedUpdateVersion = version) }
+                }
             } finally {
                 pending.finish()
             }
